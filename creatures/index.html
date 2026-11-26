@@ -1,5 +1,53 @@
-<body style="margin: 0">
-  <canvas id="C"></canvas>
-  <script src="//cdnjs.cloudflare.com/ajax/libs/matter-js/0.14.2/matter.js"></script>
-  <script type="module" src="main2.js"></script>
-</body>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Creatures</title>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #cfe3f0;
+      }
+      #hud {
+        position: fixed;
+        top: 12px;
+        left: 12px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: rgb(255 255 255 / 0.72);
+        backdrop-filter: blur(6px);
+        color: #1d2b36;
+        font:
+          13px/1.55 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        pointer-events: none;
+        white-space: pre;
+      }
+      #hud .dot {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        margin-right: 6px;
+        border-radius: 50%;
+      }
+      #hud .dim {
+        color: #5b6b78;
+      }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="hud"></div>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
