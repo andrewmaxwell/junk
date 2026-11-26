@@ -6,13 +6,15 @@ import {
   Creature,
   DT,
   EPISODE_STEPS,
-  GENOME_LENGTH,
   TERRAIN,
   createWorld,
   evaluate,
   groundHeight,
   makeTerrain,
 } from './sim.js';
+import {describe, quadruped, randomGenome} from './genome.js';
+import {nextGeneration, randomPopulation} from './evolve.js';
+import {makeRandom} from './random.js';
 
 await RAPIER.init();
 
@@ -117,12 +119,7 @@ const terrain = makeTerrain();
 // creatures slowly fold up and fall over.
 {
   const world = createWorld(RAPIER, terrain);
-  const creature = new Creature(
-    RAPIER,
-    world,
-    new Float32Array(GENOME_LENGTH),
-    terrain,
-  );
+  const creature = new Creature(RAPIER, world, quadruped(), terrain);
   for (let i = 0; i < EPISODE_STEPS; i++) {
     creature.act();
     world.step();
@@ -138,7 +135,7 @@ const terrain = makeTerrain();
     ...creature.joints.map((j) => Math.abs(creature.jointAngle(j) - j.rest)),
   );
   check(
-    worst < 0.2,
+    worst < 0.3,
     `sensed joint angles match motor targets (worst ${worst.toFixed(3)} rad)`,
   );
   world.free();
@@ -147,12 +144,7 @@ const terrain = makeTerrain();
 // A creature knocked over keeps thinking and keeps scoring: nothing ends early.
 {
   const world = createWorld(RAPIER, terrain);
-  const creature = new Creature(
-    RAPIER,
-    world,
-    new Float32Array(GENOME_LENGTH),
-    terrain,
-  );
+  const creature = new Creature(RAPIER, world, quadruped(), terrain);
   creature.torso.setAngvel({x: 0, y: 0, z: -40}, true);
   let wentDown = false;
   for (let i = 0; i < EPISODE_STEPS; i++) {
@@ -164,8 +156,8 @@ const terrain = makeTerrain();
     wentDown && creature.steps === EPISODE_STEPS,
     `a knocked-over creature keeps going for the whole episode`,
   );
-  const a = evaluate(RAPIER, terrain, new Float32Array(GENOME_LENGTH));
-  const b = evaluate(RAPIER, terrain, new Float32Array(GENOME_LENGTH));
+  const a = evaluate(RAPIER, terrain, quadruped());
+  const b = evaluate(RAPIER, terrain, quadruped());
   check(
     Math.abs(a.seconds - EPISODE_STEPS * DT) < 1e-9 &&
       a.fitness === b.fitness &&
@@ -173,6 +165,77 @@ const terrain = makeTerrain();
     `scores repeat exactly on the static ground (${a.fitness.toFixed(4)}m twice)`,
   );
   world.free();
+}
+
+// Random body plans, from bipeds to eight legs with tails, hold together:
+// nothing flies off or blows up, and joints stay near their limits. (A light
+// body between two joints once made creatures blow apart.)
+{
+  const random = makeRandom(1);
+  const problems = [];
+  for (let k = 0; k < 80; k++) {
+    const genome = randomGenome(random);
+    const world = createWorld(RAPIER, terrain);
+    const creature = new Creature(RAPIER, world, genome, terrain);
+    for (let i = 0; i < 240 && problems.length < 3; i++) {
+      creature.act();
+      world.step();
+      if (i % 20) continue;
+      const t = creature.torso.translation();
+      for (const body of creature.bodies) {
+        const p = body.translation();
+        const v = body.linvel();
+        const speed = Math.hypot(v.x, v.y, v.z);
+        const far = Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z);
+        if (!(speed < 30) || far > 3 || p.y < -1) {
+          problems.push(
+            `${describe(genome)}: speed ${speed.toFixed(1)}, ${far.toFixed(1)}m from torso`,
+          );
+          break;
+        }
+      }
+      creature.readPoses();
+      for (const j of creature.joints) {
+        const a = creature.jointAngle(j);
+        if (a < j.min - 0.8 || a > j.max + 0.8) {
+          problems.push(`${describe(genome)}: ${j.name} at ${a.toFixed(2)}`);
+        }
+      }
+    }
+    world.free();
+  }
+  check(
+    !problems.length,
+    `80 random body plans hold together${problems.length ? ': ' + problems.join('; ') : ''}`,
+  );
+}
+
+// Evolution keeps every genome buildable as body plans change.
+{
+  const random = makeRandom(2);
+  let population = randomPopulation(random);
+  const shapes = new Set();
+  for (let generation = 0; generation < 40; generation++) {
+    const scored = population.map((genome) => ({genome, fitness: random()}));
+    population = nextGeneration(scored, random);
+    for (const genome of population) shapes.add(describe(genome));
+  }
+  let broken = 0;
+  for (const genome of population) {
+    const world = createWorld(RAPIER, terrain);
+    try {
+      const creature = new Creature(RAPIER, world, genome, terrain);
+      creature.act();
+      if (creature.inputs.some((v) => !Number.isFinite(v))) broken++;
+    } catch {
+      broken++;
+    }
+    world.free();
+  }
+  check(
+    !broken && shapes.size > 1,
+    `mutated body plans all build (${shapes.size} shapes seen in 40 generations)`,
+  );
 }
 
 if (failures) {

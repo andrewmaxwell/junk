@@ -1,6 +1,9 @@
 // One creature's world: terrain, body, senses and brain. The evolution
 // workers and the live display both use this, each passing in its own RAPIER.
 
+import {BODY_SENSES, HIDDEN} from './genome.js';
+import {makeRandom} from './random.js';
+
 export const DT = 1 / 60;
 export const EPISODE_SECONDS = 15;
 export const EPISODE_STEPS = Math.round(EPISODE_SECONDS / DT);
@@ -12,23 +15,21 @@ const CREATURE = 2;
 const groundGroups = (GROUND << 16) | CREATURE;
 const creatureGroups = (CREATURE << 16) | GROUND;
 
+// The torso weighs as much as all its limbs together (set once they're
+// built). With a fixed density, an 8-legged creature's 3kg torso carried 14kg
+// of legs and Rapier's joint solver blew up: legs flailed at 50m/s and flung
+// it 50m down the course. Making the torso as dense as the legs instead
+// overloaded the knees past their limits.
 const TORSO_DENSITY = 150;
 const LEG_DENSITY = 400;
 const SOLVER_ITERATIONS = 6;
 const MOTOR_STIFFNESS = 300;
 const MOTOR_DAMPING = 15;
 const MOTOR_MAX_TORQUE = 40;
-
-// Seeded random numbers, so a terrain or a population can be rebuilt exactly.
-export const makeRandom = (seed) => () => {
-  seed = (seed + 0x6d2b79f5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
-
-export const gaussian = (random) =>
-  Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+// The motor settings above suit this load, in kilograms per leg (the first
+// four-legged body, which had a lighter torso). Every body scales its motors
+// by its own load, so a plain quadruped now has motors about twice as strong.
+const BASE_LOAD = 10.6 / 4;
 
 // ---------- Terrain ----------
 
@@ -147,98 +148,48 @@ export const createWorld = (RAPIER, terrain) => {
   return world;
 };
 
-// ---------- Genome ----------
+// ---------- Body plan ----------
 
-// The body plan is fixed: a box torso and four legs, each with a hip and a
-// knee that swing forward and back. Evolution tunes a few body
-// proportions, the brain's clock speed, and the brain's weights.
-export const LEGS = [
-  {name: 'front left', front: 1, side: 1},
-  {name: 'front right', front: 1, side: -1},
-  {name: 'back left', front: -1, side: 1},
-  {name: 'back right', front: -1, side: -1},
-];
-const JOINT_TYPES = [
-  {
-    name: 'hip',
-    axis: {x: 0, y: 0, z: 1},
-    min: -1.2,
-    max: 1.2,
-    rest: 0,
-    swing: 1,
-  },
-  {
-    name: 'knee',
-    axis: {x: 0, y: 0, z: 1},
-    min: -2.2,
-    max: 0.2,
-    rest: -0.4,
-    swing: 1,
-  },
-];
-export const NUM_JOINTS = LEGS.length * JOINT_TYPES.length;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// A gene of about -1..1 mapped onto lo..hi.
+const span = (lo, hi, gene) => lo + ((hi - lo) * (clamp(gene, -1, 1) + 1)) / 2;
 
-// senses: joint angles, foot contacts, gravity, velocity and spin in the
-// torso's frame, a two-part clock, and a constant
-const NUM_INPUTS = NUM_JOINTS + LEGS.length + 3 + 3 + 3 + 2 + 1;
-const NUM_HIDDEN = 16;
-const NUM_OUTPUTS = NUM_JOINTS;
-
-const BODY_GENES = 6; // torso length, front thigh/shin, back thigh/shin, clock
-const W1 = BODY_GENES;
-const W2 = W1 + NUM_HIDDEN * NUM_INPUTS;
-export const GENOME_LENGTH = W2 + NUM_OUTPUTS * (NUM_HIDDEN + 1);
-
-// Names and genome layout, for drawing the brain.
-const JOINT_NAMES = LEGS.flatMap((leg) =>
-  JOINT_TYPES.map((t) => `${leg.name} ${t.name}`),
-);
-export const BRAIN = {
-  inputs: NUM_INPUTS,
-  hidden: NUM_HIDDEN,
-  outputs: NUM_OUTPUTS,
-  w1: W1,
-  w2: W2,
-  inputNames: [
-    ...JOINT_NAMES.map((n) => `${n} angle`),
-    ...LEGS.map((leg) => `${leg.name} foot on ground`),
-    'down (forward)',
-    'down (up)',
-    'down (sideways)',
-    'speed forward',
-    'speed up',
-    'speed sideways',
-    'roll',
-    'yaw',
-    'pitch',
-    'clock sin',
-    'clock cos',
-    'constant',
-  ],
-  outputNames: JOINT_NAMES.map((n) => `${n} target`),
+// Turn genes into sizes in meters.
+export const bodyPlan = (genome) => {
+  const torso = {
+    hx: span(0.2, 0.55, genome.torso.length),
+    hy: span(0.05, 0.1, genome.torso.height),
+    hz: span(0.1, 0.22, genome.torso.width),
+  };
+  const segment = (s) => ({
+    length: span(0.12, 0.4, s.length),
+    radius: span(0.028, 0.06, s.thickness),
+    bend: s.bend >= 0 ? 1 : -1,
+  });
+  return {
+    torso,
+    clockHz: 1.5 * 2 ** clamp(genome.clock, -1, 1),
+    pairs: genome.pairs.map((pair) => ({
+      x: clamp(pair.at, -1, 1) * torso.hx * 0.9,
+      segments: pair.segments.map(segment),
+      wiring: pair,
+    })),
+    tail: genome.tail && {
+      segments: genome.tail.segments.map(segment),
+      wiring: genome.tail,
+    },
+  };
 };
 
-export const randomGenome = (random) => {
-  const genome = new Float32Array(GENOME_LENGTH);
-  for (let i = 0; i < NUM_HIDDEN * NUM_INPUTS; i++) {
-    genome[W1 + i] = gaussian(random) / Math.sqrt(NUM_INPUTS);
-  }
-  for (let i = 0; i < NUM_OUTPUTS * (NUM_HIDDEN + 1); i++) {
-    genome[W2 + i] = (0.3 * gaussian(random)) / Math.sqrt(NUM_HIDDEN + 1);
-  }
-  return genome;
-};
-
-const gene = (genome, i) => Math.max(-1, Math.min(1, genome[i]));
-
-export const bodyPlan = (genome) => ({
-  torso: {hx: 0.35 * (1 + 0.4 * gene(genome, 0)), hy: 0.07, hz: 0.16},
-  thigh: [0.3 * (1 + 0.4 * gene(genome, 1)), 0.3 * (1 + 0.4 * gene(genome, 3))],
-  shin: [0.3 * (1 + 0.4 * gene(genome, 2)), 0.3 * (1 + 0.4 * gene(genome, 4))],
-  clockHz: 1.5 * 2 ** gene(genome, 5),
-  thighRadius: 0.045,
-  shinRadius: 0.035,
-});
+// Every joint is a hinge that swings forward and back (about z). A leg's top
+// joint is a hip; the ones below are knees, which bend one way or the other.
+// Brain outputs are centered on a standing pose with knees slightly bent.
+const AXIS = {x: 0, y: 0, z: 1};
+const HIP = {min: -1.2, max: 1.2, rest: 0, swing: 1};
+const KNEE_BACK = {min: -2.2, max: 0.2, rest: -0.4, swing: 1};
+const KNEE_FORWARD = {min: -0.2, max: 2.2, rest: 0.4, swing: 1};
+const TAIL = {min: -1, max: 1, rest: 0, swing: 0.8};
+const SEGMENT_NAMES = ['hip', 'knee', 'ankle'];
 
 // ---------- Quaternions ----------
 
@@ -262,105 +213,179 @@ export class Creature {
     this.genome = genome;
     const plan = (this.plan = bodyPlan(genome));
     const {torso} = plan;
-    const legLength = Math.max(
-      plan.thigh[0] + plan.shin[0],
-      plan.thigh[1] + plan.shin[1],
-    );
-    const torsoY =
-      groundHeight(terrain, 0, z) +
-      legLength +
-      plan.shinRadius +
-      torso.hy +
-      0.03;
+    const legLength = (pair) =>
+      pair.segments.reduce((sum, s) => sum + s.length, 0) +
+      pair.segments.at(-1).radius;
+    const longest = Math.max(0, ...plan.pairs.map(legLength));
+    const torsoY = groundHeight(terrain, 0, z) + longest + torso.hy + 0.03;
 
-    const addBody = (x, y, bz, collider, density = LEG_DENSITY) => {
+    this.bodies = [];
+    this.colliders = [];
+    this.shapes = []; // for drawing: {kind: 'box', hx, hy, hz} or a capsule
+    this.joints = [];
+    this.feet = [];
+
+    const addBody = (x, y, bz, shape, density) => {
       const body = world.createRigidBody(
         RAPIER.RigidBodyDesc.dynamic().setTranslation(x, y, bz),
       );
-      world.createCollider(
+      const collider =
+        shape.kind === 'box'
+          ? RAPIER.ColliderDesc.cuboid(shape.hx, shape.hy, shape.hz)
+          : RAPIER.ColliderDesc.capsule(shape.half, shape.radius);
+      // Tail segments lie along x. Turning the collider, not the body, keeps
+      // every body's frame lined up with the torso's, so joint angles start
+      // at zero.
+      if (shape.horizontal) {
+        collider.setRotation({w: Math.SQRT1_2, x: 0, y: 0, z: Math.SQRT1_2});
+      }
+      const created = world.createCollider(
         collider
           .setDensity(density)
           .setFriction(1)
           .setCollisionGroups(creatureGroups),
         body,
       );
+      this.colliders.push(created);
+      this.bodies.push(body);
+      this.shapes.push(shape);
       return body;
     };
-    const addJoint = (parent, child, pivot, type) => {
+    const addJoint = (parent, child, pivot, type, wiring, name) => {
       const p = parent.translation();
       const c = child.translation();
       const joint = world.createImpulseJoint(
         RAPIER.JointData.revolute(
           {x: pivot.x - p.x, y: pivot.y - p.y, z: pivot.z - p.z},
           {x: pivot.x - c.x, y: pivot.y - c.y, z: pivot.z - c.z},
-          type.axis,
+          AXIS,
         ),
         parent,
         child,
         true,
       );
       joint.setLimits(type.min, type.max);
-      joint.configureMotorModel(RAPIER.MotorModel.ForceBased);
-      joint.setMotorMaxForce(MOTOR_MAX_TORQUE);
-      joint.configureMotorPosition(type.rest, MOTOR_STIFFNESS, MOTOR_DAMPING);
-      return {
+      this.joints.push({
         joint,
         parent: this.bodies.indexOf(parent),
         child: this.bodies.indexOf(child),
+        axis: AXIS,
+        wiring,
+        name,
         ...type,
-      };
+      });
     };
 
-    this.torso = addBody(
-      0,
-      torsoY,
-      z,
-      RAPIER.ColliderDesc.cuboid(torso.hx, torso.hy, torso.hz),
-      TORSO_DENSITY,
-    );
-    this.bodies = [this.torso];
-    this.joints = [];
-    this.feet = [];
-    this.legs = LEGS.map((leg) => {
-      const pair = leg.front > 0 ? 0 : 1;
-      const thighLength = plan.thigh[pair];
-      const shinLength = plan.shin[pair];
-      const hip = {
-        x: leg.front * torso.hx * 0.8,
-        y: torsoY - torso.hy,
-        z: z + leg.side * torso.hz,
-      };
-      const knee = {...hip, y: hip.y - thighLength};
-      const thigh = addBody(
-        hip.x,
-        hip.y - thighLength / 2,
-        hip.z,
-        RAPIER.ColliderDesc.capsule(thighLength / 2, plan.thighRadius),
-      );
-      const shin = addBody(
-        knee.x,
-        knee.y - shinLength / 2,
-        knee.z,
-        RAPIER.ColliderDesc.capsule(shinLength / 2, plan.shinRadius),
-      );
-      this.bodies.push(thigh, shin);
-      this.joints.push(
-        addJoint(this.torso, thigh, hip, JOINT_TYPES[0]),
-        addJoint(thigh, shin, knee, JOINT_TYPES[1]),
-      );
-      this.feet.push({
-        shin: this.bodies.indexOf(shin),
-        offset: {x: 0, y: -shinLength / 2, z: 0},
-      });
-      return {thigh, shin, thighLength, shinLength};
+    this.torso = addBody(0, torsoY, z, {kind: 'box', ...torso}, TORSO_DENSITY);
+    plan.pairs.forEach((pair, p) => {
+      for (const [side, label] of [
+        [1, 'L'],
+        [-1, 'R'],
+      ]) {
+        const wiring = side > 0 ? pair.wiring.left : pair.wiring.right;
+        let parent = this.torso;
+        let pivot = {x: pair.x, y: torsoY - torso.hy, z: z + side * torso.hz};
+        pair.segments.forEach((seg, k) => {
+          const body = addBody(
+            pivot.x,
+            pivot.y - seg.length / 2,
+            pivot.z,
+            {kind: 'capsule', half: seg.length / 2, radius: seg.radius},
+            LEG_DENSITY,
+          );
+          const type = k ? (seg.bend < 0 ? KNEE_BACK : KNEE_FORWARD) : HIP;
+          addJoint(
+            parent,
+            body,
+            pivot,
+            type,
+            wiring.joints[k],
+            `${p + 1}${label} ${SEGMENT_NAMES[k]}`,
+          );
+          parent = body;
+          pivot = {...pivot, y: pivot.y - seg.length};
+        });
+        const last = pair.segments.at(-1);
+        this.feet.push({
+          body: this.bodies.indexOf(parent),
+          offset: {x: 0, y: -last.length / 2, z: 0},
+          radius: last.radius,
+          wiring: wiring.foot,
+          name: `${p + 1}${label} foot`,
+        });
+      }
     });
+    if (plan.tail) {
+      let parent = this.torso;
+      let pivot = {x: -torso.hx, y: torsoY, z};
+      plan.tail.segments.forEach((seg, k) => {
+        const body = addBody(
+          pivot.x - seg.length / 2,
+          pivot.y,
+          pivot.z,
+          {
+            kind: 'capsule',
+            half: seg.length / 2,
+            radius: seg.radius,
+            horizontal: true,
+          },
+          LEG_DENSITY,
+        );
+        addJoint(
+          parent,
+          body,
+          pivot,
+          TAIL,
+          plan.tail.wiring.joints[k],
+          `tail ${k + 1}`,
+        );
+        parent = body;
+        pivot = {...pivot, x: pivot.x - seg.length};
+      });
+    }
+
+    const limbs = this.bodies.slice(1).reduce((s, b) => s + b.mass(), 0);
+    this.colliders[0].setMass(Math.max(limbs, 2));
+
+    // Motors are stronger for heavier bodies on fewer legs, so a stubby
+    // biped and a big octopod can both hold themselves up.
+    const mass = (this.mass = this.bodies.reduce((s, b) => s + b.mass(), 0));
+    const legs = Math.max(2, plan.pairs.length * 2);
+    this.strength = clamp(mass / legs / BASE_LOAD, 0.5, 5);
+    for (const j of this.joints) {
+      j.joint.configureMotorModel(RAPIER.MotorModel.ForceBased);
+      j.joint.setMotorMaxForce(MOTOR_MAX_TORQUE * this.strength);
+      j.joint.configureMotorPosition(
+        j.rest,
+        MOTOR_STIFFNESS * this.strength,
+        MOTOR_DAMPING * this.strength,
+      );
+    }
+
+    // The brain's input weights, gathered from each leg's wiring into one
+    // matrix: one row per hidden neuron, one column per sense.
+    const J = this.joints.length;
+    const F = this.feet.length;
+    const inputs = J + F + BODY_SENSES;
+    this.numInputs = inputs;
+    this.weightsIn = new Float32Array(HIDDEN * inputs);
+    for (let h = 0; h < HIDDEN; h++) {
+      const row = h * inputs;
+      this.joints.forEach((j, c) => (this.weightsIn[row + c] = j.wiring.in[h]));
+      this.feet.forEach((f, c) => (this.weightsIn[row + J + c] = f.wiring[h]));
+      for (let k = 0; k < BODY_SENSES; k++) {
+        this.weightsIn[row + J + F + k] = genome.body[h * BODY_SENSES + k];
+      }
+    }
+    this.memory = genome.memory;
 
     this.startX = this.torso.translation().x;
     this.steps = 0;
     this.uprightSteps = 0;
-    this.inputs = new Float32Array(NUM_INPUTS);
-    this.hidden = new Float32Array(NUM_HIDDEN);
-    this.outputs = new Float32Array(NUM_OUTPUTS);
+    this.inputs = new Float32Array(inputs);
+    this.hidden = new Float32Array(HIDDEN);
+    this.previous = new Float32Array(HIDDEN);
+    this.outputs = new Float32Array(J);
   }
 
   // Read every body's pose once per step; each read crosses into WASM.
@@ -378,11 +403,11 @@ export class Creature {
   }
 
   footClearance(foot) {
-    const {p, q} = this.poses[foot.shin];
+    const {p, q} = this.poses[foot.body];
     const o = rotate(q, foot.offset);
     const x = p.x + o.x;
     const z = p.z + o.z;
-    return p.y + o.y - this.plan.shinRadius - groundHeight(this.terrain, x, z);
+    return p.y + o.y - foot.radius - groundHeight(this.terrain, x, z);
   }
 
   sense() {
@@ -417,24 +442,32 @@ export class Creature {
     this.x = p.x;
   }
 
-  // Run the brain and point each joint's motor at the angle it chooses.
+  // Run the brain and point each joint's motor at the angle it chooses. The
+  // hidden neurons also hear what they were all doing a step ago, which
+  // gives the brain a short memory.
   think() {
-    const {genome, inputs, hidden} = this;
-    for (let h = 0; h < NUM_HIDDEN; h++) {
+    const {weightsIn, memory, inputs, hidden, previous, numInputs} = this;
+    previous.set(hidden);
+    for (let h = 0; h < HIDDEN; h++) {
       let sum = 0;
-      const row = W1 + h * NUM_INPUTS;
-      for (let i = 0; i < NUM_INPUTS; i++) sum += genome[row + i] * inputs[i];
+      const row = h * numInputs;
+      for (let i = 0; i < numInputs; i++) sum += weightsIn[row + i] * inputs[i];
+      const back = h * HIDDEN;
+      for (let k = 0; k < HIDDEN; k++) sum += memory[back + k] * previous[k];
       hidden[h] = Math.tanh(sum);
     }
-    for (let o = 0; o < NUM_OUTPUTS; o++) {
-      const row = W2 + o * (NUM_HIDDEN + 1);
-      let sum = genome[row + NUM_HIDDEN];
-      for (let h = 0; h < NUM_HIDDEN; h++) sum += genome[row + h] * hidden[h];
-      const j = this.joints[o];
+    const {strength} = this;
+    this.joints.forEach((j, o) => {
+      const w = j.wiring.out;
+      let sum = w[HIDDEN];
+      for (let h = 0; h < HIDDEN; h++) sum += w[h] * hidden[h];
       this.outputs[o] = Math.tanh(sum);
-      const target = j.rest + j.swing * this.outputs[o];
-      j.joint.configureMotorPosition(target, MOTOR_STIFFNESS, MOTOR_DAMPING);
-    }
+      j.joint.configureMotorPosition(
+        j.rest + j.swing * this.outputs[o],
+        MOTOR_STIFFNESS * strength,
+        MOTOR_DAMPING * strength,
+      );
+    });
   }
 
   // Sense and think; call before each world.step(). Nothing ends early: a
@@ -447,7 +480,7 @@ export class Creature {
     if (!this.down) this.uprightSteps++;
   }
 
-  // Tipped more than 60°, for the display. It doesn't affect scoring.
+  // Tipped more than 60°.
   get down() {
     return this.up < 0.5;
   }

@@ -1,15 +1,16 @@
-// One island: evolves its own population as fast as it can, reports each
-// generation's champion, and takes in migrants from other islands.
+// One island: evolves its own population as fast as it can and reports each
+// generation's champion. Islands never trade creatures, so each keeps its own
+// body plans.
 
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
-import {evaluate, makeRandom, makeTerrain} from './sim.js';
+import {evaluate, makeTerrain} from './sim.js';
+import {makeRandom} from './random.js';
 import {nextGeneration, randomPopulation} from './evolve.js';
 
 let island;
 let generation = 0;
 let population;
 let random;
-const migrants = [];
 
 // Listen before RAPIER finishes loading so no message is missed.
 const ready = new Promise((resolve) => {
@@ -19,8 +20,6 @@ const ready = new Promise((resolve) => {
       random = makeRandom(data.seed);
       population = randomPopulation(random);
       resolve();
-    } else if (data.type === 'migrant') {
-      migrants.push(data.genome);
     }
   };
 });
@@ -49,9 +48,6 @@ for (;;) {
   });
 
   population = nextGeneration(scored, random);
-  // Migrants replace the newest, untested children at the end.
-  while (migrants.length)
-    population[population.length - migrants.length] = migrants.pop();
   generation++;
 
   // Let messages in before the next generation.

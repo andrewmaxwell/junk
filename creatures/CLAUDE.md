@@ -7,7 +7,9 @@ Notes on what was learned the hard way. See README.md for what it does.
 - Heightfield layout: `ColliderDesc.heightfield(nrows, ncols, heights, scale)` has rows along **z** and columns along **x**, stored column by column, so `heights[i * (nz + 1) + j]` with i along x. `test.js` checks this with raycasts; the wrong order put the sensed ground up to 75cm off the physics ground.
 - Multibody joints have no motors in the JS API, so joints are impulse joints. `SphericalImpulseJoint` also lacks `configureMotorModel` here.
 - Use `MotorModel.ForceBased` with `setMotorMaxForce`; stiffness is then roughly N·m/rad. `AccelerationBased` with the same numbers barely reached its targets.
-- A chain of impulse joints with a light body in the middle (a 0.2kg hip link for a sideways hip joint) blew apart: joints swung past their limits and creatures collapsed. That's why legs only have hip and knee for now. A heavier link or more solver iterations didn't fix it reliably.
+- A chain of impulse joints with a light body in the middle (a 0.2kg hip link for a sideways hip joint) blew apart: joints swung past their limits and creatures collapsed. That's why every joint is a forward/back hinge. A heavier link or more solver iterations didn't fix it reliably.
+- The same goes for a light torso carrying heavy limbs. With evolving bodies, an 8-legged creature with a 3kg torso and 14kg of legs blew up (parts at 50m/s, flung 50m down the course, scoring 52-63) even with its brain silenced. More solver iterations, PGS iterations, a half time step, angular damping and weaker motors didn't fix it; a torso as dense as the legs did, but overloaded knees past their limits in other bodies. Now the torso's mass is set equal to its limbs' (`setMass` after the limbs are built). Across 300 random bodies the fastest part then stays under about 6m/s; test.js runs 80.
+- A cap on how fast joint targets can move (8 rad/s) was tried against that blowup and didn't help, so it was removed.
 - At stiffness 80 a neutral creature slowly folded up and fell over; 300 holds it (`test.js` checks a neutral brain stands for a whole episode). A light torso (density 150) helps too.
 - Rapier splits each heightfield cell into two triangles along the (i+1, j)–(i, j+1) diagonal. `groundHeight` uses the same split; bilinear blending was up to 9cm off on sharp bumps.
 - Creatures used to fall forever when they wandered off the strip, because the flat ground around it was only drawn. `createWorld` adds flat colliders on every side; `test.js` checks for gaps.
@@ -23,9 +25,11 @@ Notes on what was learned the hard way. See README.md for what it does.
 ## Evolution
 
 - When falling ended a creature's run, evolution without a bonus for staying upright found lunging forward and falling (about 0.8m) and stayed there. Now falling doesn't end a run. With distance alone as the score, every island learned to flip over and scoot on its back within a minute and never walked; see the comment on `UPRIGHT_BONUS` in sim.js for the measured alternatives. The comparison script evolved 2 seeds × 100 generations per option headless in Node, about 4 minutes each.
+- Bodies evolve: 1-4 mirrored leg pairs of 1-3 segments, optional tail, sizes per segment. Each leg pair carries its own brain wiring, so structural mutations (duplicate/remove a pair, grow/shrink a segment or tail) keep the rest of the brain intact. Crossover only happens between identical body plans. Migration between islands was removed so islands keep distinct bodies.
+- The brain is recurrent: hidden neurons also read all hidden neurons from the previous step (`memory`, 16×16).
 - Brain outputs are centered on a standing pose (knees slightly bent) and the first random weights are small, so new creatures stand and twitch rather than collapse.
 - An earlier version made the ground bumpier in levels as the islands improved, with new random ground every generation, and stopped scoring creatures once they tipped over. Replaced by fixed ground that gets rougher with distance and no disqualification, so creatures can get back up or scoot. Leveling on a generation's best score raced the ground ahead of the creatures (best of 48 on random ground is partly luck); retesting the previous champion worked better.
-- Migrating every 10 generations let one genome take over most islands within a minute; every 30 keeps them distinct.
+- Migrating every 10 generations let one genome take over most islands within a minute. Migration is gone now that bodies evolve.
 
 ## Working on it
 

@@ -1,31 +1,81 @@
 // A simple genetic algorithm: keep the best few unchanged, and fill the rest
-// of the population with mutated children of the top quarter.
+// of the population with mutated children of the top quarter. Now and then a
+// child's body plan changes too: it gains or loses legs, leg segments, or a
+// tail.
 
-import {gaussian, randomGenome} from './sim.js';
+import {
+  clone,
+  randomGenome,
+  rewire,
+  sameShape,
+  structuralMutations,
+} from './genome.js';
+import {gaussian} from './random.js';
 
 export const POPULATION = 48;
 const ELITES = 4;
 const PARENTS = 12;
 const MUTATION_RATE = 0.1; // chance each gene changes
 const MUTATION_SIZE = 0.3;
+const STRUCTURE_RATE = 0.08; // chance a child's body plan changes
 
-export const randomPopulation = (random) =>
-  Array.from({length: POPULATION}, () => randomGenome(random));
-
-const crossover = (a, b, random) => {
-  // Take a run of genes from each parent, so neurons tend to stay whole.
-  const child = new Float32Array(a);
-  const start = Math.floor(random() * a.length);
-  const end = start + Math.floor(random() * (a.length - start));
-  child.set(b.subarray(start, end), start);
-  return child;
+// An island starts from one random body plan: everyone shares it, with
+// slightly different proportions and their own random brains. Different
+// islands start from different plans, so they look different from the start.
+export const randomPopulation = (random) => {
+  const founder = randomGenome(random);
+  return Array.from({length: POPULATION}, (_, i) =>
+    i ? rewire(founder, random) : founder,
+  );
 };
 
-const mutate = (genome, random) => {
-  for (let i = 0; i < genome.length; i++) {
-    if (random() < MUTATION_RATE) genome[i] += gaussian(random) * MUTATION_SIZE;
+// Change every number in the genome a little, here and there.
+const mutate = (value, random) => {
+  if (value instanceof Float32Array) {
+    for (let i = 0; i < value.length; i++) {
+      if (random() < MUTATION_RATE)
+        value[i] += gaussian(random) * MUTATION_SIZE;
+    }
+  } else if (Array.isArray(value)) {
+    value.forEach((v, i) => {
+      if (typeof v === 'number') {
+        if (random() < MUTATION_RATE)
+          value[i] += gaussian(random) * MUTATION_SIZE;
+      } else mutate(v, random);
+    });
+  } else if (value && typeof value === 'object') {
+    for (const key of Object.keys(value)) {
+      const v = value[key];
+      if (typeof v === 'number') {
+        if (random() < MUTATION_RATE)
+          value[key] = v + gaussian(random) * MUTATION_SIZE;
+      } else mutate(v, random);
+    }
   }
-  return genome;
+  return value;
+};
+
+const changeShape = (genome, random) => {
+  const ops = Object.values(structuralMutations);
+  // Try mutations in a random order until one applies.
+  for (const op of ops.sort(() => random() - 0.5)) {
+    if (op(genome, random)) return;
+  }
+};
+
+// Two parents with the same body plan: take each leg pair, the tail, and each
+// piece of the brain whole from one parent or the other, so neurons stay
+// intact.
+const crossover = (a, b, random) => {
+  const child = clone(a);
+  const from = () => (random() < 0.5 ? a : b);
+  child.torso = clone(from().torso);
+  child.clock = from().clock;
+  child.pairs = a.pairs.map((_, i) => clone(from().pairs[i]));
+  if (a.tail) child.tail = clone(from().tail);
+  child.body = new Float32Array(from().body);
+  child.memory = new Float32Array(from().memory);
+  return child;
 };
 
 // scored: [{genome, fitness}], any order
@@ -34,11 +84,13 @@ export const nextGeneration = (scored, random) => {
   const pick = () => ranked[Math.floor(random() * PARENTS)].genome;
   const next = ranked.slice(0, ELITES).map((s) => s.genome);
   while (next.length < POPULATION) {
+    const a = pick();
+    const b = pick();
     const child =
-      random() < 0.5
-        ? crossover(pick(), pick(), random)
-        : new Float32Array(pick());
-    next.push(mutate(child, random));
+      random() < 0.5 && sameShape(a, b) ? crossover(a, b, random) : clone(a);
+    mutate(child, random);
+    if (random() < STRUCTURE_RATE) changeShape(child, random);
+    next.push(child);
   }
   return next;
 };

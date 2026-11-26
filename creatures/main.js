@@ -3,6 +3,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
 import {drawBrain, neuronAt} from './brainView.js';
 import {drawChart} from './chart.js';
+import {describe} from './genome.js';
 import {
   Creature,
   DT,
@@ -20,7 +21,6 @@ const ISLANDS = Math.max(
   2,
   Math.min(isPhone ? 4 : 8, (navigator.hardwareConcurrency || 4) - 2),
 );
-const MIGRATION_INTERVAL = 30; // generations
 const RATE_WINDOW = 10; // seconds, for the speed readout
 
 const showError = (message) => {
@@ -85,13 +85,6 @@ const onGeneration = (island, data) => {
   island.history.push({t, score: data.best.fitness});
   if (island.history.length > 1500) {
     island.history = island.history.filter((_, k) => k % 2 === 0);
-  }
-
-  if (data.generation % MIGRATION_INTERVAL === 0) {
-    islands[(island.index + 1) % ISLANDS].worker.postMessage({
-      type: 'migrant',
-      genome: data.best.genome,
-    });
   }
 };
 
@@ -305,19 +298,13 @@ for (let x = 5; x < TERRAIN.x1; x += 5) {
 }
 
 const creatureMeshes = (creature, color) => {
-  const material = new THREE.MeshStandardMaterial({
-    color,
-    roughness: 0.55,
-  });
-  const {torso, thighRadius, shinRadius} = creature.plan;
-  const geometries = [
-    new THREE.BoxGeometry(torso.hx * 2, torso.hy * 2, torso.hz * 2),
-    ...creature.legs.flatMap((leg) => [
-      new THREE.CapsuleGeometry(thighRadius, leg.thighLength, 6, 12),
-      new THREE.CapsuleGeometry(shinRadius, leg.shinLength, 6, 12),
-    ]),
-  ];
-  return geometries.map((geometry, body) => {
+  const material = new THREE.MeshStandardMaterial({color, roughness: 0.55});
+  return creature.shapes.map((shape, body) => {
+    const geometry =
+      shape.kind === 'box'
+        ? new THREE.BoxGeometry(shape.hx * 2, shape.hy * 2, shape.hz * 2)
+        : new THREE.CapsuleGeometry(shape.radius, shape.half * 2, 6, 12);
+    if (shape.horizontal) geometry.rotateZ(Math.PI / 2);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = true;
     mesh.userData.body = body;
@@ -587,7 +574,7 @@ const updatePanels = () => {
     r.row.querySelector('.now').textContent =
       `${creature.distance().toFixed(1)} m${status}`;
     r.row.querySelector('.best').textContent =
-      `gen ${champion.generation} scored ${champion.fitness.toFixed(1)}`;
+      `${describe(champion.genome)} · ${champion.fitness.toFixed(1)}`;
     r.row.classList.toggle('selected', r.island.index === selected);
   }
   const waiting = islands.filter((s) => !s.champion).length;
@@ -598,12 +585,12 @@ const updatePanels = () => {
 
   const runner = race.runners.find((r) => r.island.index === selected);
   if (runner) {
-    const {plan} = runner.creature;
+    const {plan, mass} = runner.creature;
     $('#brain .title').textContent =
       `Island ${runner.island.index + 1}'s champion, generation ${runner.champion.generation}`;
     $('#brain .facts').textContent =
-      `walked ${runner.creature.distance().toFixed(1)} m · clock ${plan.clockHz.toFixed(1)} Hz · ` +
-      `legs ${(plan.thigh[0] + plan.shin[0]).toFixed(2)} m front, ${(plan.thigh[1] + plan.shin[1]).toFixed(2)} m back`;
+      `${describe(runner.champion.genome)} · ${mass.toFixed(1)} kg · ` +
+      `clock ${plan.clockHz.toFixed(1)} Hz · walked ${runner.creature.distance().toFixed(1)} m`;
     $('#brain .dot').style.background = runner.island.color.getStyle();
   }
 };
