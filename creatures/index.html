@@ -2,39 +2,206 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
+    />
     <title>Creatures</title>
+    <meta
+      name="description"
+      content="Four-legged creatures evolve tiny brains and learn to walk, flailing at first, on ground that gets bumpier as they improve. Tap one to watch its brain think; drag one to shove it."
+    />
+    <meta property="og:title" content="Creatures" />
+    <meta
+      property="og:description"
+      content="Four-legged creatures evolve tiny brains and learn to walk, flailing at first, on ground that gets bumpier as they improve. Tap one to watch its brain think; drag one to shove it."
+    />
+    <meta
+      property="og:image"
+      content="https://andrewmaxwell.github.io/junk/creatures/image.png"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='9' width='22' height='7' rx='2' fill='%23b77fd6'/%3E%3Cpath d='M8 16l-2 6 2 5M12 16l1 6-2 5M21 16l-1 6 2 5M25 16l2 6-2 5' stroke='%237a4fa0' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
     <style>
+      :root {
+        --ink: #1d2b36;
+        --dim: #5b6b78;
+        --panel: rgb(255 255 255 / 0.74);
+      }
+      html,
       body {
         margin: 0;
+        height: 100%;
         overflow: hidden;
-        background: #cfe3f0;
-      }
-      #hud {
-        position: fixed;
-        top: 12px;
-        left: 12px;
-        padding: 10px 14px;
-        border-radius: 10px;
-        background: rgb(255 255 255 / 0.72);
-        backdrop-filter: blur(6px);
-        color: #1d2b36;
+        background: #d6e7f2;
+        color: var(--ink);
         font:
-          13px/1.55 system-ui,
+          13px/1.45 system-ui,
           sans-serif;
         font-variant-numeric: tabular-nums;
-        pointer-events: none;
-        white-space: pre;
       }
-      #hud .dot {
+      #scene canvas {
+        display: block;
+        touch-action: none;
+      }
+      .panel {
+        position: fixed;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: var(--panel);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        box-shadow: 0 2px 12px rgb(20 40 60 / 0.12);
+      }
+      #hud {
+        top: calc(12px + env(safe-area-inset-top));
+        left: calc(12px + env(safe-area-inset-left));
+        width: 300px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 15px;
+      }
+      .dim {
+        color: var(--dim);
+      }
+      #rows {
+        margin: 6px 0;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        width: 100%;
+        padding: 1px 4px;
+        margin: 0 -4px;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .row:hover,
+      .row.selected {
+        background: rgb(30 45 60 / 0.08);
+      }
+      .row .now {
+        flex: none;
+        width: 104px;
+        white-space: nowrap;
+      }
+      .dot {
+        flex: none;
         display: inline-block;
-        width: 9px;
-        height: 9px;
-        margin-right: 6px;
+        width: 10px;
+        height: 10px;
         border-radius: 50%;
       }
-      #hud .dim {
-        color: #5b6b78;
+      #chart {
+        display: block;
+        width: 100%;
+        height: 70px;
+        margin-top: 4px;
+      }
+      .note {
+        font-size: 11.5px;
+      }
+      .buttons {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-top: 8px;
+      }
+      button.action {
+        padding: 6px 12px;
+        border: 1px solid rgb(30 45 60 / 0.2);
+        border-radius: 8px;
+        background: white;
+        color: inherit;
+        font: inherit;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      #brain {
+        right: calc(12px + env(safe-area-inset-right));
+        bottom: calc(12px + env(safe-area-inset-bottom));
+        width: 380px;
+      }
+      #brain canvas {
+        display: block;
+        width: 100%;
+        height: 330px;
+        touch-action: none;
+      }
+      #brain header {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      #brain .title {
+        flex: 1;
+        font-weight: 600;
+      }
+      #brain .close {
+        width: 32px;
+        height: 32px;
+        border: 0;
+        border-radius: 8px;
+        background: rgb(30 45 60 / 0.08);
+        font-size: 18px;
+        cursor: pointer;
+      }
+      #neuron {
+        min-height: 1.45em;
+      }
+      #error {
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        max-width: 320px;
+        background: #fff3f0;
+        color: #8a2a12;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 600px) {
+        #hud {
+          left: calc(8px + env(safe-area-inset-left));
+          right: calc(8px + env(safe-area-inset-right));
+          top: calc(8px + env(safe-area-inset-top));
+          width: auto;
+          padding: 8px 10px;
+        }
+        #rows {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          column-gap: 8px;
+        }
+        .row {
+          min-height: 32px;
+          margin: 0;
+        }
+        .row .best {
+          display: none;
+        }
+        #chart {
+          height: 54px;
+        }
+        #brain {
+          left: calc(8px + env(safe-area-inset-left));
+          right: calc(8px + env(safe-area-inset-right));
+          bottom: calc(8px + env(safe-area-inset-bottom));
+          width: auto;
+        }
+        #brain canvas {
+          height: 260px;
+        }
       }
     </style>
     <script type="importmap">
@@ -47,7 +214,34 @@
     </script>
   </head>
   <body>
-    <div id="hud"></div>
+    <div id="scene"></div>
+    <div id="hud" class="panel">
+      <h1>Creatures learning to walk</h1>
+      <div id="stats" class="dim">Loading physics…</div>
+      <div id="rows"></div>
+      <div id="waiting" class="dim note"></div>
+      <canvas id="chart"></canvas>
+      <div class="note dim">
+        Best score on each island; dashed lines mark bumpier ground.
+        <span id="score-note"></span>
+      </div>
+      <div class="buttons">
+        <button id="restart" class="action">Start over</button>
+        <span class="note dim hint"
+          >Tap a creature to see its brain. Drag one to shove it.</span
+        >
+      </div>
+    </div>
+    <div id="brain" class="panel" hidden>
+      <header>
+        <span class="dot"></span><span class="title"></span>
+        <button class="close" aria-label="Close">×</button>
+      </header>
+      <div class="facts note dim"></div>
+      <canvas></canvas>
+      <div id="neuron" class="note dim"></div>
+    </div>
+    <div id="error" class="panel" hidden></div>
     <script type="module" src="main.js"></script>
   </body>
 </html>

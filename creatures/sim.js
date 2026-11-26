@@ -32,9 +32,10 @@ export const gaussian = (random) =>
 
 // ---------- Terrain ----------
 
-// A strip of ground running along +x. Level 0 is flat; each level adds about
-// 3cm of bump height. The first few meters stay flat so creatures start level.
-export const TERRAIN = {x0: -5, x1: 45, z0: -4, z1: 4, cell: 0.1};
+// A strip of ground running along +x. Level 0 is flat; each level raises the
+// tallest bumps by about 2cm (level 5: bumps up to 11cm, legs are 60cm). The first few meters and the edges stay flat, so
+// creatures start level and the strip blends into the flat ground around it.
+export const TERRAIN = {x0: -5, x1: 45, z0: -4, z1: 4, cell: 0.2};
 
 export const makeTerrain = (level, seed) => {
   const {x0, x1, z0, z1, cell} = TERRAIN;
@@ -43,7 +44,7 @@ export const makeTerrain = (level, seed) => {
   const random = makeRandom(seed);
   const waves = Array.from({length: 16}, () => {
     const angle = random() * Math.PI * 2;
-    const wavelength = 0.7 + random() * 3.5;
+    const wavelength = 1 + random() * 3.5;
     const k = (2 * Math.PI) / wavelength;
     return {
       kx: Math.cos(angle) * k,
@@ -59,10 +60,12 @@ export const makeTerrain = (level, seed) => {
     const fade = Math.min(1, Math.max(0, (x - 1) / 4));
     for (let j = 0; j <= nz; j++) {
       const z = z0 + j * cell;
+      // Flatten toward the sides so the strip meets the flat world around it.
+      const edge = Math.min(1, Math.max(0, (z1 - Math.abs(z)) / 0.8));
       let h = 0;
       for (const w of waves)
         h += w.amp * Math.sin(w.kx * x + w.kz * z + w.phase);
-      heights[i * (nz + 1) + j] = (0.008 * level * fade * h) / norm;
+      heights[i * (nz + 1) + j] = (0.008 * level * fade * edge * h) / norm;
     }
   }
   return {level, seed, nx, nz, heights};
@@ -147,6 +150,35 @@ const BODY_GENES = 6; // torso length, front thigh/shin, back thigh/shin, clock
 const W1 = BODY_GENES;
 const W2 = W1 + NUM_HIDDEN * NUM_INPUTS;
 export const GENOME_LENGTH = W2 + NUM_OUTPUTS * (NUM_HIDDEN + 1);
+
+// Names and genome layout, for drawing the brain.
+const JOINT_NAMES = LEGS.flatMap((leg) =>
+  JOINT_TYPES.map((t) => `${leg.name} ${t.name}`),
+);
+export const BRAIN = {
+  inputs: NUM_INPUTS,
+  hidden: NUM_HIDDEN,
+  outputs: NUM_OUTPUTS,
+  w1: W1,
+  w2: W2,
+  inputNames: [
+    ...JOINT_NAMES.map((n) => `${n} angle`),
+    ...LEGS.map((leg) => `${leg.name} foot on ground`),
+    'down (forward)',
+    'down (up)',
+    'down (sideways)',
+    'speed forward',
+    'speed up',
+    'speed sideways',
+    'roll',
+    'yaw',
+    'pitch',
+    'clock sin',
+    'clock cos',
+    'constant',
+  ],
+  outputNames: JOINT_NAMES.map((n) => `${n} target`),
+};
 
 export const randomGenome = (random) => {
   const genome = new Float32Array(GENOME_LENGTH);
@@ -290,6 +322,7 @@ export class Creature {
     this.fallen = false;
     this.inputs = new Float32Array(NUM_INPUTS);
     this.hidden = new Float32Array(NUM_HIDDEN);
+    this.outputs = new Float32Array(NUM_OUTPUTS);
   }
 
   // Read every body's pose once per step; each read crosses into WASM.
@@ -361,17 +394,18 @@ export class Creature {
       let sum = genome[row + NUM_HIDDEN];
       for (let h = 0; h < NUM_HIDDEN; h++) sum += genome[row + h] * hidden[h];
       const j = this.joints[o];
-      const target = j.rest + j.swing * Math.tanh(sum);
+      this.outputs[o] = Math.tanh(sum);
+      const target = j.rest + j.swing * this.outputs[o];
       j.joint.configureMotorPosition(target, MOTOR_STIFFNESS, MOTOR_DAMPING);
     }
   }
 
-  // Sense and act; call before each world.step(). A creature that tips over
-  // or drops its belly on the ground goes limp and stops scoring.
+  // Sense and act; call before each world.step(). A creature that tips more
+  // than 60° or drops its belly on the ground goes limp and stops scoring.
   act() {
     if (this.fallen) return;
     this.sense();
-    if (this.up < 0.3 || this.torsoClearance < this.plan.torso.hy) {
+    if (this.up < 0.5 || this.torsoClearance < this.plan.torso.hy) {
       this.fallen = true;
       this.fallDistance = this.x - this.startX;
       for (const j of this.joints) j.joint.configureMotorPosition(0, 0, 1);
@@ -409,5 +443,5 @@ export const evaluate = (RAPIER, world, terrain, genome) => {
   }
   const score = fitness(creature);
   creature.remove();
-  return score;
+  return {fitness: score, seconds: creature.steps * DT};
 };

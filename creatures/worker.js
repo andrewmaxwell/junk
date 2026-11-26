@@ -1,7 +1,7 @@
 // One island: evolves its own population as fast as it can, reports each
 // generation's champion, and takes in migrants from other islands.
 
-import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs';
+import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
 import {createWorld, evaluate, makeRandom, makeTerrain} from './sim.js';
 import {nextGeneration, randomPopulation} from './evolve.js';
 
@@ -19,8 +19,7 @@ const ready = new Promise((resolve) => {
       island = data.island;
       level = data.level;
       random = makeRandom(data.seed);
-      generation = data.saved?.generation ?? 0;
-      population = data.saved?.population ?? randomPopulation(random);
+      population = randomPopulation(random);
       resolve();
     } else if (data.type === 'level') {
       level = data.level;
@@ -42,7 +41,7 @@ for (;;) {
   const started = performance.now();
   const scored = population.map((genome) => ({
     genome,
-    fitness: evaluate(RAPIER, world, terrain, genome),
+    ...evaluate(RAPIER, world, terrain, genome),
   }));
   world.free();
 
@@ -53,10 +52,11 @@ for (;;) {
     generation,
     level: genLevel,
     best: ranked[0],
-    median: ranked[ranked.length >> 1].fitness,
-    evaluations: scored.length,
+    // Last generation's champion always comes first in the population, so
+    // this is how it did on ground it hasn't seen.
+    retest: generation > 0 ? scored[0].fitness : undefined,
+    simulated: scored.reduce((sum, s) => sum + s.seconds, 0),
     seconds: (performance.now() - started) / 1000,
-    population,
   });
 
   population = nextGeneration(scored, random);

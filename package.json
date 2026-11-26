@@ -18,6 +18,7 @@
     "xml2js": "^0.6.2"
   },
   "devDependencies": {
+    "@dimforge/rapier3d-simd-compat": "^0.21.0",
     "eslint": "^9.37.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.4",
