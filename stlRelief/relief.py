@@ -118,9 +118,14 @@ def save(man, path):
     touch after saving are seen now; keeps the main body (drops zero-volume slivers) and checks it's clean."""
     m_ = man.to_mesh(); v = np.asarray(m_.vert_properties)[:, :3]
     v = (v - [v[:, 0].min() - 1, v[:, 1].min() - 1, 0]).astype(np.float32).astype(np.float64)
-    t_ = trimesh.Trimesh(v, np.asarray(m_.tri_verts))
-    t_ = max(t_.split(only_watertight=False), key=lambda c: len(c.faces))
+    # Manifold can hand back a vertex as several copies (where pieces were joined); merge them, or the joined
+    # pieces (a tab) look like separate bodies and get dropped below
+    idx = np.arange(len(v)); idx[np.asarray(m_.merge_from_vert, np.int64)] = np.asarray(m_.merge_to_vert, np.int64)
+    t_ = trimesh.Trimesh(v, idx[np.asarray(m_.tri_verts)])
+    parts = t_.split(only_watertight=False); t_ = max(parts, key=lambda c: len(c.faces))
+    lost = sum(abs(p.volume) for p in parts if p is not t_)
     t_.export(path)
     t2 = trimesh.load(path)
-    print(os.path.basename(path), len(t2.faces), 'tris, watertight', t2.is_watertight, 'consistent', t2.is_winding_consistent, flush=True)
+    print(os.path.basename(path), len(t2.faces), 'tris, watertight', t2.is_watertight, 'consistent', t2.is_winding_consistent,
+          f'dropped {len(parts) - 1} pieces, {lost:.3f} mm³', flush=True)
     return t_

@@ -81,7 +81,9 @@ def shape(i, j):
     # on the wall's outer edges the model ends by itself; cutting there too would leave coplanar slivers
     x0, x1 = xa - (1 if i == 0 else 0), xb + (1 if i == COLS - 1 else 0)
     y_0, y_1 = ya - (1 if j == ROWS - 1 else 0), yb + (1 if j == 0 else 0)
-    sq = CrossSection.square([x1 - x0, y_1 - y_0]).translate([x0, y_0])
+    # exact corners, so a tab meets the edge at the very same coordinate (a 1e-13 sliver collapses into a
+    # pinch once the STL rounds to float32, and the tab comes off)
+    sq = CrossSection([np.array([[x0, y_0], [x1, y_0], [x1, y_1], [x0, y_1]])])
     tabs = [tab_at(xb, p, True) for p in east[i, j]] + [tab_at(ya, p, False) for p in south[i, j]]
     slots = [tab_at(xa, p, True) for p in east[i - 1, j]] + [tab_at(yb, p, False) for p in south[i, j - 1]]
     tabs = CrossSection([np.array(t) for t in tabs], FillRule.NonZero)
