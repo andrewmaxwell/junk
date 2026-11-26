@@ -32,60 +32,84 @@ export const gaussian = (random) =>
 
 // ---------- Terrain ----------
 
-// A strip of ground running along +x. Level 0 is flat; each level raises the
-// tallest bumps by about 2cm (level 5: bumps up to 11cm, legs are 60cm). The first few meters and the edges stay flat, so
-// creatures start level and the strip blends into the flat ground around it.
-export const TERRAIN = {x0: -5, x1: 45, z0: -4, z1: 4, cell: 0.2};
+// The ground is the same for every creature and every generation: flat for
+// the first few meters, then bumpier and less predictable the farther it
+// goes. Gentle rolling hills come first, then shorter, choppier bumps join in,
+// so getting farther is also getting harder. The strip's sides and far end
+// fade back to flat, where it meets the flat ground all around it.
+export const TERRAIN = {x0: -5, x1: 60, z0: -5, z1: 5, cell: 0.2, seed: 7};
 
-export const makeTerrain = (level, seed) => {
-  const {x0, x1, z0, z1, cell} = TERRAIN;
+// Each kind of bump: its wavelengths in meters, where it starts, and how much
+// taller (rms, in meters) it gets per meter beyond that.
+const BUMPS = [
+  {shortest: 2.5, longest: 5, start: 3, growth: 0.008},
+  {shortest: 1.2, longest: 2, start: 6, growth: 0.006},
+  {shortest: 0.8, longest: 1.1, start: 10, growth: 0.004},
+];
+
+export const makeTerrain = () => {
+  const {x0, x1, z0, z1, cell, seed} = TERRAIN;
   const nx = Math.round((x1 - x0) / cell);
   const nz = Math.round((z1 - z0) / cell);
   const random = makeRandom(seed);
-  const waves = Array.from({length: 16}, () => {
-    const angle = random() * Math.PI * 2;
-    const wavelength = 1 + random() * 3.5;
-    const k = (2 * Math.PI) / wavelength;
-    return {
-      kx: Math.cos(angle) * k,
-      kz: Math.sin(angle) * k,
-      phase: random() * Math.PI * 2,
-      amp: wavelength,
-    };
-  });
-  const norm = Math.sqrt(waves.reduce((sum, w) => sum + w.amp * w.amp, 0));
+  const kinds = BUMPS.map((kind) => ({
+    ...kind,
+    waves: Array.from({length: 8}, () => {
+      const angle = random() * Math.PI * 2;
+      const wavelength =
+        kind.shortest + random() * (kind.longest - kind.shortest);
+      const k = (2 * Math.PI) / wavelength;
+      return {
+        kx: Math.cos(angle) * k,
+        kz: Math.sin(angle) * k,
+        phase: random() * Math.PI * 2,
+      };
+    }),
+  }));
   const heights = new Float32Array((nx + 1) * (nz + 1));
   for (let i = 0; i <= nx; i++) {
     const x = x0 + i * cell;
-    const fade = Math.min(1, Math.max(0, (x - 1) / 4));
+    const end = Math.min(1, Math.max(0, (x1 - x) / 1.5));
     for (let j = 0; j <= nz; j++) {
       const z = z0 + j * cell;
-      // Flatten toward the sides so the strip meets the flat world around it.
-      const edge = Math.min(1, Math.max(0, (z1 - Math.abs(z)) / 0.8));
+      const side = Math.min(1, Math.max(0, (z1 - Math.abs(z)) / 1));
       let h = 0;
-      for (const w of waves)
-        h += w.amp * Math.sin(w.kx * x + w.kz * z + w.phase);
-      heights[i * (nz + 1) + j] = (0.008 * level * fade * edge * h) / norm;
+      for (const kind of kinds) {
+        const rms = Math.max(0, x - kind.start) * kind.growth;
+        if (!rms) continue;
+        let sum = 0;
+        for (const w of kind.waves) {
+          sum += Math.sin(w.kx * x + w.kz * z + w.phase);
+        }
+        // 8 unit sine waves have an rms of 2.
+        h += (rms * sum) / 2;
+      }
+      heights[i * (nz + 1) + j] = h * end * side;
     }
   }
-  return {level, seed, nx, nz, heights};
+  return {nx, nz, heights};
 };
 
-// Height of the ground under (x, z), interpolated between grid points.
+// Height of the ground under (x, z). Each grid cell is two flat triangles
+// split along the same diagonal Rapier uses, so the creatures feel exactly the
+// ground the physics has. (Blending the four corners smoothly was up to 9cm
+// off on the sharper bumps.)
 export const groundHeight = (terrain, x, z) => {
-  const {x0, z0, cell} = TERRAIN;
-  const {nx, nz, heights} = terrain;
-  const fx = Math.min(nx - 1e-6, Math.max(0, (x - x0) / cell));
-  const fz = Math.min(nz - 1e-6, Math.max(0, (z - z0) / cell));
+  const {x0, x1, z0, z1, cell} = TERRAIN;
+  if (x <= x0 || x >= x1 || z <= z0 || z >= z1) return 0;
+  const {nz, heights} = terrain;
+  const fx = (x - x0) / cell;
+  const fz = (z - z0) / cell;
   const i = Math.floor(fx);
   const j = Math.floor(fz);
   const u = fx - i;
   const v = fz - j;
   const h = (a, b) => heights[a * (nz + 1) + b];
-  return (
-    (h(i, j) * (1 - v) + h(i, j + 1) * v) * (1 - u) +
-    (h(i + 1, j) * (1 - v) + h(i + 1, j + 1) * v) * u
-  );
+  return u + v < 1
+    ? h(i, j) + u * (h(i + 1, j) - h(i, j)) + v * (h(i, j + 1) - h(i, j))
+    : h(i + 1, j + 1) +
+        (1 - u) * (h(i, j + 1) - h(i + 1, j + 1)) +
+        (1 - v) * (h(i + 1, j) - h(i + 1, j + 1));
 };
 
 export const createWorld = (RAPIER, terrain) => {
@@ -106,6 +130,20 @@ export const createWorld = (RAPIER, terrain) => {
       .setFriction(1)
       .setCollisionGroups(groundGroups),
   );
+  // Flat ground all around the strip. Without it, creatures that wandered
+  // off the strip's edge fell forever.
+  const flat = (cx, cz, hx, hz) =>
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(hx, 1, hz)
+        .setTranslation(cx, -1, cz)
+        .setFriction(1)
+        .setCollisionGroups(groundGroups),
+    );
+  const far = 500;
+  flat((x0 + x1) / 2, z1 + far, far, far); // left side, all along
+  flat((x0 + x1) / 2, z0 - far, far, far); // right side
+  flat(x1 + far, (z0 + z1) / 2, far, (z1 - z0) / 2); // past the far end
+  flat(x0 - far, (z0 + z1) / 2, far, (z1 - z0) / 2); // behind the start
   return world;
 };
 
@@ -319,7 +357,7 @@ export class Creature {
 
     this.startX = this.torso.translation().x;
     this.steps = 0;
-    this.fallen = false;
+    this.uprightSteps = 0;
     this.inputs = new Float32Array(NUM_INPUTS);
     this.hidden = new Float32Array(NUM_HIDDEN);
     this.outputs = new Float32Array(NUM_OUTPUTS);
@@ -377,7 +415,6 @@ export class Creature {
     inputs[k++] = 1;
     this.up = -down.y;
     this.x = p.x;
-    this.torsoClearance = p.y - groundHeight(this.terrain, p.x, p.z);
   }
 
   // Run the brain and point each joint's motor at the angle it chooses.
@@ -400,26 +437,24 @@ export class Creature {
     }
   }
 
-  // Sense and act; call before each world.step(). A creature that tips more
-  // than 60° or drops its belly on the ground goes limp and stops scoring.
+  // Sense and think; call before each world.step(). Nothing ends early: a
+  // creature that falls over keeps trying, and may get back up or find a
+  // way to scoot along on the ground.
   act() {
-    if (this.fallen) return;
     this.sense();
-    if (this.up < 0.5 || this.torsoClearance < this.plan.torso.hy) {
-      this.fallen = true;
-      this.fallDistance = this.x - this.startX;
-      for (const j of this.joints) j.joint.configureMotorPosition(0, 0, 1);
-      return;
-    }
     this.think();
     this.steps++;
+    if (!this.down) this.uprightSteps++;
   }
 
-  // How far it walked forward, frozen at the moment it fell.
+  // Tipped more than 60°, for the display. It doesn't affect scoring.
+  get down() {
+    return this.up < 0.5;
+  }
+
+  // How far forward it has gotten, in meters.
   distance() {
-    return this.fallen
-      ? this.fallDistance
-      : this.torso.translation().x - this.startX;
+    return this.torso.translation().x - this.startX;
   }
 
   remove() {
@@ -427,21 +462,29 @@ export class Creature {
   }
 }
 
-// Run one creature through a whole episode. Fitness is how far it walked,
-// plus a little for each second it stayed up, so that standing still beats
-// lunging forward and falling on its face.
-export const UPRIGHT_BONUS = 0.05; // meters per second
+// A creature's score is how far forward it got, however it got there, plus
+// a bonus for each second it spent upright. Falling never ends a run, so a
+// creature can get back up and carry on. Without the bonus, flipping over and
+// scooting along on its back won every time (champions upright about 6% of
+// the time, 5.7-5.9m after 100 generations); with it they walk (upright
+// 99-100%, 4.8-9.4m). A bonus of 0.1 wasn't enough, and counting only distance
+// gained while upright didn't help either.
+export const UPRIGHT_BONUS = 0.3; // per second upright
 
-export const fitness = (creature) =>
-  creature.distance() + UPRIGHT_BONUS * creature.steps * DT;
+export const score = (creature) =>
+  creature.distance() + UPRIGHT_BONUS * creature.uprightSteps * DT;
 
-export const evaluate = (RAPIER, world, terrain, genome) => {
+// Run one creature for a whole episode. Each try gets a fresh world (about 0.14ms to build),
+// which makes scores exactly repeatable; reusing one world let runs differ by
+// up to a centimeter.
+export const evaluate = (RAPIER, terrain, genome) => {
+  const world = createWorld(RAPIER, terrain);
   const creature = new Creature(RAPIER, world, genome, terrain);
-  for (let i = 0; i < EPISODE_STEPS && !creature.fallen; i++) {
+  for (let i = 0; i < EPISODE_STEPS; i++) {
     creature.act();
     world.step();
   }
-  const score = fitness(creature);
-  creature.remove();
-  return {fitness: score, seconds: creature.steps * DT};
+  const fitness = score(creature);
+  world.free();
+  return {fitness, seconds: EPISODE_STEPS * DT};
 };

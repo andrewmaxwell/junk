@@ -10,6 +10,7 @@ import {
   TERRAIN,
   UPRIGHT_BONUS,
   createWorld,
+  groundHeight,
   makeTerrain,
 } from './sim.js';
 
@@ -19,12 +20,6 @@ const ISLANDS = Math.max(
   2,
   Math.min(isPhone ? 4 : 8, (navigator.hardwareConcurrency || 4) - 2),
 );
-// The ground gets one level bumpier once the median island's champions have
-// averaged this score when retested on new ground, over the last few
-// generations. A generation's best score alone is partly luck: with 48 tries
-// on one patch of ground, someone gets a good run.
-const LEVEL_UP_SCORE = 5;
-const LEVEL_UP_WINDOW = 5; // generations
 const MIGRATION_INTERVAL = 30; // generations
 const RATE_WINDOW = 10; // seconds, for the speed readout
 
@@ -49,16 +44,12 @@ try {
 // ---------- Evolution, in workers ----------
 
 let islands = [];
-let level = 0;
-let levelUps = [];
 let evaluationLog = [];
 let startedAt = performance.now();
 const elapsed = () => (performance.now() - startedAt) / 1000;
 
 const startEvolution = () => {
   for (const island of islands) island.worker.terminate();
-  level = 0;
-  levelUps = [];
   evaluationLog = [];
   startedAt = performance.now();
   islands = Array.from({length: ISLANDS}, (_, i) => {
@@ -66,8 +57,7 @@ const startEvolution = () => {
       index: i,
       color: new THREE.Color().setHSL(i / ISLANDS, 0.7, 0.55),
       generation: 0,
-      champion: undefined, // {genome, fitness, generation} on the current ground
-      recent: [], // champion scores on the current ground
+      champion: undefined, // {genome, fitness, generation}
       history: [], // {t, score} for the chart
       worker: new Worker('./worker.js', {type: 'module'}),
     };
@@ -79,7 +69,6 @@ const startEvolution = () => {
     island.worker.postMessage({
       type: 'start',
       island: i,
-      level,
       seed: (Math.random() * 2 ** 31) | 0,
     });
     return island;
@@ -91,15 +80,11 @@ const onGeneration = (island, data) => {
   const t = elapsed();
   island.generation = data.generation;
   evaluationLog.push({t, simulated: data.simulated});
-  if (data.level !== level) return;
 
   island.champion = {...data.best, generation: data.generation};
   island.history.push({t, score: data.best.fitness});
   if (island.history.length > 1500) {
     island.history = island.history.filter((_, k) => k % 2 === 0);
-  }
-  if (data.retest !== undefined) {
-    island.recent = [...island.recent, data.retest].slice(-LEVEL_UP_WINDOW);
   }
 
   if (data.generation % MIGRATION_INTERVAL === 0) {
@@ -107,22 +92,6 @@ const onGeneration = (island, data) => {
       type: 'migrant',
       genome: data.best.genome,
     });
-  }
-
-  const averages = islands
-    .map((s) =>
-      s.recent.length < LEVEL_UP_WINDOW
-        ? 0
-        : s.recent.reduce((a, b) => a + b) / s.recent.length,
-    )
-    .sort((a, b) => a - b);
-  if (averages[ISLANDS >> 1] >= LEVEL_UP_SCORE) {
-    level++;
-    levelUps.push({t, level});
-    for (const s of islands) {
-      s.recent = [];
-      s.worker.postMessage({type: 'level', level});
-    }
   }
 };
 
@@ -287,11 +256,58 @@ const startLine = new THREE.Mesh(
 );
 scene.add(startLine);
 
+// The ground never changes, so build it once, with a line and a label every
+// 5 meters so you can see how far they get and how rough it gets out there.
+const terrain = makeTerrain();
+scene.add(terrainMesh(terrain));
+const label = (text) => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.font = 'bold 40px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.fillText(text, 64, 32);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({map: texture, depthWrite: false}),
+  );
+  sprite.scale.set(0.8, 0.4, 1);
+  return sprite;
+};
+for (let x = 5; x < TERRAIN.x1; x += 5) {
+  const line = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.03, TERRAIN.z1 - TERRAIN.z0, 1, 50),
+    new THREE.MeshBasicMaterial({
+      color: 'white',
+      transparent: true,
+      opacity: 0.55,
+    }),
+  );
+  // Drape the line over the bumps.
+  const position = line.geometry.attributes.position;
+  line.rotation.x = -Math.PI / 2;
+  for (let k = 0; k < position.count; k++) {
+    const z = -position.getY(k);
+    position.setZ(k, groundHeight(terrain, x + position.getX(k), z) + 0.01);
+  }
+  line.position.x = x;
+  const sign = label(`${x} m`);
+  sign.position.set(
+    x,
+    0.25 + groundHeight(terrain, x, TERRAIN.z0 + 1.5),
+    TERRAIN.z0 + 1.5,
+  );
+  scene.add(line, sign);
+}
+
 const creatureMeshes = (creature, color) => {
   const material = new THREE.MeshStandardMaterial({
     color,
     roughness: 0.55,
-    transparent: true,
   });
   const {torso, thighRadius, shinRadius} = creature.plan;
   const geometries = [
@@ -313,7 +329,6 @@ const creatureMeshes = (creature, color) => {
 
 // Each island's current champion walks in its own lane, in real time.
 let race;
-let raceSeed = 1;
 let selected; // index of the island whose runner is being inspected
 
 const startRace = () => {
@@ -323,10 +338,8 @@ const startRace = () => {
     race.group.traverse((o) => o.geometry?.dispose());
   }
   drag = undefined;
-  const terrain = makeTerrain(level, raceSeed++);
   const world = createWorld(RAPIER, terrain);
   const group = new THREE.Group();
-  group.add(terrainMesh(terrain));
   const entrants = islands.filter((s) => s.champion);
   const laneWidth = Math.min(0.9, 7 / Math.max(1, entrants.length));
   const runners = entrants.map((island, k) => {
@@ -346,7 +359,7 @@ const startRace = () => {
     return runner;
   });
   scene.add(group);
-  race = {world, terrain, runners, group, time: 0, level};
+  race = {world, runners, group, time: 0};
   buildRows();
   updatePanels();
 };
@@ -356,12 +369,11 @@ const stepRace = () => {
   for (const r of race.runners) r.creature.act();
   race.world.step();
   race.time += DT;
-  const allDown = race.runners.every((r) => r.creature.fallen);
   // Early on, restart while more islands finish their first generation.
   const newcomers =
     (race.time < 3 || !race.runners.length) &&
     islands.filter((s) => s.champion).length > race.runners.length;
-  if (race.time > EPISODE_SECONDS || (allDown && race.time > 2) || newcomers) {
+  if (race.time > EPISODE_SECONDS || newcomers) {
     startRace();
   }
 };
@@ -495,13 +507,11 @@ const focus = new THREE.Vector3(0.5, 0.4, 0);
 const updateView = () => {
   let leader;
   for (const r of race.runners) {
-    r.meshes[0].material.opacity = r.creature.fallen ? 0.35 : 1;
     r.creature.bodies.forEach((body, k) => {
       r.meshes[k].position.copy(body.translation());
       r.meshes[k].quaternion.copy(body.rotation());
     });
-    if (!r.creature.fallen && (!leader || r.creature.x > leader.creature.x))
-      leader = r;
+    if (!leader || r.creature.x > leader.creature.x) leader = r;
   }
   const followed =
     race.runners.find((r) => r.island.index === selected) ?? leader;
@@ -569,11 +579,11 @@ const updatePanels = () => {
     islands.reduce((sum, s) => sum + s.generation, 0) / islands.length,
   );
   $('#stats').textContent =
-    `Generation ${generation}  ·  bumpiness ${level}` +
+    `Generation ${generation}` +
     (evaluationLog.length ? `  ·  ${Math.round(speedup())}× real time` : '');
   for (const r of race.runners) {
     const {creature, champion} = r;
-    const status = r.shoved ? ' shoved' : creature.fallen ? ' fell' : '';
+    const status = r.shoved ? ' shoved' : creature.down ? ' down' : '';
     r.row.querySelector('.now').textContent =
       `${creature.distance().toFixed(1)} m${status}`;
     r.row.querySelector('.best').textContent =
@@ -584,7 +594,7 @@ const updatePanels = () => {
   $('#waiting').textContent = waiting
     ? `Islands are trying out their first ${islands.length * 48} random brains…`
     : '';
-  drawChart($('#chart'), islands, levelUps, t);
+  drawChart($('#chart'), islands, t);
 
   const runner = race.runners.find((r) => r.island.index === selected);
   if (runner) {
@@ -599,7 +609,7 @@ const updatePanels = () => {
 };
 setInterval(updatePanels, 250);
 $('#score-note').textContent =
-  `score = meters walked in ${EPISODE_SECONDS} s + ${UPRIGHT_BONUS} per second upright`;
+  `Score = meters forward in ${EPISODE_SECONDS} s + ${UPRIGHT_BONUS} per second upright. Falling doesn't end a run.`;
 
 // ---------- Main loop ----------
 

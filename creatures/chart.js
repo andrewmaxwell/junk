@@ -1,10 +1,9 @@
-// Each island's best score per generation over time, with a dashed line
-// wherever the ground got bumpier.
+// Each island's best score (meters) per generation over time.
 
 const formatTime = (s) =>
   `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-export const drawChart = (canvas, islands, levelUps, now) => {
+export const drawChart = (canvas, islands, now) => {
   const dpr = devicePixelRatio || 1;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -48,19 +47,6 @@ export const drawChart = (canvas, islands, levelUps, now) => {
   ctx.fillText('0:00', left, height - 2);
   ctx.textAlign = 'right';
   ctx.fillText(formatTime(duration), right, height - 2);
-
-  ctx.setLineDash([3, 3]);
-  ctx.strokeStyle = 'rgba(120,85,40,0.55)';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(120,85,40,0.9)';
-  for (const {t, level} of levelUps) {
-    ctx.beginPath();
-    ctx.moveTo(x(t), top);
-    ctx.lineTo(x(t), bottom);
-    ctx.stroke();
-    ctx.fillText(String(level), x(t) + 2, top + 8);
-  }
-  ctx.setLineDash([]);
 
   ctx.lineWidth = 1.5;
   for (const island of islands) {

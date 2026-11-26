@@ -9,6 +9,9 @@ Notes on what was learned the hard way. See README.md for what it does.
 - Use `MotorModel.ForceBased` with `setMotorMaxForce`; stiffness is then roughly N·m/rad. `AccelerationBased` with the same numbers barely reached its targets.
 - A chain of impulse joints with a light body in the middle (a 0.2kg hip link for a sideways hip joint) blew apart: joints swung past their limits and creatures collapsed. That's why legs only have hip and knee for now. A heavier link or more solver iterations didn't fix it reliably.
 - At stiffness 80 a neutral creature slowly folded up and fell over; 300 holds it (`test.js` checks a neutral brain stands for a whole episode). A light torso (density 150) helps too.
+- Rapier splits each heightfield cell into two triangles along the (i+1, j)–(i, j+1) diagonal. `groundHeight` uses the same split; bilinear blending was up to 9cm off on sharp bumps.
+- Creatures used to fall forever when they wandered off the strip, because the flat ground around it was only drawn. `createWorld` adds flat colliders on every side; `test.js` checks for gaps.
+- A fresh world per try (0.14ms to build) makes scores exactly repeatable. Reusing one world let the same genome's score drift by up to a centimeter.
 - Every getter (`translation()`, `rotation()`) crosses into WASM and allocates. `Creature.readPoses()` reads each body once per step.
 
 ## Speed
@@ -19,9 +22,9 @@ Notes on what was learned the hard way. See README.md for what it does.
 
 ## Evolution
 
-- Without the upright bonus, evolution found lunging forward and falling (about 0.8m) and stayed there.
+- When falling ended a creature's run, evolution without a bonus for staying upright found lunging forward and falling (about 0.8m) and stayed there. Now falling doesn't end a run. With distance alone as the score, every island learned to flip over and scoot on its back within a minute and never walked; see the comment on `UPRIGHT_BONUS` in sim.js for the measured alternatives. The comparison script evolved 2 seeds × 100 generations per option headless in Node, about 4 minutes each.
 - Brain outputs are centered on a standing pose (knees slightly bent) and the first random weights are small, so new creatures stand and twitch rather than collapse.
-- Leveling up on each generation's best score raced to bumpiness 12 in about 3 minutes while champions mostly fell in the live race (best of 48 on one patch of ground is partly luck). The 5th-best score was too strict (still flat after 3 minutes). Retesting last generation's champion on new ground (it's always first in the next population) gives bumpiness 3 by about 3 minutes, with most champions still walking.
+- An earlier version made the ground bumpier in levels as the islands improved, with new random ground every generation, and stopped scoring creatures once they tipped over. Replaced by fixed ground that gets rougher with distance and no disqualification, so creatures can get back up or scoot. Leveling on a generation's best score raced the ground ahead of the creatures (best of 48 on random ground is partly luck); retesting the previous champion worked better.
 - Migrating every 10 generations let one genome take over most islands within a minute; every 30 keeps them distinct.
 
 ## Working on it

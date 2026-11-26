@@ -26,12 +26,12 @@ const check = (ok, message) => {
 // Rapier heightfield built from the same grid. They must agree, or creatures
 // feel bumps that aren't there. (Getting Rapier's row/column order wrong once
 // made them disagree by 75cm.)
-for (const level of [0, 8]) {
-  const terrain = makeTerrain(level, 42);
+const terrain = makeTerrain();
+{
   const world = createWorld(RAPIER, terrain);
   world.step();
   let worst = 0;
-  for (let k = 0; k < 500; k++) {
+  for (let k = 0; k < 1000; k++) {
     const x =
       TERRAIN.x0 + 0.1 + Math.random() * (TERRAIN.x1 - TERRAIN.x0 - 0.2);
     const z =
@@ -47,16 +47,37 @@ for (const level of [0, 8]) {
     worst = Math.max(worst, error);
   }
   check(
-    worst < 0.01,
-    `level ${level}: physics ground matches sensed ground (worst ${(worst * 100).toFixed(2)}cm)`,
+    worst < 0.001,
+    `physics ground matches sensed ground (worst ${(worst * 100).toFixed(2)}cm)`,
+  );
+
+  // Off the strip there's flat physics ground too. Creatures that wandered
+  // off the edge used to fall forever.
+  let missing = 0;
+  for (const [x, z] of [
+    [20, TERRAIN.z1 + 3],
+    [20, TERRAIN.z0 - 3],
+    [TERRAIN.x1 + 3, 0],
+    [TERRAIN.x0 - 3, 0],
+    [200, 200],
+  ]) {
+    const hit = world.castRay(
+      new RAPIER.Ray({x, y: 5, z}, {x: 0, y: -1, z: 0}),
+      20,
+      true,
+    );
+    if (!hit || Math.abs(5 - hit.timeOfImpact) > 1e-4) missing++;
+  }
+  check(
+    !missing,
+    `flat ground surrounds the strip on every side (${missing} gaps)`,
   );
   world.free();
 }
 
 // The start and the strip's edges stay flat, so creatures start level and the
-// strip meets the flat ground drawn around it.
+// strip meets the flat ground drawn around it. Farther out it gets bumpier.
 {
-  const terrain = makeTerrain(10, 3);
   let worst = 0;
   for (let x = TERRAIN.x0; x <= TERRAIN.x1; x += 0.5) {
     worst = Math.max(
@@ -66,18 +87,35 @@ for (const level of [0, 8]) {
     );
   }
   for (let z = TERRAIN.z0; z <= TERRAIN.z1; z += 0.5) {
-    worst = Math.max(worst, Math.abs(groundHeight(terrain, 0.5, z)));
+    worst = Math.max(
+      worst,
+      Math.abs(groundHeight(terrain, 1, z)),
+      Math.abs(groundHeight(terrain, TERRAIN.x1, z)),
+    );
   }
   check(
     worst < 1e-6,
-    `edges and start are flat at level 10 (worst ${worst.toExponential(1)}m)`,
+    `start, sides and far end are flat (worst ${worst.toExponential(1)}m)`,
+  );
+  const tallest = (x0) => {
+    let m = 0;
+    for (let x = x0; x < x0 + 5; x += 0.1)
+      for (let z = -3; z <= 3; z += 0.1)
+        m = Math.max(m, Math.abs(groundHeight(terrain, x, z)));
+    return m;
+  };
+  const near = tallest(3);
+  const mid = tallest(10);
+  const far = tallest(20);
+  check(
+    near < mid && mid < far,
+    `bumps grow with distance (${(near * 100).toFixed(0)}, ${(mid * 100).toFixed(0)}, ${(far * 100).toFixed(0)}cm at 3, 10, 20m)`,
   );
 }
 
 // A brain that outputs nothing holds the resting pose. With motors too weak,
-// creatures slowly fold up and fall over, and evolution can only learn lunges.
+// creatures slowly fold up and fall over.
 {
-  const terrain = makeTerrain(0, 1);
   const world = createWorld(RAPIER, terrain);
   const creature = new Creature(
     RAPIER,
@@ -90,7 +128,7 @@ for (const level of [0, 8]) {
     world.step();
   }
   check(
-    !creature.fallen && creature.up > 0.99,
+    !creature.down && creature.up > 0.99,
     `a neutral brain stands for the whole episode (up ${creature.up.toFixed(3)})`,
   );
   // Sensed joint angles agree with the motors' targets, sign included. The
@@ -106,9 +144,8 @@ for (const level of [0, 8]) {
   world.free();
 }
 
-// A creature that tips over stops scoring where it fell.
+// A creature knocked over keeps thinking and keeps scoring: nothing ends early.
 {
-  const terrain = makeTerrain(0, 1);
   const world = createWorld(RAPIER, terrain);
   const creature = new Creature(
     RAPIER,
@@ -117,26 +154,23 @@ for (const level of [0, 8]) {
     terrain,
   );
   creature.torso.setAngvel({x: 0, y: 0, z: -40}, true);
-  let steps = 0;
-  for (; steps < 300 && !creature.fallen; steps++) {
+  let wentDown = false;
+  for (let i = 0; i < EPISODE_STEPS; i++) {
     creature.act();
     world.step();
+    wentDown ||= creature.down;
   }
-  const frozen = creature.distance();
-  for (let i = 0; i < 60; i++) world.step();
   check(
-    creature.fallen && creature.distance() === frozen,
-    `a toppled creature's distance is frozen (fell after ${(steps * DT).toFixed(2)}s)`,
+    wentDown && creature.steps === EPISODE_STEPS,
+    `a knocked-over creature keeps going for the whole episode`,
   );
-  const {fitness, seconds} = evaluate(
-    RAPIER,
-    world,
-    terrain,
-    new Float32Array(GENOME_LENGTH),
-  );
+  const a = evaluate(RAPIER, terrain, new Float32Array(GENOME_LENGTH));
+  const b = evaluate(RAPIER, terrain, new Float32Array(GENOME_LENGTH));
   check(
-    Math.abs(seconds - EPISODE_STEPS * DT) < 1e-9 && fitness > 0,
-    `evaluate reports a full episode for a stander (score ${fitness.toFixed(2)})`,
+    Math.abs(a.seconds - EPISODE_STEPS * DT) < 1e-9 &&
+      a.fitness === b.fitness &&
+      a.fitness > 4,
+    `scores repeat exactly on the static ground (${a.fitness.toFixed(4)}m twice)`,
   );
   world.free();
 }
