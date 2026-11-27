@@ -38,7 +38,21 @@ const BASE_LOAD = 10.6 / 4;
 // goes. Gentle rolling hills come first, then shorter, choppier bumps join in,
 // so getting farther is also getting harder. The strip's sides and far end
 // fade back to flat, where it meets the flat ground all around it.
-export const TERRAIN = {x0: -5, x1: 60, z0: -5, z1: 5, cell: 0.2, seed: 7};
+//
+// Sideways, the ground repeats exactly every `period` meters. The live race
+// replays each runner in a world of its own and draws it a whole number of
+// periods over, so it's drawn on exactly the ground it walks on, however far
+// it strays sideways (champions stray 1-5m in 15 seconds). The strip is wide
+// so that straying never reaches its flat edges.
+export const TERRAIN = {
+  x0: -5,
+  x1: 60,
+  z0: -12,
+  z1: 12,
+  cell: 0.2,
+  period: 1.6,
+  seed: 7,
+};
 
 // Each kind of bump: its wavelengths in meters, where it starts, and how much
 // taller (rms, in meters) it gets per meter beyond that.
@@ -49,10 +63,12 @@ const BUMPS = [
 ];
 
 export const makeTerrain = () => {
-  const {x0, x1, z0, z1, cell, seed} = TERRAIN;
+  const {x0, x1, z0, z1, cell, period, seed} = TERRAIN;
   const nx = Math.round((x1 - x0) / cell);
   const nz = Math.round((z1 - z0) / cell);
   const random = makeRandom(seed);
+  // Sideways frequencies are whole multiples of this, so the ground repeats.
+  const kzStep = (2 * Math.PI) / period;
   const kinds = BUMPS.map((kind) => ({
     ...kind,
     waves: Array.from({length: 8}, () => {
@@ -62,33 +78,36 @@ export const makeTerrain = () => {
       const k = (2 * Math.PI) / wavelength;
       return {
         kx: Math.cos(angle) * k,
-        kz: Math.sin(angle) * k,
+        kz: Math.round((Math.sin(angle) * k) / kzStep) * kzStep,
         phase: random() * Math.PI * 2,
       };
     }),
   }));
+  // The bumps at (x, z), before the edges fade to flat. Repeats every period
+  // sideways.
+  const at = (x, z) => {
+    let h = 0;
+    for (const kind of kinds) {
+      const rms = Math.max(0, x - kind.start) * kind.growth;
+      if (!rms) continue;
+      let sum = 0;
+      for (const w of kind.waves)
+        sum += Math.sin(w.kx * x + w.kz * z + w.phase);
+      // 8 unit sine waves have an rms of 2.
+      h += (rms * sum) / 2;
+    }
+    return h * Math.min(1, Math.max(0, (x1 - x) / 1.5));
+  };
   const heights = new Float32Array((nx + 1) * (nz + 1));
   for (let i = 0; i <= nx; i++) {
     const x = x0 + i * cell;
-    const end = Math.min(1, Math.max(0, (x1 - x) / 1.5));
     for (let j = 0; j <= nz; j++) {
       const z = z0 + j * cell;
       const side = Math.min(1, Math.max(0, (z1 - Math.abs(z)) / 1));
-      let h = 0;
-      for (const kind of kinds) {
-        const rms = Math.max(0, x - kind.start) * kind.growth;
-        if (!rms) continue;
-        let sum = 0;
-        for (const w of kind.waves) {
-          sum += Math.sin(w.kx * x + w.kz * z + w.phase);
-        }
-        // 8 unit sine waves have an rms of 2.
-        h += (rms * sum) / 2;
-      }
-      heights[i * (nz + 1) + j] = h * end * side;
+      heights[i * (nz + 1) + j] = at(x, z) * side;
     }
   }
-  return {nx, nz, heights};
+  return {nx, nz, heights, at};
 };
 
 // Height of the ground under (x, z). Each grid cell is two flat triangles

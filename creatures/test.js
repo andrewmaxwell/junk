@@ -11,8 +11,9 @@ import {
   evaluate,
   groundHeight,
   makeTerrain,
+  score,
 } from './sim.js';
-import {describe, quadruped, randomGenome} from './genome.js';
+import {decode, describe, encode, quadruped, randomGenome} from './genome.js';
 import {nextGeneration, randomPopulation} from './evolve.js';
 import {makeRandom} from './random.js';
 
@@ -235,6 +236,65 @@ const terrain = makeTerrain();
   check(
     !broken && shapes.size > 1,
     `mutated body plans all build (${shapes.size} shapes seen in 40 generations)`,
+  );
+}
+
+// The live race replays each champion exactly: every runner gets a world of
+// its own, stepped in turn with the others. Its final score must be the one
+// evaluate gave it, to the last bit. (Sharing one world between runners in
+// different lanes put a 15.2 champion at 0.1m: other lanes have other bumps.)
+// Shared links carry genomes bit for bit, so a shared creature replays too.
+{
+  const random = makeRandom(4);
+  let population = randomPopulation(random);
+  for (let generation = 0; generation < 3; generation++) {
+    population = nextGeneration(
+      population.map((genome) => ({
+        genome,
+        ...evaluate(RAPIER, terrain, genome),
+      })),
+      random,
+    );
+  }
+  const genomes = population.slice(0, 6).map((g) => decode(encode(g)));
+  const runners = genomes.map((genome) => {
+    const world = createWorld(RAPIER, terrain);
+    const creature = new Creature(RAPIER, world, genome, terrain);
+    creature.sense();
+    return {world, creature};
+  });
+  for (let i = 0; i < EPISODE_STEPS; i++) {
+    for (const r of runners) {
+      r.creature.act();
+      r.world.step();
+    }
+  }
+  const off = runners.filter(
+    (r, k) =>
+      score(r.creature) !== evaluate(RAPIER, terrain, population[k]).fitness,
+  ).length;
+  for (const r of runners) r.world.free();
+  check(!off, `race replays match their scores exactly (${off} of 6 off)`);
+
+  let lossy = 0;
+  const unwrap = (k, v) => (v instanceof Float32Array ? [...v] : v);
+  for (const genome of population) {
+    const back = decode(encode(genome));
+    if (JSON.stringify(back, unwrap) !== JSON.stringify(genome, unwrap))
+      lossy++;
+  }
+  let rejected = 0;
+  const good = encode(population[0]);
+  for (const bad of ['', 'abc', good.slice(0, -8), 'Ag' + good.slice(2)]) {
+    try {
+      decode(bad);
+    } catch {
+      rejected++;
+    }
+  }
+  check(
+    !lossy && rejected === 4,
+    `share links keep genomes bit for bit and reject garbage (${lossy} lossy, ${rejected} of 4 rejected)`,
   );
 }
 

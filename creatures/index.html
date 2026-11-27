@@ -9,12 +9,12 @@
     <title>Creatures</title>
     <meta
       name="description"
-      content="Four-legged creatures evolve tiny brains and learn to walk, flailing at first, on ground that gets bumpier the farther they go. Tap one to watch its brain think; drag one to shove it."
+      content="Creatures evolve their bodies and tiny brains and learn to walk, live in your browser, on ground that gets bumpier the farther they go. Tap one to watch its brain think, shove it, or share it."
     />
     <meta property="og:title" content="Creatures" />
     <meta
       property="og:description"
-      content="Four-legged creatures evolve tiny brains and learn to walk, flailing at first, on ground that gets bumpier the farther they go. Tap one to watch its brain think; drag one to shove it."
+      content="Creatures evolve their bodies and tiny brains and learn to walk, live in your browser, on ground that gets bumpier the farther they go. Tap one to watch its brain think, shove it, or share it."
     />
     <meta
       property="og:image"
@@ -61,6 +61,16 @@
         left: calc(12px + env(safe-area-inset-left));
         width: 330px;
       }
+      .top {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+      }
+      button.action.small {
+        padding: 4px 10px;
+        font-size: 12px;
+      }
       h1 {
         margin: 0;
         font-size: 15px;
@@ -92,7 +102,7 @@
       }
       .row .now {
         flex: none;
-        width: 104px;
+        width: 118px;
         white-space: nowrap;
       }
       .dot {
@@ -111,11 +121,10 @@
       .note {
         font-size: 11.5px;
       }
-      .buttons {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        margin-top: 8px;
+      #about summary {
+        padding: 4px 0;
+        cursor: pointer;
+        font-size: 12px;
       }
       button.action {
         padding: 6px 12px;
@@ -166,6 +175,7 @@
         max-width: 320px;
         background: #fff3f0;
         color: #8a2a12;
+        cursor: pointer;
       }
       [hidden] {
         display: none !important;
@@ -216,31 +226,36 @@
   <body>
     <div id="scene"></div>
     <div id="hud" class="panel">
-      <h1>Creatures learning to walk</h1>
+      <header class="top">
+        <h1>Creatures learning to walk</h1>
+        <button id="restart" class="action small">Start over</button>
+      </header>
       <div id="stats" class="dim">Loading physics…</div>
       <div id="rows"></div>
       <div id="waiting" class="dim note"></div>
       <canvas id="chart"></canvas>
-      <div class="note dim">
-        Each island's best score over time; each row is an island's body plan
-        and best score.
-        <span id="score-note"></span>
-      </div>
-      <div class="buttons">
-        <button id="restart" class="action">Start over</button>
-        <span class="note dim hint"
-          >Tap a creature to see its brain. Drag one to shove it.</span
-        >
-      </div>
+      <details id="about">
+        <summary class="dim">How to read this</summary>
+        <div class="note dim">
+          Each row is an island's champion. It shows the score so far, then the
+          score it finished with when it was picked, and its body plan. The
+          chart shows each island's best score over time.
+          <span id="score-note"></span> The grey runner isn't evolving here:
+          it's a veteran evolved earlier, or a creature someone shared with you.
+          Tap a creature to see its brain, or drag one to shove it.
+        </div>
+      </details>
     </div>
     <div id="brain" class="panel" hidden>
       <header>
         <span class="dot"></span><span class="title"></span>
+        <button id="share" class="action">Share</button>
         <button class="close" aria-label="Close">×</button>
       </header>
       <div class="facts note dim"></div>
       <canvas></canvas>
       <div id="neuron" class="note dim"></div>
+      <div id="share-status" class="note"></div>
     </div>
     <div id="error" class="panel" hidden></div>
     <script type="module" src="main.js"></script>

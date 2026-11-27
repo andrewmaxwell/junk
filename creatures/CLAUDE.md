@@ -31,7 +31,15 @@ Notes on what was learned the hard way. See README.md for what it does.
 - An earlier version made the ground bumpier in levels as the islands improved, with new random ground every generation, and stopped scoring creatures once they tipped over. Replaced by fixed ground that gets rougher with distance and no disqualification, so creatures can get back up or scoot. Leveling on a generation's best score raced the ground ahead of the creatures (best of 48 on random ground is partly luck); retesting the previous champion worked better.
 - Migrating every 10 generations let one genome take over most islands within a minute. Migration is gone now that bodies evolve.
 
+## The live race
+
+- Each runner has its own Rapier world at z=0, exactly like `evaluate`, and is only drawn moved over to its lane, so the race replays scores bit for bit (`test.js` checks this, with several worlds stepped in turn). One shared world with a lane per runner put each champion on bumps it never saw: a 15.2 champion walked 0.1 m.
+- Champions stray 1-5 m sideways in 15 s (measured with `train.js`), so lanes can't be slices of the strip. Instead every wave's sideways frequency is a whole multiple of 2π/`TERRAIN.period` (1.6 m), the strip is ±12 m wide, and lanes sit on whole periods. `terrain.at(x, z)` is the unfaded height, which the page uses to draw the course across all lanes. Snapping the frequencies made the tallest bumps about a third lower (test.js went from 7/23/65 cm to 5/15/42 cm at 3/10/20 m).
+- The ±12 m strip costs no measurable step time over ±5 m.
+- Share links and `veterans.js` hold genomes from `encode` in genome.js: body genes as float64, weights as float32, exactly as they're kept. Anything rounder changes the gait. Veteran and shared scores are re-measured in the page with `evaluate`.
+
 ## Working on it
 
 - `npm run dev` live-reloads on any save in the repo, which restarts evolution from scratch.
+- `node creatures/train.js <seed> <generations>` evolves one island headless and prints the champion with its encoded genome every 10 generations. Close any open page first: its 8 workers and 6 trainers on a 10-core Mac made a generation take about 20 s instead of a few.
 - `node creatures/test.js` uses the npm copy of `@dimforge/rapier3d-simd-compat` (a root dev dependency); the page loads the same version from jsdelivr. Keep the versions in step.

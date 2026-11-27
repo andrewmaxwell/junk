@@ -208,3 +208,123 @@ export const sameShape = (a, b) =>
   a.pairs.length === b.pairs.length &&
   a.pairs.every((p, i) => p.segments.length === b.pairs[i].segments.length) &&
   (a.tail?.segments.length ?? 0) === (b.tail?.segments.length ?? 0);
+
+// ---------- Sharing ----------
+
+// A genome as a short URL-safe string, bit for bit, so a shared creature moves
+// exactly as it did for whoever shared it. Rounding the weights would not do:
+// a gait is chaotic, and a creature with weights a millionth off can fall over
+// where the original walked. Body genes are stored as 64-bit numbers (that's
+// what mutation makes them) and brain weights as 32-bit, as they're kept.
+const FORMAT = 1;
+
+export const encode = (genome) => {
+  const shape = [
+    FORMAT,
+    genome.pairs.length,
+    ...genome.pairs.map((p) => p.segments.length),
+    genome.tail?.segments.length ?? 0,
+  ];
+  const segmentGenes = (s) => [s.length, s.thickness, s.bend];
+  const doubles = [
+    genome.torso.length,
+    genome.torso.width,
+    genome.torso.height,
+    genome.clock,
+    ...genome.pairs.flatMap((p) => [p.at, ...p.segments.flatMap(segmentGenes)]),
+    ...(genome.tail?.segments.flatMap(segmentGenes) ?? []),
+  ];
+  const joint = (j) => [...j.in, ...j.out];
+  const side = (s) => [...s.joints.flatMap(joint), ...s.foot];
+  const floats = [
+    ...genome.body,
+    ...genome.memory,
+    ...genome.pairs.flatMap((p) => [...side(p.left), ...side(p.right)]),
+    ...(genome.tail?.joints.flatMap(joint) ?? []),
+  ];
+  // The shape bytes come first, padded so the numbers after them line up.
+  const head = Math.ceil(shape.length / 8) * 8;
+  const bytes = new Uint8Array(head + doubles.length * 8 + floats.length * 4);
+  bytes.set(shape);
+  new Float64Array(bytes.buffer, head, doubles.length).set(doubles);
+  new Float32Array(bytes.buffer, head + doubles.length * 8).set(floats);
+  let text = '';
+  for (const b of bytes) text += String.fromCharCode(b);
+  return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+// The inverse of encode. Throws on anything that isn't a genome.
+export const decode = (text) => {
+  const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  const [format, pairCount] = bytes;
+  if (format !== FORMAT) throw new Error('not a creature this page knows');
+  if (!(pairCount >= 1 && pairCount <= MAX_PAIRS)) throw new Error('bad legs');
+  const segmentCounts = [...bytes.subarray(2, 2 + pairCount)];
+  const tailCount = bytes[2 + pairCount];
+  if (
+    segmentCounts.some((n) => !(n >= 1 && n <= MAX_SEGMENTS)) ||
+    tailCount > MAX_TAIL
+  ) {
+    throw new Error('bad body plan');
+  }
+  const head = Math.ceil((3 + pairCount) / 8) * 8;
+  const segmentTotal = segmentCounts.reduce((a, b) => a + b, 0) + tailCount;
+  const doubleCount = 4 + pairCount + segmentTotal * 3;
+  // One joint per segment. Leg joints come in left and right copies; tail
+  // joints don't.
+  const legJoints = segmentTotal - tailCount;
+  const expected =
+    HIDDEN * BODY_SENSES +
+    HIDDEN * HIDDEN +
+    (2 * legJoints + tailCount) * (2 * HIDDEN + 1) +
+    pairCount * 2 * HIDDEN;
+  if (bytes.length !== head + doubleCount * 8 + expected * 4) {
+    throw new Error('wrong length');
+  }
+  const doubles = new Float64Array(bytes.buffer, head, doubleCount);
+  const floats = new Float32Array(bytes.buffer, head + doubleCount * 8);
+  if (![...doubles, ...floats].every(Number.isFinite)) {
+    throw new Error('bad numbers');
+  }
+  let d = 0;
+  let f = 0;
+  const take = (n) => floats.slice(f, (f += n));
+  const segment = () => ({
+    length: doubles[d++],
+    thickness: doubles[d++],
+    bend: doubles[d++],
+  });
+  const torso = {
+    length: doubles[d++],
+    width: doubles[d++],
+    height: doubles[d++],
+  };
+  const clock = doubles[d++];
+  const pairs = segmentCounts.map((n) => ({
+    at: doubles[d++],
+    segments: Array.from({length: n}, segment),
+  }));
+  const tailSegments = Array.from({length: tailCount}, segment);
+  const body = take(HIDDEN * BODY_SENSES);
+  const memory = take(HIDDEN * HIDDEN);
+  const joint = () => ({in: take(HIDDEN), out: take(HIDDEN + 1)});
+  const side = (n) => ({
+    joints: Array.from({length: n}, joint),
+    foot: take(HIDDEN),
+  });
+  for (const pair of pairs) {
+    pair.left = side(pair.segments.length);
+    pair.right = side(pair.segments.length);
+  }
+  return {
+    torso,
+    clock,
+    pairs,
+    tail: tailCount
+      ? {segments: tailSegments, joints: tailSegments.map(joint)}
+      : null,
+    body,
+    memory,
+  };
+};

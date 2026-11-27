@@ -1,8 +1,8 @@
 Creatures - 2026 - Creatures evolve their bodies and tiny brains and learn to walk, flailing at first, on ground that gets bumpier the farther they go
 
-Every visit starts from random bodies and brains, so the first minute is mostly flailing and falling over. Within a minute or two the islands find real gaits and start reaching the bumpy ground.
+Every visit starts from random bodies and brains, so the first minute is mostly flailing and falling over. Within a minute or two the islands find real gaits and start reaching the bumpy ground. The grey runner is a veteran, evolved for a few hundred generations ahead of time, so you can see where they're headed.
 
-Tap a creature (or its row) to follow it and watch its brain think. Drag a creature to shove it and see whether its gait recovers. Drag empty space to look around; scroll or pinch to zoom.
+Tap a creature (or its row) to follow it and watch its brain think. Drag a creature to shove it and see whether its gait recovers. Drag empty space to look around; scroll or pinch to zoom. **Share** in the brain panel makes a link that brings that exact creature back in the grey lane, for anyone.
 
 ## How it works
 
@@ -12,24 +12,28 @@ Its brain has 16 hidden neurons. Every step it senses its joint angles, which fe
 
 In the brain view, a line's color is its weight's sign (orange excites, blue inhibits) and its brightness is how much signal is flowing along it at that moment. Arcs beside the hidden neurons are memory. A neuron's fill is its current activity. Point at or tap a neuron to read its name and value.
 
-Evolution runs in Web Workers, one island per worker (up to 8, or 4 on phones), without drawing anything. On an M4 Mac they simulate about 2,000 creature-seconds per second, so each island tries a generation of 48 creatures every 2.5 seconds or so. Each island starts from its own random body plan and keeps its own population of 48: the best 4 survive unchanged, and the rest are mutated children of the top 12. Islands never trade creatures, so each keeps its own kind of body instead of all copying one winner. The page shows each island's latest champion walking in its own lane, in real time.
+Evolution runs in Web Workers, one island per worker (up to 8, or 4 on phones), without drawing anything. On an M4 Mac, 8 islands simulate about 1,700–2,400 creature-seconds per second (the page's "× real time"), so each island tries a generation of 48 creatures every 3 seconds or so. Each island starts from its own random body plan and keeps its own population of 48: the best 4 survive unchanged, and the rest are mutated children of the top 12. Islands never trade creatures, so each keeps its own kind of body instead of all copying one winner. The page shows each island's latest champion walking in its own lane, in real time, beside the grey guest.
 
 A creature's score is how many meters forward it gets in 15 seconds, however it gets there, plus 0.3 for each second it spends upright. Falling over doesn't end its run: it keeps trying, and may get back up or scoot along on the ground. Its row says "down" while it's tipped more than 60°. The bonus is there because without it, flipping onto its back and scooting won every time: in headless runs, champions were upright about 6% of the time after 100 generations. With a bonus of 0.3 they walk, upright 99–100% of the time, and get farther too (4.8 and 9.4 m against 5.7 and 5.9 m). A bonus of 0.1 wasn't enough, and counting only distance gained while upright didn't help.
 
-The ground never changes. It's flat for the first 3 meters, then rolling hills start, then shorter and choppier bumps join in at 6 and 10 meters, so the farther a creature gets, the rougher and less predictable the going: the tallest bumps are about 4cm at 5 m, 11cm at 10 m, 32cm at 15 m, and taller than a leg (about 60cm) past 25 m. Lines mark every 5 meters. Every try is exactly repeatable on the same ground, so a champion keeps its score. Off the strip the ground is flat in every direction.
+The ground never changes. It's flat for the first 3 meters, then rolling hills start, then shorter and choppier bumps join in at 6 and 10 meters, so the farther a creature gets, the rougher and less predictable the going: the tallest bumps are about 1cm at 5 m, 6cm at 10 m, 15cm at 15 m and 33cm at 25 m. Lines mark every 5 meters. Every try is exactly repeatable on the same ground, so a champion keeps its score.
 
 The chart shows each island's best score over time.
 
-The live race isn't an exact replay: champions were scored in the middle of the strip, and each walks the race in its own lane, over different bumps, so a champion can do better or worse than its score. A creature you shove is marked as shoved, since its distance is no longer its own.
+The live race is an exact replay. Each runner gets a physics world of its own, built just like the one it was scored in, so unless you shove it, it ends the race with exactly the score it was picked for: a row reading "3.1 / 9.4" has 3.1 so far and will finish on 9.4. (Earlier, all the runners shared one world, each in its own lane over different bumps, and a champion that scored 15.2 could walk 0.1 m.) To draw them side by side anyway, the ground repeats exactly every 1.6 meters sideways, and each runner is drawn a whole number of those apart, so the ground you see under a creature is the ground it's walking on, even when it wanders into another lane. Runners don't touch each other. A creature you shove is marked as shoved, since its score is no longer its own.
+
+Shared links carry the creature's genes bit for bit in the part of the URL after the `#`, which never reaches a server. Rounded genes wouldn't do: a gait is chaotic enough that a creature a millionth off can fall where the original walked. A shared creature or veteran is scored again in your browser, since another browser's math could in principle send it down a different path.
 
 Physics is Rapier (the SIMD WASM build) and rendering is three.js, both from jsdelivr.
 
 ## Files
 
-- `genome.js`: the genes, body-plan mutations, and labels like "6 legs, tail".
+- `genome.js`: the genes, body-plan mutations, labels like "6 legs, tail", and the encoding for share links.
 - `sim.js`: terrain, building a body from genes, senses, brain, and scoring. Shared by the workers and the page.
 - `evolve.js`: the genetic algorithm.
 - `worker.js`: one island.
-- `main.js`: starts the islands, runs the live race, grabbing and the camera.
+- `main.js`: starts the islands, runs the live race, the course, grabbing, sharing and the camera.
 - `brainView.js`, `chart.js`: the brain view and the progress chart.
-- `test.js`: physics and evolution checks, run with `node creatures/test.js`.
+- `veterans.js`: the champions evolved ahead of time for the grey lane.
+- `train.js`: evolves one island headless, run with `node creatures/train.js <seed> <generations>`.
+- `test.js`: physics, replay and evolution checks, run with `node creatures/test.js`.

@@ -41,6 +41,18 @@ const setup = {
     act: (page) => page.goto(`${page.url()}?glide`, {waitUntil: 'load'}),
   },
   turmite3D: {warmup: 2500}, // let the ant build something worth orbiting
+  // let the islands learn to walk, with the explanation folded away
+  creatures: {
+    warmup: 40000,
+    act: async (page) => {
+      await page.waitForFunction(() =>
+        document.querySelector('#stats').textContent.startsWith('Generation'),
+      );
+      await page.evaluate(
+        () => (document.querySelector('#about').open = false),
+      );
+    },
+  },
   // let the opening world come alive and the camera glide in to it
   'particle-life': {
     warmup: 6000,
