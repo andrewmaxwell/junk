@@ -14,7 +14,13 @@ import {
   score,
 } from './sim.js';
 import {decode, describe, encode, quadruped, randomGenome} from './genome.js';
-import {nextGeneration, randomPopulation} from './evolve.js';
+import {
+  KEEP,
+  PARENTS,
+  nextGeneration,
+  randomPopulation,
+  scorePopulation,
+} from './evolve.js';
 import {makeRandom} from './random.js';
 
 await RAPIER.init();
@@ -295,6 +301,32 @@ const terrain = makeTerrain();
   check(
     !lossy && rejected === 4,
     `share links keep genomes bit for bit and reject garbage (${lossy} lossy, ${rejected} of 4 rejected)`,
+  );
+}
+
+// Early stopping: creatures that walk the whole episode get exactly the
+// score evaluate gives (they're run in two stretches), elites keep their
+// known scores without running, and the parents are all fully scored.
+{
+  const random = makeRandom(5);
+  const first = scorePopulation(RAPIER, terrain, randomPopulation(random));
+  const known = new Map(first.scored.map((s) => [s.genome, s.fitness]));
+  const next = nextGeneration(first.scored, random);
+  const {scored, simulated} = scorePopulation(RAPIER, terrain, next, known);
+  const full = scored.filter((s) => s.fitness > -Infinity);
+  const off = full.filter(
+    (s) =>
+      !known.has(s.genome) &&
+      s.fitness !== evaluate(RAPIER, terrain, s.genome).fitness,
+  ).length;
+  const reused = scored.filter((s) => known.has(s.genome)).length;
+  const parentsFull = [...scored]
+    .sort((a, b) => b.fitness - a.fitness)
+    .slice(0, PARENTS)
+    .every((s) => s.fitness > -Infinity);
+  check(
+    !off && reused === 4 && parentsFull && full.length === KEEP + reused,
+    `early stopping keeps exact scores (${off} off, ${reused} elites reused, ${scored.length - full.length} stopped, ${simulated.toFixed(0)} creature-seconds instead of ${scored.length * 15})`,
   );
 }
 

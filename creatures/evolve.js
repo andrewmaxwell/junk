@@ -11,6 +11,7 @@ import {
   structuralMutations,
 } from './genome.js';
 import {gaussian} from './random.js';
+import {Creature, DT, EPISODE_STEPS, createWorld, score} from './sim.js';
 
 export const POPULATION = 48;
 const ELITES = 4;
@@ -93,4 +94,51 @@ export const nextGeneration = (scored, random) => {
     next.push(child);
   }
   return next;
+};
+
+// Early stopping, sized from recorded runs (see CLAUDE.md): every new child
+// walks CHECK_SECONDS, and only the KEEP best so far walk the rest of the
+// episode. The others are dropped, since they were all but sure to miss the
+// parents anyway. Everyone who can become a parent has a full, exact score.
+export const CHECK_SECONDS = 5;
+export const KEEP = 20;
+
+// Scores a generation. Elites carry over unchanged, and a score repeats
+// exactly, so `known` (genome -> fitness from the last generation) spares
+// running them again. Returns every genome with its fitness (-Infinity if
+// it was stopped early) and how many creature-seconds were simulated.
+export const scorePopulation = (RAPIER, terrain, population, known) => {
+  let simulated = 0;
+  const run = (trial, steps) => {
+    for (let i = 0; i < steps; i++) {
+      trial.creature.act();
+      trial.world.step();
+    }
+    simulated += steps * DT;
+  };
+  const scored = population.map((genome) =>
+    known?.has(genome) ? {genome, fitness: known.get(genome)} : {genome},
+  );
+  const trials = scored.filter((s) => s.fitness === undefined);
+  const check = Math.round(CHECK_SECONDS / DT);
+  for (const trial of trials) {
+    trial.world = createWorld(RAPIER, terrain);
+    trial.creature = new Creature(RAPIER, trial.world, trial.genome, terrain);
+    run(trial, check);
+    trial.soFar = score(trial.creature);
+  }
+  trials.sort((a, b) => b.soFar - a.soFar);
+  trials.forEach((trial, k) => {
+    if (k < KEEP) {
+      run(trial, EPISODE_STEPS - check);
+      trial.fitness = score(trial.creature);
+    } else {
+      trial.fitness = -Infinity;
+    }
+    trial.world.free();
+  });
+  return {
+    scored: scored.map(({genome, fitness}) => ({genome, fitness})),
+    simulated,
+  };
 };

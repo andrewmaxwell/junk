@@ -7,15 +7,21 @@
 // can carry on after a reload.
 
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
-import {evaluate, makeTerrain} from './sim.js';
+import {makeTerrain} from './sim.js';
 import {makeRandom} from './random.js';
-import {PARENTS, nextGeneration, randomPopulation} from './evolve.js';
+import {
+  PARENTS,
+  nextGeneration,
+  randomPopulation,
+  scorePopulation,
+} from './evolve.js';
 import {decode, encode} from './genome.js';
 
 let island;
 let generation = 0;
 let population;
 let random;
+let known; // last generation's scores, so elites aren't run again
 
 // Listen before RAPIER finishes loading so no message is missed.
 const ready = new Promise((resolve) => {
@@ -51,10 +57,13 @@ const terrain = makeTerrain();
 
 for (;;) {
   const started = performance.now();
-  const scored = population.map((genome) => ({
-    genome,
-    ...evaluate(RAPIER, terrain, genome),
-  }));
+  const {scored, simulated} = scorePopulation(
+    RAPIER,
+    terrain,
+    population,
+    known,
+  );
+  known = new Map(scored.map((s) => [s.genome, s.fitness]));
 
   const ranked = [...scored].sort((a, b) => b.fitness - a.fitness);
   postMessage({
@@ -65,7 +74,7 @@ for (;;) {
     parents: ranked
       .slice(0, PARENTS)
       .map((s) => ({genome: encode(s.genome), fitness: s.fitness})),
-    simulated: scored.reduce((sum, s) => sum + s.seconds, 0),
+    simulated,
     seconds: (performance.now() - started) / 1000,
   });
 

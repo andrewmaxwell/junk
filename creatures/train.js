@@ -3,26 +3,22 @@
 //
 //   node creatures/train.js <seed> <generations>
 //
-// Prints a line of JSON every 10 generations: the champion's score, body, how
-// far it strayed sideways, and its encoded genome.
+// Prints a line of JSON every 10 generations: seconds so far, the champion's
+// score, body, how far it strayed sideways, and its encoded genome.
 import RAPIER from '@dimforge/rapier3d-simd-compat';
-import {
-  Creature,
-  EPISODE_STEPS,
-  createWorld,
-  evaluate,
-  makeTerrain,
-} from './sim.js';
+import {Creature, EPISODE_STEPS, createWorld, makeTerrain} from './sim.js';
 import {describe, encode} from './genome.js';
-import {nextGeneration, randomPopulation} from './evolve.js';
+import {nextGeneration, randomPopulation, scorePopulation} from './evolve.js';
 import {makeRandom} from './random.js';
 
 await RAPIER.init();
 const seed = Number(process.argv[2] ?? 1);
 const generations = Number(process.argv[3] ?? 100);
 const terrain = makeTerrain();
+const started = performance.now();
 const random = makeRandom(seed);
 let population = randomPopulation(random);
+let known;
 
 // How far any part of the creature gets from the middle of its lane.
 const stray = (genome) => {
@@ -41,16 +37,15 @@ const stray = (genome) => {
 };
 
 for (let generation = 0; generation < generations; generation++) {
-  const scored = population.map((genome) => ({
-    genome,
-    ...evaluate(RAPIER, terrain, genome),
-  }));
+  const {scored} = scorePopulation(RAPIER, terrain, population, known);
+  known = new Map(scored.map((s) => [s.genome, s.fitness]));
   if (generation % 10 === 9 || generation === generations - 1) {
     const best = scored.reduce((a, b) => (b.fitness > a.fitness ? b : a));
     console.log(
       JSON.stringify({
         seed,
         generation,
+        seconds: Math.round((performance.now() - started) / 1000),
         fitness: +best.fitness.toFixed(3),
         body: describe(best.genome),
         stray: +stray(best.genome).toFixed(2),
