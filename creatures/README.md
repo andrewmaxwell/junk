@@ -2,7 +2,7 @@ Creatures - 2026 - Creatures evolve their bodies and tiny brains and learn to wa
 
 Every visit starts from random bodies and brains, so the first minute is mostly flailing and falling over. Within a minute or two the islands find real gaits and start reaching the bumpy ground. The grey runner is a veteran, evolved for a few hundred generations ahead of time, so you can see where they're headed.
 
-Tap a creature (or its row) to follow it and watch its brain think. Drag a creature to shove it and see whether its gait recovers. Drag empty space to look around; scroll or pinch to zoom. **Share** in the brain panel makes a link that brings that exact creature back in the grey lane, for anyone.
+Tap a creature (or its row) to follow it and watch its brain think. Drag a creature to shove it and see whether its gait recovers. Drag empty space to look around; scroll or pinch to zoom. **Share** in the brain panel makes a link that brings that exact creature back in the grey lane, for anyone. Progress is saved in your browser, so a reload carries on where it left off; **Start over** clears it.
 
 ## How it works
 

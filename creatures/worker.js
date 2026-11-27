@@ -1,11 +1,16 @@
 // One island: evolves its own population as fast as it can and reports each
 // generation's champion. Islands never trade creatures, so each keeps its own
 // body plans.
+//
+// Each report also carries the generation's parents, encoded, which is all
+// the next generation is bred from, so the page can save them and an island
+// can carry on after a reload.
 
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
 import {evaluate, makeTerrain} from './sim.js';
 import {makeRandom} from './random.js';
-import {nextGeneration, randomPopulation} from './evolve.js';
+import {PARENTS, nextGeneration, randomPopulation} from './evolve.js';
+import {decode, encode} from './genome.js';
 
 let island;
 let generation = 0;
@@ -19,6 +24,20 @@ const ready = new Promise((resolve) => {
       island = data.island;
       random = makeRandom(data.seed);
       population = randomPopulation(random);
+      // Carry on from saved parents, if they still decode. Their scores
+      // don't need to be current: elites are scored again next generation.
+      if (data.parents?.length) {
+        try {
+          const parents = data.parents.map((p) => ({
+            genome: decode(p.genome),
+            fitness: p.fitness,
+          }));
+          population = nextGeneration(parents, random);
+          generation = data.generation + 1;
+        } catch {
+          // An old save from a different format: start fresh.
+        }
+      }
       resolve();
     }
   };
@@ -43,6 +62,9 @@ for (;;) {
     island,
     generation,
     best: ranked[0],
+    parents: ranked
+      .slice(0, PARENTS)
+      .map((s) => ({genome: encode(s.genome), fitness: s.fitness})),
     simulated: scored.reduce((sum, s) => sum + s.seconds, 0),
     seconds: (performance.now() - started) / 1000,
   });

@@ -14,7 +14,7 @@ import {gaussian} from './random.js';
 
 export const POPULATION = 48;
 const ELITES = 4;
-const PARENTS = 12;
+export const PARENTS = 12;
 const MUTATION_RATE = 0.1; // chance each gene changes
 const MUTATION_SIZE = 0.3;
 const STRUCTURE_RATE = 0.08; // chance a child's body plan changes

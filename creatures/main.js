@@ -53,13 +53,51 @@ const terrain = makeTerrain();
 
 let islands = [];
 let evaluationLog = [];
+let loggingSince = performance.now();
 let startedAt = performance.now();
 const elapsed = () => (performance.now() - startedAt) / 1000;
 
-const startEvolution = () => {
+// Progress is kept in this browser: each island's latest parents (all its
+// next generation is bred from), its generation and its chart. Saved every
+// so often and when the page is hidden, so a reload carries on.
+const SAVE_KEY = 'creatures-progress';
+const loadProgress = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+    return saved?.islands?.length ? saved : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const saveProgress = () => {
+  if (!islands.some((s) => s.parents)) return;
+  try {
+    localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        elapsed: elapsed(),
+        islands: islands.map(({generation, history, parents}) => ({
+          generation,
+          history,
+          parents,
+        })),
+      }),
+    );
+  } catch {
+    // Storage full or blocked (a private window, say): carry on unsaved.
+  }
+};
+setInterval(saveProgress, 15000);
+addEventListener('pagehide', saveProgress);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveProgress();
+});
+
+const startEvolution = (saved) => {
   for (const island of islands) island.worker.terminate();
   evaluationLog = [];
-  startedAt = performance.now();
+  loggingSince = performance.now();
+  startedAt = performance.now() - (saved?.elapsed ?? 0) * 1000;
   islands = Array.from({length: ISLANDS}, (_, i) => {
     const island = {
       key: i,
@@ -67,9 +105,30 @@ const startEvolution = () => {
       color: new THREE.Color().setHSL(i / ISLANDS, 0.7, 0.55),
       generation: 0,
       champion: undefined, // {genome, fitness, generation}
+      parents: undefined, // [{genome (encoded), fitness}], for saving
       history: [], // {t, score} for the chart
       worker: new Worker('./worker.js', {type: 'module'}),
     };
+    // Pick up where a saved island left off, champion and all, so the race
+    // has its runners at once.
+    const before = saved?.islands[i];
+    if (before?.parents?.length) {
+      try {
+        const [best] = before.parents;
+        island.champion = {
+          genome: decode(best.genome),
+          fitness: best.fitness,
+          generation: before.generation,
+        };
+        Object.assign(island, {
+          generation: before.generation,
+          parents: before.parents,
+          history: before.history ?? [],
+        });
+      } catch {
+        island.champion = undefined;
+      }
+    }
     island.worker.onmessage = ({data}) => onGeneration(island, data);
     island.worker.onerror = (e) =>
       showError(
@@ -79,6 +138,8 @@ const startEvolution = () => {
       type: 'start',
       island: i,
       seed: (Math.random() * 2 ** 31) | 0,
+      parents: island.parents,
+      generation: island.generation,
     });
     return island;
   });
@@ -88,6 +149,7 @@ const startEvolution = () => {
 const onGeneration = (island, data) => {
   const t = elapsed();
   island.generation = data.generation;
+  island.parents = data.parents;
   evaluationLog.push({t, simulated: data.simulated});
 
   island.champion = {...data.best, generation: data.generation};
@@ -102,7 +164,8 @@ const speedup = () => {
   const now = elapsed();
   evaluationLog = evaluationLog.filter((e) => e.t > now - RATE_WINDOW);
   const simulated = evaluationLog.reduce((sum, e) => sum + e.simulated, 0);
-  return simulated / Math.max(1, Math.min(RATE_WINDOW, now));
+  const span = (performance.now() - loggingSince) / 1000;
+  return simulated / Math.max(1, Math.min(RATE_WINDOW, span));
 };
 
 // ---------- The guest lane ----------
@@ -734,6 +797,11 @@ const updateView = () => {
 
 $('#restart').addEventListener('click', () => {
   selected = undefined;
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch {
+    // nothing saved to clear
+  }
   startEvolution();
 });
 
@@ -804,7 +872,7 @@ $('#about').open = innerWidth >= 600;
 // ---------- Main loop ----------
 
 if (shared) selected = 'guest';
-startEvolution();
+startEvolution(loadProgress());
 let last = performance.now();
 let pending = 0;
 renderer.setAnimationLoop((now) => {

@@ -22,6 +22,8 @@ Notes on what was learned the hard way. See README.md for what it does.
 - The heightfield costs about 3× a flat box ground. 0.2m cells instead of 0.1m, plus the SIMD build, took a step from 0.089 to 0.048 ms (headless Node, bumpiness 3). 0.25m cells were only slightly faster again (0.044) and make bumps more faceted.
 - "Tries per second" was a misleading speed readout: it drops as creatures learn to stay up for the whole 15 seconds. The page shows simulated creature-seconds per real second instead.
 
+- Relative cost of a 15 s episode for the six veterans (interleaved runs, so busy-machine noise cancels): 4 solver iterations 1.15× faster than 6, 2 iterations 1.36×, a 1/30 s step 2.0×. None is adopted: each changes the physics, so scores, veterans and saved progress would all change, and whether evolution still finds as good gaits is untested.
+
 ## Evolution
 
 - When falling ended a creature's run, evolution without a bonus for staying upright found lunging forward and falling (about 0.8m) and stayed there. Now falling doesn't end a run. With distance alone as the score, every island learned to flip over and scoot on its back within a minute and never walked; see the comment on `UPRIGHT_BONUS` in sim.js for the measured alternatives. The comparison script evolved 2 seeds × 100 generations per option headless in Node, about 4 minutes each.
@@ -37,6 +39,10 @@ Notes on what was learned the hard way. See README.md for what it does.
 - Champions stray 1-5 m sideways in 15 s (measured with `train.js`), so lanes can't be slices of the strip. Instead every wave's sideways frequency is a whole multiple of 2π/`TERRAIN.period` (1.6 m), the strip is ±12 m wide, and lanes sit on whole periods. `terrain.at(x, z)` is the unfaded height, which the page uses to draw the course across all lanes. Snapping the frequencies made the tallest bumps about a third lower (test.js went from 7/23/65 cm to 5/15/42 cm at 3/10/20 m).
 - The ±12 m strip costs no measurable step time over ±5 m.
 - Share links and `veterans.js` hold genomes from `encode` in genome.js: body genes as float64, weights as float32, exactly as they're kept. Anything rounder changes the gait. Veteran and shared scores are re-measured in the page with `evaluate`.
+
+## Saved progress
+
+- Each island's top 12 (all `nextGeneration` breeds from), its generation and chart are saved to localStorage as `creatures-progress`, about 500 KB for 8 islands, every 15 s and on pagehide. On load the worker breeds its first generation from them and the saved best races at once. Elites are scored again each generation, so a save from older physics just settles to the new scores; one that won't decode starts fresh.
 
 ## Working on it
 
