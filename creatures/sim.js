@@ -35,6 +35,12 @@ const SOLVER_ITERATIONS = 12;
 // it settle without bouncing.
 const MUSCLE_RADIANS = 0.13;
 const MUSCLE_HZ = 5;
+// Muscles take time to switch on and off, so a muscle's pull follows the
+// brain's command with this time constant instead of jumping each step.
+// Without it brains flipped their commands about 30 times a second and
+// joints shook at about 12 Hz, a gait that only worked at a 60 Hz step.
+const ACTIVATION_SECONDS = 0.03;
+const ACTIVATION = 1 - Math.exp(-DT / ACTIVATION_SECONDS);
 
 // ---------- Terrain ----------
 
@@ -185,8 +191,26 @@ const GUARD_EVERY = 6; // steps
 const MAX_SPEED = 20; // m/s, for any part
 const MAX_JOINT_GAP = 0.05; // m, between the two halves of a joint
 const MAX_OVERBEND = 0.35; // radians past a joint's limits
+// rad/s between how fast a part's velocity says it turns and how fast it
+// really turned, averaged over about a second. When the solver fights itself
+// (a joint jammed against its limit, a light part squeezed between heavy
+// ones) it keeps spin the part never makes, and contacts push on that phantom
+// spin. Creatures that held up at finer physics stayed under 4; ones that
+// only worked at 60 Hz reached 9-24.
+const MAX_PHANTOM_SPIN = 8;
+const PHANTOM_AVERAGING = 0.1; // of each new sample, ~1 s at one per 6 steps
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// The angular velocity (world frame) that turns rotation a into b in one step.
+const turnRate = (a, b) => {
+  let d = qMul(b, qConj(a));
+  if (d.w < 0) d = {w: -d.w, x: -d.x, y: -d.y, z: -d.z};
+  const s = Math.hypot(d.x, d.y, d.z);
+  if (s < 1e-12) return {x: 0, y: 0, z: 0};
+  const f = (2 * Math.atan2(s, d.w)) / s / DT;
+  return {x: d.x * f, y: d.y * f, z: d.z * f};
+};
 
 const shapeDesc = (RAPIER, shape) => {
   switch (shape.kind) {
@@ -383,6 +407,7 @@ export class Creature {
     this.startX = this.center().x;
     this.steps = 0;
     this.broken = null; // what set off the physics guard, if anything
+    this.phantomSpin = 0; // running average, rad/s
     this.inputs = new Float32Array(inputs);
     this.hidden = new Float32Array(HIDDEN);
     this.previous = new Float32Array(HIDDEN);
@@ -462,7 +487,7 @@ export class Creature {
       const w = this.weightsOut[o];
       let sum = w[HIDDEN];
       for (let h = 0; h < HIDDEN; h++) sum += w[h] * hidden[h];
-      this.outputs[o] = Math.tanh(sum);
+      this.outputs[o] += (Math.tanh(sum) - this.outputs[o]) * ACTIVATION;
       j.joint.configureMotorPosition(
         j.rest + j.range * this.outputs[o],
         j.stiffness,
@@ -474,6 +499,11 @@ export class Creature {
   // Sense and think; call before each world.step().
   act() {
     this.sense();
+    // Keep the poses from the step before each guard check, to see how far
+    // the parts really turn in that step.
+    if (this.steps % GUARD_EVERY === GUARD_EVERY - 2) {
+      this.turnedFrom = this.poses.map(({q}) => q);
+    }
     this.think();
     this.steps++;
     if (this.steps % GUARD_EVERY === 0) this.guard();
@@ -508,6 +538,20 @@ export class Creature {
         this.broken = 'a joint bent past its limit';
         return;
       }
+    }
+    if (!this.turnedFrom) return;
+    let phantom = 0;
+    this.bodies.forEach((b, k) => {
+      const turned = turnRate(this.turnedFrom[k], this.poses[k].q);
+      const w = b.angvel();
+      phantom = Math.max(
+        phantom,
+        Math.hypot(w.x - turned.x, w.y - turned.y, w.z - turned.z),
+      );
+    });
+    this.phantomSpin += (phantom - this.phantomSpin) * PHANTOM_AVERAGING;
+    if (this.phantomSpin > MAX_PHANTOM_SPIN) {
+      this.broken = 'the physics engine was fighting itself';
     }
   }
 

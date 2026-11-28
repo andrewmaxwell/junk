@@ -339,6 +339,10 @@ const silence = (genome) => {
       false,
     );
   });
+  // Velocity it never moves with: spin set just before the guard looks.
+  const [phantom] = trial((c) =>
+    child(c).setAngvel({x: 0, y: 100, z: 0}, false),
+  );
   const [calm] = trial(() => {});
   check_(
     apart === 'a joint came apart' &&
@@ -346,8 +350,9 @@ const silence = (genome) => {
       bent &&
       apartScore === -Infinity &&
       fastScore === -Infinity &&
+      phantom === 'the physics engine was fighting itself' &&
       !calm,
-    `the physics guard stops broken bodies (${apart}; ${fast}; ${bent}; a calm one: ${calm ?? 'not stopped'})`,
+    `the physics guard stops broken bodies (${apart}; ${fast}; ${bent}; ${phantom}; a calm one: ${calm ?? 'not stopped'})`,
   );
 }
 
