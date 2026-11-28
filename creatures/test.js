@@ -14,7 +14,7 @@ import {
   makeTerrain,
   score,
 } from './sim.js';
-import {add, buildPlan, reach, rotate, sub, unrotate} from './body.js';
+import {add, buildPlan, qMul, reach, rotate, sub, unrotate} from './body.js';
 import {
   allParts,
   check,
@@ -32,7 +32,7 @@ import {
   scorePopulation,
 } from './evolve.js';
 import {makeRandom} from './random.js';
-import {VETERANS} from './veterans.js';
+import {CREEPER} from './creeper.js';
 
 await RAPIER.init();
 
@@ -253,20 +253,19 @@ const silence = (genome) => {
 // Bodies the guard stops don't count: they score nothing.
 {
   const random = makeRandom(3);
+  // Spin energy from each body's principal inertia. (effectiveAngularInertia
+  // returns a view into Rapier's memory that the next getter overwrites.)
   const energy = (c) => {
     let e = 0;
     for (const b of c.bodies) {
       const v = b.linvel();
-      const w = b.angvel();
       const m = b.mass();
-      const I = b.effectiveAngularInertia();
+      const frame = qMul(b.rotation(), b.principalInertiaLocalFrame());
+      const w = unrotate(frame, b.angvel());
+      const I = b.principalInertia();
       e += 0.5 * m * (v.x * v.x + v.y * v.y + v.z * v.z);
       e += m * 9.81 * b.worldCom().y;
-      e +=
-        0.5 *
-        (w.x * (I.m11 * w.x + I.m12 * w.y + I.m13 * w.z) +
-          w.y * (I.m12 * w.x + I.m22 * w.y + I.m23 * w.z) +
-          w.z * (I.m13 * w.x + I.m23 * w.y + I.m33 * w.z));
+      e += 0.5 * (I.x * w.x * w.x + I.y * w.y * w.y + I.z * w.z * w.z);
     }
     return e / c.mass;
   };
@@ -294,8 +293,37 @@ const silence = (genome) => {
   gains.sort((a, b) => b - a);
   const p5 = gains[Math.floor(gains.length * 0.05)];
   check_(
-    p5 < 0.35 && gains[0] < 3 && stopped < 25,
+    p5 < 0.1 && gains[0] < 1 && stopped < 15,
     `silent bodies don't gain energy beyond contact noise (worst ${gains[0].toFixed(2)} J/kg, 95th percentile ${p5.toFixed(3)}; guard stopped ${stopped} of 120)`,
+  );
+}
+
+// A silent body comes to rest. Muscles holding two parts squeezed together
+// used to let a body crawl along the ground with no power, which the energy
+// test can't see: it just keeps moving at the same slow speed.
+{
+  const drift = (genome) => {
+    const world = createWorld(RAPIER, terrain);
+    const c = new Creature(RAPIER, world, silence(genome), terrain);
+    let from;
+    for (let i = 0; i < EPISODE_STEPS && !c.broken; i++) {
+      c.act();
+      world.step();
+      if (i === 299) from = c.center();
+    }
+    const to = c.center();
+    world.free();
+    return c.broken ? 0 : Math.hypot(to.x - from.x, to.z - from.z);
+  };
+  const creeper = drift(await decode(CREEPER));
+  const random = makeRandom(13);
+  let worst = 0;
+  for (let k = 0; k < 60; k++) {
+    worst = Math.max(worst, drift(randomGenome(random, canBuild)));
+  }
+  check_(
+    creeper < 0.4 && worst < 0.75,
+    `silent bodies come to rest (from 5 to 15 s the creeper drifts ${creeper.toFixed(2)} m, 60 random bodies at most ${worst.toFixed(2)} m)`,
   );
 }
 
@@ -476,25 +504,6 @@ const silence = (genome) => {
   check_(
     !off && reused === 4 && parentsFull && full.length <= KEEP + reused,
     `early stopping keeps exact scores (${off} off, ${reused} elites reused, ${scored.length - full.length} stopped or broken, ${simulated.toFixed(0)} creature-seconds instead of ${scored.length * EPISODE_STEPS * DT})`,
-  );
-}
-
-// The bundled veterans still build and still move as far as when they were
-// trained. If this fails, the physics or the body plans changed: retrain them
-// with train.js.
-{
-  const off = [];
-  for (const [k, v] of VETERANS.entries()) {
-    const genome = await decode(v.genome);
-    const trained = Number(v.moved);
-    const now = evaluate(RAPIER, terrain, genome).fitness;
-    if (!canBuild(genome) || Math.abs(now - trained) > 1e-9) {
-      off.push(`#${k + 1}: ${trained} then, ${now} now`);
-    }
-  }
-  check_(
-    VETERANS.length && !off.length,
-    `veterans replay their trained distances (${off.join('; ') || `all ${VETERANS.length}`})`,
   );
 }
 

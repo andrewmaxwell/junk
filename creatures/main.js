@@ -3,17 +3,18 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
 import {drawBrain, neuronAt} from './brainView.js';
 import {drawChart} from './chart.js';
-import {check, decode, describe, encode} from './genome.js';
+import {check, decode, describe, encode, randomGenome} from './genome.js';
+import {makeRandom} from './random.js';
 import {
   Creature,
   DT,
   EPISODE_SECONDS,
   TERRAIN,
+  bodyProblem,
   createWorld,
   evaluate,
   makeTerrain,
 } from './sim.js';
-import {VETERANS} from './veterans.js';
 
 const $ = (selector) => document.querySelector(selector);
 const isPhone = matchMedia('(pointer: coarse)').matches;
@@ -59,10 +60,22 @@ const elapsed = () => (performance.now() - startedAt) / 1000;
 // next generation is bred from), its generation and its chart. Saved every
 // so often and when the page is hidden, so a reload carries on.
 const SAVE_KEY = 'creatures-progress';
+// The exact score of one fixed random creature. Any change to the physics,
+// bodies or brains changes it, and saved progress from other physics is
+// dropped: its creatures were bred for a world that no longer exists.
+const physics = String(
+  evaluate(
+    RAPIER,
+    terrain,
+    randomGenome(makeRandom(1), (g) => !bodyProblem(RAPIER, g)),
+  ).fitness,
+);
 const loadProgress = () => {
   try {
     const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
-    return saved?.islands?.length ? saved : undefined;
+    return saved?.physics === physics && saved.islands?.length
+      ? saved
+      : undefined;
   } catch {
     return undefined;
   }
@@ -73,6 +86,7 @@ const saveProgress = () => {
     localStorage.setItem(
       SAVE_KEY,
       JSON.stringify({
+        physics,
         elapsed: elapsed(),
         islands: islands.map(({generation, history, parents}) => ({
           generation,
@@ -171,8 +185,7 @@ const speedup = () => {
 
 // ---------- The guest lane ----------
 
-// One lane holds a creature that isn't evolving here: one shared by link, or
-// else one of the veterans, a different one each race. Its score is measured
+// A creature shared by link races in a lane of its own. Its score is measured
 // here, so the replay matches it in this browser.
 const guestColor = new THREE.Color('#59636e');
 const makeGuest = (genome, name, note) => ({
@@ -198,18 +211,8 @@ await readLink();
 addEventListener('hashchange', async () => {
   await readLink();
   if (shared) selected = 'guest';
-  guest = undefined;
   startRace();
 });
-
-const veterans = await Promise.all(
-  VETERANS.map(async (v) =>
-    makeGuest(await decode(v.genome), 'Veteran', v.note),
-  ),
-);
-let nextVeteran = Math.floor(Math.random() * veterans.length);
-const pickGuest = () =>
-  shared ?? veterans[nextVeteran++ % veterans.length] ?? undefined;
 
 // ---------- Scene ----------
 
@@ -354,11 +357,15 @@ const ground = new THREE.Mesh(
     map: checker.clone(),
     color: '#c9dcb4',
     roughness: 0.95,
+    // Drawn first and leaving no depth behind, so the course always covers
+    // it. Where the course's bumps fade into the flat, the two surfaces
+    // were millimeters apart and flickered as they fought over pixels.
+    depthWrite: false,
   }),
 );
 ground.material.map.repeat.set(300, 300);
 ground.rotation.x = -Math.PI / 2;
-ground.position.y = -0.005;
+ground.renderOrder = -1;
 ground.receiveShadow = true;
 scene.add(ground);
 
@@ -500,7 +507,7 @@ const startRace = () => {
   drag = undefined;
   grabLine.visible = false;
   controls.enabled = true;
-  if (!race || race.time > EPISODE_SECONDS || !guest) guest = pickGuest();
+  guest = shared;
   const entrants = [
     ...islands.filter((s) => s.champion),
     ...(guest ? [guest] : []),
@@ -731,7 +738,7 @@ const updateView = () => {
   }
   // What to frame: the chosen runner, or the islands' pack from its leader
   // back to 8m behind it (stragglers further back drop out of shot), across
-  // all lanes. The guest is left out, since a veteran soon walks out of sight.
+  // all lanes. The guest is left out, since it may soon walk out of sight.
   const pack = race.runners.filter((r) => r.entrant !== guest);
   const xs = (pack.length ? pack : race.runners).map(
     (r) => r.creature.center().x,

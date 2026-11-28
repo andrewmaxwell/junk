@@ -24,9 +24,12 @@ const CREATURE = 2;
 const groundGroups = (GROUND << 16) | CREATURE;
 const creatureGroups = (CREATURE << 16) | GROUND | CREATURE;
 
-// Long chains of light parts sag through their joint limits and can gain
-// energy from nowhere with fewer (see CLAUDE.md).
-const SOLVER_ITERATIONS = 12;
+// Long chains of light parts sag through their joint limits with fewer
+// solver iterations, and parts squeezed together creep along the ground with
+// fewer internal (PGS) passes per iteration. 6 x 6 costs the same as 12 x 1
+// and holds both better (see CLAUDE.md).
+const SOLVER_ITERATIONS = 6;
+const PGS_ITERATIONS = 6;
 // A muscle is a spring toward the angle the brain picks. It reaches its
 // strongest torque this many radians away, unless that would make it swing
 // what it moves faster than MUSCLE_HZ, which the 60 Hz physics can't follow:
@@ -147,6 +150,7 @@ export const createWorld = (RAPIER, terrain) => {
   const world = new RAPIER.World({x: 0, y: -9.81, z: 0});
   world.timestep = DT;
   world.numSolverIterations = SOLVER_ITERATIONS;
+  world.integrationParameters.numInternalPgsIterations = PGS_ITERATIONS;
   const {x0, x1, z0, z1} = TERRAIN;
   const {nx, nz, heights} = terrain;
   // Rapier's heightfield has rows along z and columns along x, stored column
@@ -196,8 +200,8 @@ const MAX_OVERBEND = 0.35; // radians past a joint's limits
 // (a joint jammed against its limit, a light part squeezed between heavy
 // ones) it keeps spin the part never makes, and contacts push on that phantom
 // spin. Creatures that held up at finer physics stayed under 4; ones that
-// only worked at 60 Hz reached 9-24.
-const MAX_PHANTOM_SPIN = 8;
+// only worked at 60 Hz reached 9-24. Random bodies peak at 4.8.
+const MAX_PHANTOM_SPIN = 5;
 const PHANTOM_AVERAGING = 0.1; // of each new sample, ~1 s at one per 6 steps
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -374,6 +378,7 @@ export class Creature {
         max,
         rest,
         range,
+        torque,
         stiffness,
         damping,
         wiring: part.wiring,
