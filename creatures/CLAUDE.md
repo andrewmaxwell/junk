@@ -23,6 +23,7 @@ Notes on what was learned the hard way. See README.md for what it does.
 - Re-scoring champions under stricter physics (24 iterations, 4 substeps) is NOT an exploit test. The six tree champions dropped from 11-17 m to 0.2-5.6 m, but so did the old quadruped veterans, honest walkers: going from 6 to 12 iterations alone took the best from 20.6 m to 1.3 m. Every evolved gait is tuned to the exact simulation it grew up in.
 - Moving a body away from its joint with `setTranslation` doesn't separate the joint: Rapier pulls it back within the step without adding velocity. test.js shows the guard a spoiled state directly instead.
 - `copies()` once multiplied a repeated part's children by every copy, though they only grow from the last one; `describe` said 11 parts for a 7-part body. test.js checks parts built against `partCount`.
+- Repeated copies once grew from 2 × `top` below the last copy's center instead of its end (`top`), so every link after the first floated a half-length away on an invisible joint: a quarter of all parts, up to 60 cm off. The overlap check and the guard can't see this, since the joint holds its anchors exactly; test.js now checks every part hangs from its parent's surface.
 - Random bodies grow a part at a time, keeping only parts that leave a buildable body. Drawing a whole random tree and rejecting it built only 14% (median 3 parts); growing builds every one (median 8).
 
 ## Speed

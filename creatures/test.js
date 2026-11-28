@@ -14,7 +14,7 @@ import {
   makeTerrain,
   score,
 } from './sim.js';
-import {buildPlan} from './body.js';
+import {add, buildPlan, reach, rotate, sub, unrotate} from './body.js';
 import {
   allParts,
   check,
@@ -193,6 +193,55 @@ const silence = (genome) => {
   check_(
     parts.length === 5 && mirrored(a1, b1) && mirrored(a2, b2),
     `mirrored limbs are mirror images, hinges included`,
+  );
+}
+
+// Every part is attached: where it hangs from (its top, which is its hinge
+// if it has one) lies on or in its parent. Repeated copies once grew a whole
+// copy-length beyond the last one's end, so a quarter of all parts floated up
+// to 60cm from their parents, held by invisible joints.
+{
+  const random = makeRandom(9);
+  // How far point p (in the shape's own frame) is outside the shape.
+  const outside = (s, p) => {
+    if (s.kind === 'box')
+      return Math.max(
+        Math.abs(p.x) - s.hx,
+        Math.abs(p.y) - s.hy,
+        Math.abs(p.z) - s.hz,
+      );
+    if (s.kind === 'ball') return Math.hypot(p.x, p.y, p.z) - s.radius;
+    if (s.kind === 'capsule') {
+      const y = Math.max(-s.half, Math.min(s.half, p.y));
+      return Math.hypot(p.x, p.y - y, p.z) - s.radius;
+    }
+    return Math.max(Math.abs(p.y) - s.half, Math.hypot(p.x, p.z) - s.radius);
+  };
+  let parts = 0;
+  let worst = 0;
+  for (let k = 0; k < 200; k++) {
+    const plan = buildPlan(randomGenome(random, canBuild)).parts;
+    for (const part of plan.filter((p) => p.parent >= 0)) {
+      const parent = plan[part.parent];
+      const hang = add(
+        part.center,
+        rotate(part.rotation, {
+          x: 0,
+          y: reach(part.shape, {x: 0, y: 1, z: 0}),
+          z: 0,
+        }),
+      );
+      const gap = outside(
+        parent.shape,
+        unrotate(parent.rotation, sub(hang, parent.center)),
+      );
+      worst = Math.max(worst, gap);
+      parts++;
+    }
+  }
+  check_(
+    worst < 1e-6,
+    `every part is attached to its parent (worst gap ${(worst * 100).toFixed(1)}cm over ${parts} parts)`,
   );
 }
 

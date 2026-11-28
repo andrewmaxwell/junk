@@ -248,7 +248,7 @@ export const buildPlan = (genome) => {
         } else {
           // Grow out of the last copy's far end, turned the same way again,
           // so chains curl.
-          tip = scale(DOWN, 2 * top(host.shape));
+          tip = scale(DOWN, top(host.shape));
           turn = fromRotationVector(scale(vector(gene.turn), 0.6));
         }
         const pivot = add(
