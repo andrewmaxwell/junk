@@ -53,10 +53,13 @@ export const drawBrain = (canvas, creature) => {
 
   const {inputs, hidden, previous, outputs, weightsIn, memory, numInputs} =
     creature;
-  const {joints, feet} = creature;
+  const {joints, sensors} = creature;
   const groups = [
     {name: 'joint angles', names: joints.map((j) => `${j.name} angle`)},
-    {name: 'feet down', names: feet.map((f) => `${f.name} on the ground`)},
+    {
+      name: 'touch',
+      names: sensors.map((s) => `${s.part.name} touching the ground`),
+    },
     ...BODY_SENSES.map((g) => ({name: g.group, names: g.names})),
   ];
 

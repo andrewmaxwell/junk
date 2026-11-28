@@ -2,12 +2,12 @@
 // generation's champion. Islands never trade creatures, so each keeps its own
 // body plans.
 //
-// Each report also carries the generation's parents, encoded, which is all
-// the next generation is bred from, so the page can save them and an island
-// can carry on after a reload.
+// Each report also carries the generation's parents, which is all the next
+// generation is bred from, so the page can save them and an island can carry
+// on after a reload.
 
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
-import {makeTerrain} from './sim.js';
+import {bodyProblem, makeTerrain} from './sim.js';
 import {makeRandom} from './random.js';
 import {
   PARENTS,
@@ -15,42 +15,42 @@ import {
   randomPopulation,
   scorePopulation,
 } from './evolve.js';
-import {decode, encode} from './genome.js';
-
-let island;
-let generation = 0;
-let population;
-let random;
-let known; // last generation's scores, so elites aren't run again
+import {check} from './genome.js';
 
 // Listen before RAPIER finishes loading so no message is missed.
-const ready = new Promise((resolve) => {
+const start = new Promise((resolve) => {
   onmessage = ({data}) => {
-    if (data.type === 'start') {
-      island = data.island;
-      random = makeRandom(data.seed);
-      population = randomPopulation(random);
-      // Carry on from saved parents, if they still decode. Their scores
-      // don't need to be current: elites are scored again next generation.
-      if (data.parents?.length) {
-        try {
-          const parents = data.parents.map((p) => ({
-            genome: decode(p.genome),
-            fitness: p.fitness,
-          }));
-          population = nextGeneration(parents, random);
-          generation = data.generation + 1;
-        } catch {
-          // An old save from a different format: start fresh.
-        }
-      }
-      resolve();
-    }
+    if (data.type === 'start') resolve(data);
   };
 });
 
 await RAPIER.init();
-await ready;
+const {island, seed, parents, ...saved} = await start;
+const random = makeRandom(seed);
+
+// Carry on from saved parents that are still whole, buildable genomes, or
+// else start afresh. Saved scores needn't be current: elites are scored
+// again next generation.
+const usable = (parents ?? []).filter(({genome}) => {
+  try {
+    check(genome);
+    return !bodyProblem(RAPIER, genome);
+  } catch {
+    return false;
+  }
+});
+let generation = usable.length ? saved.generation + 1 : 0;
+let population = usable.length
+  ? nextGeneration(
+      RAPIER,
+      usable.map(({genome, fitness}) => ({
+        genome,
+        fitness: fitness ?? -Infinity, // JSON keeps -Infinity as null
+      })),
+      random,
+    )
+  : randomPopulation(RAPIER, random);
+let known; // last generation's scores, so elites aren't run again
 
 // Everyone walks the same ground.
 const terrain = makeTerrain();
@@ -71,14 +71,12 @@ for (;;) {
     island,
     generation,
     best: ranked[0],
-    parents: ranked
-      .slice(0, PARENTS)
-      .map((s) => ({genome: encode(s.genome), fitness: s.fitness})),
+    parents: ranked.slice(0, PARENTS),
     simulated,
     seconds: (performance.now() - started) / 1000,
   });
 
-  population = nextGeneration(scored, random);
+  population = nextGeneration(RAPIER, scored, random);
   generation++;
 
   // Let messages in before the next generation.

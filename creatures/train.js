@@ -17,7 +17,7 @@ const generations = Number(process.argv[3] ?? 100);
 const terrain = makeTerrain();
 const started = performance.now();
 const random = makeRandom(seed);
-let population = randomPopulation(random);
+let population = randomPopulation(RAPIER, random);
 let known;
 
 // How far any part of the creature gets from the middle of its lane.
@@ -49,9 +49,9 @@ for (let generation = 0; generation < generations; generation++) {
         fitness: +best.fitness.toFixed(3),
         body: describe(best.genome),
         stray: +stray(best.genome).toFixed(2),
-        genome: encode(best.genome),
+        genome: await encode(best.genome),
       }),
     );
   }
-  population = nextGeneration(scored, random);
+  population = nextGeneration(RAPIER, scored, random);
 }

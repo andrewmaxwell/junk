@@ -5,20 +5,29 @@ Notes on what was learned the hard way. See README.md for what it does.
 ## Rapier (JS build, 0.21)
 
 - Heightfield layout: `ColliderDesc.heightfield(nrows, ncols, heights, scale)` has rows along **z** and columns along **x**, stored column by column, so `heights[i * (nz + 1) + j]` with i along x. `test.js` checks this with raycasts; the wrong order put the sensed ground up to 75cm off the physics ground.
-- Multibody joints have no motors in the JS API, so joints are impulse joints. `SphericalImpulseJoint` also lacks `configureMotorModel` here.
+- Multibody joints have no motors or limits in the JS API (still true in 0.21), so joints are impulse joints. `SphericalImpulseJoint` also lacks `configureMotorModel` here.
 - Use `MotorModel.ForceBased` with `setMotorMaxForce`; stiffness is then roughly N·m/rad. `AccelerationBased` with the same numbers barely reached its targets.
-- A chain of impulse joints with a light body in the middle (a 0.2kg hip link for a sideways hip joint) blew apart: joints swung past their limits and creatures collapsed. That's why every joint is a forward/back hinge. A heavier link or more solver iterations didn't fix it reliably.
-- The same goes for a light torso carrying heavy limbs. With evolving bodies, an 8-legged creature with a 3kg torso and 14kg of legs blew up (parts at 50m/s, flung 50m down the course, scoring 52-63) even with its brain silenced. More solver iterations, PGS iterations, a half time step, angular damping and weaker motors didn't fix it; a torso as dense as the legs did, but overloaded knees past their limits in other bodies. Now the torso's mass is set equal to its limbs' (`setMass` after the limbs are built). Across 300 random bodies the fastest part then stays under about 6m/s; test.js runs 80.
+- A chain of impulse joints with a light body in the middle (a 0.2kg hip link for a sideways hip joint) blew apart: joints swung past their limits and creatures collapsed. That's why every joint is a single hinge (its axis can point any way). A heavier link or more solver iterations didn't fix it reliably.
+- The same goes for a light torso carrying heavy limbs: an 8-legged creature with a 3kg torso and 14kg of legs blew up even with its brain silenced. Bodies with a joint between parts more than 10× apart in mass can't be built now (`MAX_MASS_RATIO` in body.js); 30× and 100× built more bodies but broke more of them.
 - A cap on how fast joint targets can move (8 rad/s) was tried against that blowup and didn't help, so it was removed.
-- At stiffness 80 a neutral creature slowly folded up and fell over; 300 holds it (`test.js` checks a neutral brain stands for a whole episode). A light torso (density 150) helps too.
 - Rapier splits each heightfield cell into two triangles along the (i+1, j)–(i, j+1) diagonal. `groundHeight` uses the same split; bilinear blending was up to 9cm off on sharp bumps.
 - Creatures used to fall forever when they wandered off the strip, because the flat ground around it was only drawn. `createWorld` adds flat colliders on every side; `test.js` checks for gaps.
 - A fresh world per try (0.14ms to build) makes scores exactly repeatable. Reusing one world let the same genome's score drift by up to a centimeter.
 - Every getter (`translation()`, `rotation()`) crosses into WASM and allocates. `Creature.readPoses()` reads each body once per step.
 
+## Arbitrary bodies (the tree genome)
+
+- Joint limits hold on a single hinge with any axis (checked with pendulums), and Rapier's angle sign matches `jointAngle`. What fails is long chains of light parts: with the muscles off, joints in a 40-70 g tentacle sagged 0.4-0.7 rad past their limits under gravity alone. More solver iterations only shrink this: silent random bodies stopped by the guard were 15% at 6 iterations, 9% at 12, 6% at 16, 4% at 24 (0.039, 0.055, 0.066, 0.090 ms/step). 12 it is.
+- Muscle torque is 300 kPa × π r³ for a joint r thick, so short thick parts are strong but light. Their springs had natural frequencies of about 300 rad/s, beyond what a 60 Hz step can follow. Capping each muscle at 5 Hz for what it swings (critically damped) cut the worst 5% of silent bodies' energy gain about 4×, from 0.19 to 0.05 J/kg; it didn't change how many the guard stopped.
+- Energy test: a silent creature's energy (motion, spin and height) shouldn't rise once it settles. A lone box landing on the bumps gains about 0.3 J/kg from Rapier's contacts, and the worst 5% of random bodies gain about that much whatever the settings: 6-24 iterations, 2 internal PGS iterations, softer contacts (`contact_natural_frequency` 15) and 2-4 substeps all left it at 0.17-0.25 J/kg. Turning off self-collision made some bodies much worse (up to 10 J/kg). It's a one-off nudge, about like being lifted 3 cm.
+- Re-scoring champions under stricter physics (24 iterations, 4 substeps) is NOT an exploit test. The six tree champions dropped from 11-17 m to 0.2-5.6 m, but so did the old quadruped veterans, honest walkers: going from 6 to 12 iterations alone took the best from 20.6 m to 1.3 m. Every evolved gait is tuned to the exact simulation it grew up in.
+- Moving a body away from its joint with `setTranslation` doesn't separate the joint: Rapier pulls it back within the step without adding velocity. test.js shows the guard a spoiled state directly instead.
+- `copies()` once multiplied a repeated part's children by every copy, though they only grow from the last one; `describe` said 11 parts for a 7-part body. test.js checks parts built against `partCount`.
+- Random bodies grow a part at a time, keeping only parts that leave a buildable body. Drawing a whole random tree and rejecting it built only 14% (median 3 parts); growing builds every one (median 8).
+
 ## Speed
 
-- Physics is about 95% of evaluation time; the brain is about 0.01 ms per step.
+- Physics is about 90% of evaluation time. Tree bodies run about 0.05 ms per step at 12 solver iterations (median 8 parts).
 - The heightfield costs about 3× a flat box ground. 0.2m cells instead of 0.1m, plus the SIMD build, took a step from 0.089 to 0.048 ms (headless Node, bumpiness 3). 0.25m cells were only slightly faster again (0.044) and make bumps more faceted.
 - "Tries per second" was a misleading speed readout: it drops as creatures learn to stay up for the whole 15 seconds. The page shows simulated creature-seconds per real second instead.
 
@@ -27,10 +36,10 @@ Notes on what was learned the hard way. See README.md for what it does.
 
 ## Evolution
 
-- When falling ended a creature's run, evolution without a bonus for staying upright found lunging forward and falling (about 0.8m) and stayed there. Now falling doesn't end a run. With distance alone as the score, every island learned to flip over and scoot on its back within a minute and never walked; see the comment on `UPRIGHT_BONUS` in sim.js for the measured alternatives. The comparison script evolved 2 seeds × 100 generations per option headless in Node, about 4 minutes each.
-- Bodies evolve: 1-4 mirrored leg pairs of 1-3 segments, optional tail, sizes per segment. Each leg pair carries its own brain wiring, so structural mutations (duplicate/remove a pair, grow/shrink a segment or tail) keep the rest of the brain intact. Crossover only happens between identical body plans. Migration between islands was removed so islands keep distinct bodies.
+- Score is distance only, measured at the center of mass. Earlier versions with fixed quadrupeds needed a bonus for staying upright (0.3 per second), or every island flipped over and scooted on its back; with arbitrary bodies there's no upright to reward, and flopping is allowed.
+- Crossover is gone: it only ever applied to identical body plans, which tree bodies rarely share. Migration between islands was removed so islands keep distinct bodies.
 - The brain is recurrent: hidden neurons also read all hidden neurons from the previous step (`memory`, 16×16).
-- Brain outputs are centered on a standing pose (knees slightly bent) and the first random weights are small, so new creatures stand and twitch rather than collapse.
+- Brain outputs are centered on each joint's evolved resting angle, and the first random weights are small, so new creatures twitch rather than thrash.
 - An earlier version made the ground bumpier in levels as the islands improved, with new random ground every generation, and stopped scoring creatures once they tipped over. Replaced by fixed ground that gets rougher with distance and no disqualification, so creatures can get back up or scoot. Leveling on a generation's best score raced the ground ahead of the creatures (best of 48 on random ground is partly luck); retesting the previous champion worked better.
 - Migrating every 10 generations let one genome take over most islands within a minute. Migration is gone now that bodies evolve.
 
@@ -39,7 +48,7 @@ Notes on what was learned the hard way. See README.md for what it does.
 - Each runner has its own Rapier world at z=0, exactly like `evaluate`, and is only drawn moved over to its lane, so the race replays scores bit for bit (`test.js` checks this, with several worlds stepped in turn). One shared world with a lane per runner put each champion on bumps it never saw: a 15.2 champion walked 0.1 m.
 - Champions stray 1-5 m sideways in 15 s (measured with `train.js`), so lanes can't be slices of the strip. Instead every wave's sideways frequency is a whole multiple of 2π/`TERRAIN.period` (1.6 m), the strip is ±12 m wide, and lanes sit on whole periods. `terrain.at(x, z)` is the unfaded height, which the page uses to draw the course across all lanes. Snapping the frequencies made the tallest bumps about a third lower (test.js went from 7/23/65 cm to 5/15/42 cm at 3/10/20 m).
 - The ±12 m strip costs no measurable step time over ±5 m.
-- Share links and `veterans.js` hold genomes from `encode` in genome.js: body genes as float64, weights as float32, exactly as they're kept. Anything rounder changes the gait. Veteran and shared scores are re-measured in the page with `evaluate`.
+- Share links and `veterans.js` hold genomes from `encode` in genome.js: deflated JSON, exact because brain weights are kept as float32 values written as plain numbers. Anything rounder changes the gait. Veteran and shared scores are re-measured in the page with `evaluate`; test.js checks veterans still move exactly their recorded `moved`, so retrain them when the physics or body plans change.
 
 ## Saved progress
 

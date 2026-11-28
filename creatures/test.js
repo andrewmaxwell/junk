@@ -7,13 +7,23 @@ import {
   DT,
   EPISODE_STEPS,
   TERRAIN,
+  bodyProblem,
   createWorld,
   evaluate,
   groundHeight,
   makeTerrain,
   score,
 } from './sim.js';
-import {decode, describe, encode, quadruped, randomGenome} from './genome.js';
+import {buildPlan} from './body.js';
+import {
+  allParts,
+  check,
+  decode,
+  describe,
+  encode,
+  partCount,
+  randomGenome,
+} from './genome.js';
 import {
   KEEP,
   PARENTS,
@@ -22,11 +32,12 @@ import {
   scorePopulation,
 } from './evolve.js';
 import {makeRandom} from './random.js';
+import {VETERANS} from './veterans.js';
 
 await RAPIER.init();
 
 let failures = 0;
-const check = (ok, message) => {
+const check_ = (ok, message) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${message}`);
   if (!ok) failures++;
 };
@@ -55,7 +66,7 @@ const terrain = makeTerrain();
       : Infinity;
     worst = Math.max(worst, error);
   }
-  check(
+  check_(
     worst < 0.001,
     `physics ground matches sensed ground (worst ${(worst * 100).toFixed(2)}cm)`,
   );
@@ -77,7 +88,7 @@ const terrain = makeTerrain();
     );
     if (!hit || Math.abs(5 - hit.timeOfImpact) > 1e-4) missing++;
   }
-  check(
+  check_(
     !missing,
     `flat ground surrounds the strip on every side (${missing} gaps)`,
   );
@@ -102,7 +113,7 @@ const terrain = makeTerrain();
       Math.abs(groundHeight(terrain, TERRAIN.x1, z)),
     );
   }
-  check(
+  check_(
     worst < 1e-6,
     `start, sides and far end are flat (worst ${worst.toExponential(1)}m)`,
   );
@@ -116,132 +127,216 @@ const terrain = makeTerrain();
   const near = tallest(3);
   const mid = tallest(10);
   const far = tallest(20);
-  check(
+  check_(
     near < mid && mid < far,
     `bumps grow with distance (${(near * 100).toFixed(0)}, ${(mid * 100).toFixed(0)}, ${(far * 100).toFixed(0)}cm at 3, 10, 20m)`,
   );
 }
 
-// A brain that outputs nothing holds the resting pose. With motors too weak,
-// creatures slowly fold up and fall over.
-{
-  const world = createWorld(RAPIER, terrain);
-  const creature = new Creature(RAPIER, world, quadruped(), terrain);
-  for (let i = 0; i < EPISODE_STEPS; i++) {
-    creature.act();
-    world.step();
+const canBuild = (genome) => !bodyProblem(RAPIER, genome);
+const silence = (genome) => {
+  const quiet = structuredClone(genome);
+  for (const {part} of allParts(quiet)) {
+    for (const w of part.wiring) {
+      w.angle.fill(0);
+      w.touch.fill(0);
+      w.out.fill(0);
+    }
   }
-  check(
-    !creature.down && creature.up > 0.99,
-    `a neutral brain stands for the whole episode (up ${creature.up.toFixed(3)})`,
-  );
-  // Sensed joint angles agree with the motors' targets, sign included. The
-  // motors are springs, so they sag a little under the body's weight; a sign
-  // error would be off by 0.8 rad at the knees.
-  const worst = Math.max(
-    ...creature.joints.map((j) => Math.abs(creature.jointAngle(j) - j.rest)),
-  );
-  check(
-    worst < 0.3,
-    `sensed joint angles match motor targets (worst ${worst.toFixed(3)} rad)`,
-  );
-  world.free();
-}
+  return quiet;
+};
 
-// A creature knocked over keeps thinking and keeps scoring: nothing ends early.
-{
-  const world = createWorld(RAPIER, terrain);
-  const creature = new Creature(RAPIER, world, quadruped(), terrain);
-  creature.torso.setAngvel({x: 0, y: 0, z: -40}, true);
-  let wentDown = false;
-  for (let i = 0; i < EPISODE_STEPS; i++) {
-    creature.act();
-    world.step();
-    wentDown ||= creature.down;
-  }
-  check(
-    wentDown && creature.steps === EPISODE_STEPS,
-    `a knocked-over creature keeps going for the whole episode`,
-  );
-  const a = evaluate(RAPIER, terrain, quadruped());
-  const b = evaluate(RAPIER, terrain, quadruped());
-  check(
-    Math.abs(a.seconds - EPISODE_STEPS * DT) < 1e-9 &&
-      a.fitness === b.fitness &&
-      a.fitness > 4,
-    `scores repeat exactly on the static ground (${a.fitness.toFixed(4)}m twice)`,
-  );
-  world.free();
-}
-
-// Random body plans, from bipeds to eight legs with tails, hold together:
-// nothing flies off or blows up, and joints stay near their limits. (A light
-// body between two joints once made creatures blow apart.)
+// Random bodies build, with wiring for exactly every part they grow.
 {
   const random = makeRandom(1);
-  const problems = [];
-  for (let k = 0; k < 80; k++) {
-    const genome = randomGenome(random);
-    const world = createWorld(RAPIER, terrain);
-    const creature = new Creature(RAPIER, world, genome, terrain);
-    for (let i = 0; i < 240 && problems.length < 3; i++) {
-      creature.act();
-      world.step();
-      if (i % 20) continue;
-      const t = creature.torso.translation();
-      for (const body of creature.bodies) {
-        const p = body.translation();
-        const v = body.linvel();
-        const speed = Math.hypot(v.x, v.y, v.z);
-        const far = Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z);
-        if (!(speed < 30) || far > 3 || p.y < -1) {
-          problems.push(
-            `${describe(genome)}: speed ${speed.toFixed(1)}, ${far.toFixed(1)}m from torso`,
-          );
-          break;
-        }
-      }
-      creature.readPoses();
-      for (const j of creature.joints) {
-        const a = creature.jointAngle(j);
-        if (a < j.min - 0.8 || a > j.max + 0.8) {
-          problems.push(`${describe(genome)}: ${j.name} at ${a.toFixed(2)}`);
-        }
-      }
+  let unbuildable = 0;
+  let miswired = 0;
+  const sizes = [];
+  for (let k = 0; k < 200; k++) {
+    const genome = randomGenome(random, canBuild);
+    if (!canBuild(genome)) unbuildable++;
+    const {parts} = buildPlan(genome);
+    if (parts.length !== partCount(genome) || parts.some((p) => !p.wiring)) {
+      miswired++;
     }
-    world.free();
+    sizes.push(parts.length);
   }
-  check(
-    !problems.length,
-    `80 random body plans hold together${problems.length ? ': ' + problems.join('; ') : ''}`,
+  sizes.sort((a, b) => a - b);
+  check_(
+    !unbuildable && !miswired,
+    `random bodies build and are wired part for part (${unbuildable} unbuildable, ${miswired} miswired; ${sizes[0]}-${sizes.at(-1)} parts, median ${sizes[100]})`,
   );
 }
 
-// Evolution keeps every genome buildable as body plans change.
+// A mirrored limb is the mirror image of its twin across the body.
 {
-  const random = makeRandom(2);
-  let population = randomPopulation(random);
-  const shapes = new Set();
-  for (let generation = 0; generation < 40; generation++) {
-    const scored = population.map((genome) => ({genome, fitness: random()}));
-    population = nextGeneration(scored, random);
-    for (const genome of population) shapes.add(describe(genome));
-  }
-  let broken = 0;
-  for (const genome of population) {
-    const world = createWorld(RAPIER, terrain);
-    try {
-      const creature = new Creature(RAPIER, world, genome, terrain);
-      creature.act();
-      if (creature.inputs.some((v) => !Number.isFinite(v))) broken++;
-    } catch {
-      broken++;
+  const genome = randomGenome(makeRandom(2), () => true);
+  genome.root.children = [];
+  const limb = structuredClone(genome.root);
+  Object.assign(limb, {
+    at: [0.3, -0.5, 0.8],
+    turn: [0.4, -0.7, 0.2],
+    mirror: true,
+    repeat: 2,
+    children: [],
+    wiring: [],
+  });
+  genome.root.children.push(limb);
+  const {parts} = buildPlan(JSON.parse(JSON.stringify(genome), (k, v) => v));
+  const [, a1, a2, b1, b2] = parts;
+  const mirrored = (p, q) =>
+    Math.abs(p.center.x - q.center.x) < 1e-9 &&
+    Math.abs(p.center.y - q.center.y) < 1e-9 &&
+    Math.abs(p.center.z + q.center.z) < 1e-9 &&
+    Math.abs(p.joint.axis.x + q.joint.axis.x) < 1e-9 &&
+    Math.abs(p.joint.axis.z - q.joint.axis.z) < 1e-9;
+  check_(
+    parts.length === 5 && mirrored(a1, b1) && mirrored(a2, b2),
+    `mirrored limbs are mirror images, hinges included`,
+  );
+}
+
+// The physics can't be milked much. A creature with a silent brain only has
+// damped springs for muscles, so once it has settled its energy (motion plus
+// height) shouldn't rise. Rapier's contacts do add a little: a lone box
+// landing on the bumps gains about 0.3 J/kg (as if lifted 3cm), and the worst
+// 5% of random bodies gain about that much too, whatever the solver settings.
+// Bodies the guard stops don't count: they score nothing.
+{
+  const random = makeRandom(3);
+  const energy = (c) => {
+    let e = 0;
+    for (const b of c.bodies) {
+      const v = b.linvel();
+      const w = b.angvel();
+      const m = b.mass();
+      const I = b.effectiveAngularInertia();
+      e += 0.5 * m * (v.x * v.x + v.y * v.y + v.z * v.z);
+      e += m * 9.81 * b.worldCom().y;
+      e +=
+        0.5 *
+        (w.x * (I.m11 * w.x + I.m12 * w.y + I.m13 * w.z) +
+          w.y * (I.m12 * w.x + I.m22 * w.y + I.m23 * w.z) +
+          w.z * (I.m13 * w.x + I.m23 * w.y + I.m33 * w.z));
     }
+    return e / c.mass;
+  };
+  const gains = [];
+  let stopped = 0;
+  for (let k = 0; k < 120; k++) {
+    const genome = silence(randomGenome(random, canBuild));
+    const world = createWorld(RAPIER, terrain);
+    const c = new Creature(RAPIER, world, genome, terrain);
+    for (let i = 0; i < 60; i++) {
+      c.act();
+      world.step();
+    }
+    const start = energy(c);
+    let peak = start;
+    for (let i = 60; i < EPISODE_STEPS && !c.broken; i++) {
+      c.act();
+      world.step();
+      if (i % 10 === 0) peak = Math.max(peak, energy(c));
+    }
+    if (c.broken) stopped++;
+    else gains.push(peak - start);
     world.free();
   }
-  check(
-    !broken && shapes.size > 1,
-    `mutated body plans all build (${shapes.size} shapes seen in 40 generations)`,
+  gains.sort((a, b) => b - a);
+  const p5 = gains[Math.floor(gains.length * 0.05)];
+  check_(
+    p5 < 0.35 && gains[0] < 3 && stopped < 25,
+    `silent bodies don't gain energy beyond contact noise (worst ${gains[0].toFixed(2)} J/kg, 95th percentile ${p5.toFixed(3)}; guard stopped ${stopped} of 120)`,
+  );
+}
+
+// The guard stops a creature whose joint comes apart or that moves faster
+// than any body could, and it then scores nothing. (Rapier pulls a body
+// moved away from its joint back within a step, so a real gap only comes
+// from the solver failing; here the guard is shown a spoiled state.)
+{
+  const random = makeRandom(4);
+  let genome;
+  do genome = randomGenome(random, canBuild);
+  while (!buildPlan(genome).parts.some((p) => p.joint));
+  const trial = (spoil) => {
+    const world = createWorld(RAPIER, terrain);
+    const c = new Creature(RAPIER, world, silence(genome), terrain);
+    for (let i = 0; i < 30; i++) {
+      c.act();
+      world.step();
+    }
+    spoil(c);
+    c.readPoses();
+    c.guard();
+    const result = [c.broken, score(c)];
+    world.free();
+    return result;
+  };
+  const child = (c) => c.bodies[c.joints[0].child];
+  const [apart, apartScore] = trial((c) => {
+    const p = child(c).translation();
+    child(c).setTranslation({...p, y: p.y + 0.2}, false);
+  });
+  const [fast, fastScore] = trial((c) =>
+    child(c).setLinvel({x: 30, y: 0, z: 0}, false),
+  );
+  const [bent] = trial((c) => {
+    const j = c.joints[0];
+    const half = (j.max + 0.6) / 2;
+    const s = Math.sin(half);
+    child(c).setRotation(
+      {w: Math.cos(half), x: j.axis.x * s, y: j.axis.y * s, z: j.axis.z * s},
+      false,
+    );
+  });
+  const [calm] = trial(() => {});
+  check_(
+    apart === 'a joint came apart' &&
+      fast === 'moved impossibly fast' &&
+      bent &&
+      apartScore === -Infinity &&
+      fastScore === -Infinity &&
+      !calm,
+    `the physics guard stops broken bodies (${apart}; ${fast}; ${bent}; a calm one: ${calm ?? 'not stopped'})`,
+  );
+}
+
+// Scores repeat exactly on the static ground, and evaluate agrees with
+// stepping a creature by hand.
+{
+  const genome = randomGenome(makeRandom(5), canBuild);
+  const a = evaluate(RAPIER, terrain, genome).fitness;
+  const b = evaluate(RAPIER, terrain, genome).fitness;
+  check_(
+    a === b && Number.isFinite(a),
+    `scores repeat exactly on the static ground (${a.toFixed(4)}m twice)`,
+  );
+}
+
+// Evolution keeps every genome whole and buildable as body plans change, and
+// body plans really do change.
+{
+  const random = makeRandom(6);
+  let population = randomPopulation(RAPIER, random);
+  const plans = new Set();
+  let bad = 0;
+  for (let generation = 0; generation < 30; generation++) {
+    const scored = population.map((genome) => ({genome, fitness: random()}));
+    population = nextGeneration(RAPIER, scored, random);
+    for (const genome of population) {
+      plans.add(describe(genome));
+      try {
+        check(genome);
+        if (!canBuild(genome)) bad++;
+      } catch {
+        bad++;
+      }
+    }
+  }
+  check_(
+    !bad && plans.size > 10,
+    `mutated genomes stay whole and buildable (${bad} bad, ${plans.size} body plans seen in 30 generations)`,
   );
 }
 
@@ -251,19 +346,12 @@ const terrain = makeTerrain();
 // different lanes put a 15.2 champion at 0.1m: other lanes have other bumps.)
 // Shared links carry genomes bit for bit, so a shared creature replays too.
 {
-  const random = makeRandom(4);
-  let population = randomPopulation(random);
-  for (let generation = 0; generation < 3; generation++) {
-    population = nextGeneration(
-      population.map((genome) => ({
-        genome,
-        ...evaluate(RAPIER, terrain, genome),
-      })),
-      random,
-    );
-  }
-  const genomes = population.slice(0, 6).map((g) => decode(encode(g)));
-  const runners = genomes.map((genome) => {
+  const random = makeRandom(7);
+  const genomes = randomPopulation(RAPIER, random).slice(0, 6);
+  const shared = await Promise.all(
+    genomes.map(async (g) => decode(await encode(g))),
+  );
+  const runners = shared.map((genome) => {
     const world = createWorld(RAPIER, terrain);
     const creature = new Creature(RAPIER, world, genome, terrain);
     creature.sense();
@@ -271,47 +359,54 @@ const terrain = makeTerrain();
   });
   for (let i = 0; i < EPISODE_STEPS; i++) {
     for (const r of runners) {
+      if (r.creature.broken) continue;
       r.creature.act();
       r.world.step();
     }
   }
   const off = runners.filter(
     (r, k) =>
-      score(r.creature) !== evaluate(RAPIER, terrain, population[k]).fitness,
+      score(r.creature) !== evaluate(RAPIER, terrain, genomes[k]).fitness,
   ).length;
   for (const r of runners) r.world.free();
-  check(!off, `race replays match their scores exactly (${off} of 6 off)`);
+  check_(!off, `race replays match their scores exactly (${off} of 6 off)`);
 
   let lossy = 0;
-  const unwrap = (k, v) => (v instanceof Float32Array ? [...v] : v);
-  for (const genome of population) {
-    const back = decode(encode(genome));
-    if (JSON.stringify(back, unwrap) !== JSON.stringify(genome, unwrap))
+  for (const genome of genomes) {
+    if (
+      JSON.stringify(await decode(await encode(genome))) !==
+      JSON.stringify(genome)
+    ) {
       lossy++;
+    }
   }
   let rejected = 0;
-  const good = encode(population[0]);
-  for (const bad of ['', 'abc', good.slice(0, -8), 'Ag' + good.slice(2)]) {
+  const good = await encode(genomes[0]);
+  for (const bad of ['', 'abc', good.slice(0, -8), good.slice(8)]) {
     try {
-      decode(bad);
+      await decode(bad);
     } catch {
       rejected++;
     }
   }
-  check(
+  check_(
     !lossy && rejected === 4,
-    `share links keep genomes bit for bit and reject garbage (${lossy} lossy, ${rejected} of 4 rejected)`,
+    `share links keep genomes exactly and reject garbage (${lossy} lossy, ${rejected} of 4 rejected; ${good.length} characters)`,
   );
 }
 
-// Early stopping: creatures that walk the whole episode get exactly the
+// Early stopping: creatures that run the whole episode get exactly the
 // score evaluate gives (they're run in two stretches), elites keep their
 // known scores without running, and the parents are all fully scored.
 {
-  const random = makeRandom(5);
-  const first = scorePopulation(RAPIER, terrain, randomPopulation(random));
+  const random = makeRandom(8);
+  const first = scorePopulation(
+    RAPIER,
+    terrain,
+    randomPopulation(RAPIER, random),
+  );
   const known = new Map(first.scored.map((s) => [s.genome, s.fitness]));
-  const next = nextGeneration(first.scored, random);
+  const next = nextGeneration(RAPIER, first.scored, random);
   const {scored, simulated} = scorePopulation(RAPIER, terrain, next, known);
   const full = scored.filter((s) => s.fitness > -Infinity);
   const off = full.filter(
@@ -324,9 +419,28 @@ const terrain = makeTerrain();
     .sort((a, b) => b.fitness - a.fitness)
     .slice(0, PARENTS)
     .every((s) => s.fitness > -Infinity);
-  check(
-    !off && reused === 4 && parentsFull && full.length === KEEP + reused,
-    `early stopping keeps exact scores (${off} off, ${reused} elites reused, ${scored.length - full.length} stopped, ${simulated.toFixed(0)} creature-seconds instead of ${scored.length * 15})`,
+  check_(
+    !off && reused === 4 && parentsFull && full.length <= KEEP + reused,
+    `early stopping keeps exact scores (${off} off, ${reused} elites reused, ${scored.length - full.length} stopped or broken, ${simulated.toFixed(0)} creature-seconds instead of ${scored.length * EPISODE_STEPS * DT})`,
+  );
+}
+
+// The bundled veterans still build and still move as far as when they were
+// trained. If this fails, the physics or the body plans changed: retrain them
+// with train.js.
+{
+  const off = [];
+  for (const [k, v] of VETERANS.entries()) {
+    const genome = await decode(v.genome);
+    const trained = Number(v.moved);
+    const now = evaluate(RAPIER, terrain, genome).fitness;
+    if (!canBuild(genome) || Math.abs(now - trained) > 1e-9) {
+      off.push(`#${k + 1}: ${trained} then, ${now} now`);
+    }
+  }
+  check_(
+    VETERANS.length && !off.length,
+    `veterans replay their trained distances (${off.join('; ') || `all ${VETERANS.length}`})`,
   );
 }
 

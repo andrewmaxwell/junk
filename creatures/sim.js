@@ -2,34 +2,39 @@
 // workers and the live display both use this, each passing in its own RAPIER.
 
 import {BODY_SENSES, HIDDEN} from './genome.js';
+import {
+  DENSITY,
+  buildPlan,
+  qConj,
+  qMul,
+  reach,
+  rotate,
+  sub,
+  unrotate,
+} from './body.js';
 import {makeRandom} from './random.js';
 
 export const DT = 1 / 60;
 export const EPISODE_SECONDS = 15;
 export const EPISODE_STEPS = Math.round(EPISODE_SECONDS / DT);
 
-// Collision groups: creature parts touch the ground but not each other or
-// other creatures.
+// Collision groups: creature parts touch the ground and each other.
 const GROUND = 1;
 const CREATURE = 2;
 const groundGroups = (GROUND << 16) | CREATURE;
-const creatureGroups = (CREATURE << 16) | GROUND;
+const creatureGroups = (CREATURE << 16) | GROUND | CREATURE;
 
-// The torso weighs as much as all its limbs together (set once they're
-// built). With a fixed density, an 8-legged creature's 3kg torso carried 14kg
-// of legs and Rapier's joint solver blew up: legs flailed at 50m/s and flung
-// it 50m down the course. Making the torso as dense as the legs instead
-// overloaded the knees past their limits.
-const TORSO_DENSITY = 150;
-const LEG_DENSITY = 400;
-const SOLVER_ITERATIONS = 6;
-const MOTOR_STIFFNESS = 300;
-const MOTOR_DAMPING = 15;
-const MOTOR_MAX_TORQUE = 40;
-// The motor settings above suit this load, in kilograms per leg (the first
-// four-legged body, which had a lighter torso). Every body scales its motors
-// by its own load, so a plain quadruped now has motors about twice as strong.
-const BASE_LOAD = 10.6 / 4;
+// Long chains of light parts sag through their joint limits and can gain
+// energy from nowhere with fewer (see CLAUDE.md).
+const SOLVER_ITERATIONS = 12;
+// A muscle is a spring toward the angle the brain picks. It reaches its
+// strongest torque this many radians away, unless that would make it swing
+// what it moves faster than MUSCLE_HZ, which the 60 Hz physics can't follow:
+// short, thick parts are strong but light, and with stiffer muscles they
+// overshot their joints' limits within a fraction of a second. Damping makes
+// it settle without bouncing.
+const MUSCLE_RADIANS = 0.13;
+const MUSCLE_HZ = 5;
 
 // ---------- Terrain ----------
 
@@ -167,240 +172,217 @@ export const createWorld = (RAPIER, terrain) => {
   return world;
 };
 
-// ---------- Body plan ----------
-
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-// A gene of about -1..1 mapped onto lo..hi.
-const span = (lo, hi, gene) => lo + ((hi - lo) * (clamp(gene, -1, 1) + 1)) / 2;
-
-// Turn genes into sizes in meters.
-export const bodyPlan = (genome) => {
-  const torso = {
-    hx: span(0.2, 0.55, genome.torso.length),
-    hy: span(0.05, 0.1, genome.torso.height),
-    hz: span(0.1, 0.22, genome.torso.width),
-  };
-  const segment = (s) => ({
-    length: span(0.12, 0.4, s.length),
-    radius: span(0.028, 0.06, s.thickness),
-    bend: s.bend >= 0 ? 1 : -1,
-  });
-  return {
-    torso,
-    clockHz: 1.5 * 2 ** clamp(genome.clock, -1, 1),
-    pairs: genome.pairs.map((pair) => ({
-      x: clamp(pair.at, -1, 1) * torso.hx * 0.9,
-      segments: pair.segments.map(segment),
-      wiring: pair,
-    })),
-    tail: genome.tail && {
-      segments: genome.tail.segments.map(segment),
-      wiring: genome.tail,
-    },
-  };
-};
-
-// Every joint is a hinge that swings forward and back (about z). A leg's top
-// joint is a hip; the ones below are knees, which bend one way or the other.
-// Brain outputs are centered on a standing pose with knees slightly bent.
-const AXIS = {x: 0, y: 0, z: 1};
-const HIP = {min: -1.2, max: 1.2, rest: 0, swing: 1};
-const KNEE_BACK = {min: -2.2, max: 0.2, rest: -0.4, swing: 1};
-const KNEE_FORWARD = {min: -0.2, max: 2.2, rest: 0.4, swing: 1};
-const TAIL = {min: -1, max: 1, rest: 0, swing: 0.8};
-const SEGMENT_NAMES = ['hip', 'knee', 'ankle'];
-
-// ---------- Quaternions ----------
-
-const qMul = (a, b) => ({
-  w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
-  x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-  y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-  z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-});
-const qConj = (q) => ({w: q.w, x: -q.x, y: -q.y, z: -q.z});
-// rotate v by q, or by q's inverse
-const rotate = (q, v) => qMul(qMul(q, {w: 0, ...v}), qConj(q));
-const unrotate = (q, v) => qMul(qMul(qConj(q), {w: 0, ...v}), q);
-
 // ---------- Creature ----------
 
+const UP = {x: 0, y: 1, z: 0};
+const START_CLEARANCE = 0.02; // m between the lowest part and the ground
+const TOUCH_DISTANCE = 0.03; // m, within which a part feels the ground
+
+// The physics guard: anything a real body couldn't do means the simulation
+// has gone wrong, and a creature that sets it off scores nothing, so
+// evolution can't win by breaking the physics.
+const GUARD_EVERY = 6; // steps
+const MAX_SPEED = 20; // m/s, for any part
+const MAX_JOINT_GAP = 0.05; // m, between the two halves of a joint
+const MAX_OVERBEND = 0.35; // radians past a joint's limits
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+const shapeDesc = (RAPIER, shape) => {
+  switch (shape.kind) {
+    case 'box':
+      return RAPIER.ColliderDesc.cuboid(shape.hx, shape.hy, shape.hz);
+    case 'capsule':
+      return RAPIER.ColliderDesc.capsule(shape.half, shape.radius);
+    case 'cylinder':
+      return RAPIER.ColliderDesc.cylinder(shape.half, shape.radius);
+    default:
+      return RAPIER.ColliderDesc.ball(shape.radius);
+  }
+};
+
+const rapierShape = (RAPIER, shape) => {
+  switch (shape.kind) {
+    case 'box':
+      return new RAPIER.Cuboid(shape.hx, shape.hy, shape.hz);
+    case 'capsule':
+      return new RAPIER.Capsule(shape.half, shape.radius);
+    case 'cylinder':
+      return new RAPIER.Cylinder(shape.half, shape.radius);
+    default:
+      return new RAPIER.Ball(shape.radius);
+  }
+};
+
+// Why a genome's body can't be built, or null if it can: too many parts, too
+// big, a joint between very unequal weights, or two parts that overlap where
+// they aren't joined.
+export const bodyProblem = (RAPIER, genome) => {
+  const {parts, problem} = buildPlan(genome);
+  if (problem) return problem;
+  const shapes = parts.map((p) => rapierShape(RAPIER, p.shape));
+  for (let a = 0; a < parts.length; a++) {
+    for (let b = a + 1; b < parts.length; b++) {
+      const [p, q] = [parts[a], parts[b]];
+      const joined =
+        p.body === q.body ||
+        (q.joint && parts[q.parent].body === p.body) ||
+        (p.joint && parts[p.parent].body === q.body);
+      if (joined) continue;
+      if (
+        shapes[a].intersectsShape(
+          p.center,
+          p.rotation,
+          shapes[b],
+          q.center,
+          q.rotation,
+        )
+      ) {
+        return 'parts overlap';
+      }
+    }
+  }
+  return null;
+};
+
 export class Creature {
-  constructor(RAPIER, world, genome, terrain, z = 0) {
+  constructor(RAPIER, world, genome, terrain, plan = buildPlan(genome)) {
     this.world = world;
     this.terrain = terrain;
     this.genome = genome;
-    const plan = (this.plan = bodyPlan(genome));
-    const {torso} = plan;
-    const legLength = (pair) =>
-      pair.segments.reduce((sum, s) => sum + s.length, 0) +
-      pair.segments.at(-1).radius;
-    const longest = Math.max(0, ...plan.pairs.map(legLength));
-    const torsoY = groundHeight(terrain, 0, z) + longest + torso.hy + 0.03;
+    this.plan = plan;
+    this.clockHz = 1.5 * 2 ** clamp(genome.clock, -1, 1);
+    const {parts} = plan;
 
+    // Start just above the ground, which is flat around the start line.
+    const lowest = Math.min(
+      ...parts.map(
+        (p) => p.center.y - reach(p.shape, unrotate(p.rotation, UP)),
+      ),
+    );
+    const lift = {x: 0, y: START_CLEARANCE - lowest, z: 0};
+
+    // One rigid body per jointed part, holding its own shape and any parts
+    // fused to it. Every body starts unrotated, with its shapes turned
+    // instead, so joint angles start at zero.
     this.bodies = [];
-    this.colliders = [];
-    this.shapes = []; // for drawing: {kind: 'box', hx, hy, hz} or a capsule
-    this.joints = [];
-    this.feet = [];
-
-    const addBody = (x, y, bz, shape, density) => {
-      const body = world.createRigidBody(
-        RAPIER.RigidBodyDesc.dynamic().setTranslation(x, y, bz),
-      );
-      const collider =
-        shape.kind === 'box'
-          ? RAPIER.ColliderDesc.cuboid(shape.hx, shape.hy, shape.hz)
-          : RAPIER.ColliderDesc.capsule(shape.half, shape.radius);
-      // Tail segments lie along x. Turning the collider, not the body, keeps
-      // every body's frame lined up with the torso's, so joint angles start
-      // at zero.
-      if (shape.horizontal) {
-        collider.setRotation({w: Math.SQRT1_2, x: 0, y: 0, z: Math.SQRT1_2});
+    const origins = [];
+    this.sensors = parts.map((part, k) => {
+      if (part.body === k) {
+        const origin = {...part.center, y: part.center.y + lift.y};
+        origins[k] = origin;
+        this.bodies[k] = world.createRigidBody(
+          RAPIER.RigidBodyDesc.dynamic().setTranslation(
+            origin.x,
+            origin.y,
+            origin.z,
+          ),
+        );
       }
-      const created = world.createCollider(
-        collider
-          .setDensity(density)
+      const offset = sub(
+        {...part.center, y: part.center.y + lift.y},
+        origins[part.body],
+      );
+      world.createCollider(
+        shapeDesc(RAPIER, part.shape)
+          .setTranslation(offset.x, offset.y, offset.z)
+          .setRotation(part.rotation)
+          .setDensity(DENSITY)
           .setFriction(1)
           .setCollisionGroups(creatureGroups),
-        body,
+        this.bodies[part.body],
       );
-      this.colliders.push(created);
-      this.bodies.push(body);
-      this.shapes.push(shape);
-      return body;
-    };
-    const addJoint = (parent, child, pivot, type, wiring, name) => {
-      const p = parent.translation();
-      const c = child.translation();
+      // Each part feels the ground.
+      return {part, body: part.body, offset, wiring: part.wiring.touch};
+    });
+    // Bodies by index, packed in order, for drawing and reading.
+    this.bodyIndex = new Map();
+    this.bodies = this.bodies.filter((b, k) => {
+      if (b) this.bodyIndex.set(k, this.bodyIndex.size);
+      return b;
+    });
+    for (const s of this.sensors) s.body = this.bodyIndex.get(s.body);
+    this.torso = this.bodies[0];
+
+    this.joints = [];
+    parts.forEach((part) => {
+      if (!part.joint) return;
+      const {pivot, axis, min, max, rest, range, torque} = part.joint;
+      const parent = parts[part.parent].body;
+      const p = {...pivot, y: pivot.y + lift.y};
+      const anchor1 = sub(p, origins[parent]);
+      const anchor2 = sub(p, origins[part.body]);
       const joint = world.createImpulseJoint(
-        RAPIER.JointData.revolute(
-          {x: pivot.x - p.x, y: pivot.y - p.y, z: pivot.z - p.z},
-          {x: pivot.x - c.x, y: pivot.y - c.y, z: pivot.z - c.z},
-          AXIS,
-        ),
-        parent,
-        child,
+        RAPIER.JointData.revolute(anchor1, anchor2, axis),
+        this.bodies[this.bodyIndex.get(parent)],
+        this.bodies[this.bodyIndex.get(part.body)],
         true,
       );
-      joint.setLimits(type.min, type.max);
+      joint.setContactsEnabled(false);
+      joint.setLimits(min, max);
+      joint.configureMotorModel(RAPIER.MotorModel.ForceBased);
+      joint.setMotorMaxForce(torque);
+      // The moment of inertia it swings: the parts of its own body about
+      // the pivot, each roughly as a rod as long as it is.
+      let inertia = 0;
+      for (const q of parts) {
+        if (q.body !== part.body) continue;
+        const d = sub(q.center, pivot);
+        const size = reach(q.shape, UP);
+        inertia +=
+          q.mass * (d.x * d.x + d.y * d.y + d.z * d.z + (size * size) / 3);
+      }
+      const omega = 2 * Math.PI * MUSCLE_HZ;
+      const stiffness = Math.min(
+        torque / MUSCLE_RADIANS,
+        inertia * omega * omega,
+      );
+      const damping = 2 * Math.sqrt(stiffness * inertia);
+      joint.configureMotorPosition(rest, stiffness, damping);
       this.joints.push({
         joint,
-        parent: this.bodies.indexOf(parent),
-        child: this.bodies.indexOf(child),
-        axis: AXIS,
-        wiring,
-        name,
-        ...type,
+        parent: this.bodyIndex.get(parent),
+        child: this.bodyIndex.get(part.body),
+        anchor1,
+        anchor2,
+        axis,
+        min,
+        max,
+        rest,
+        range,
+        stiffness,
+        damping,
+        wiring: part.wiring,
+        name: part.name,
       });
-    };
-
-    this.torso = addBody(0, torsoY, z, {kind: 'box', ...torso}, TORSO_DENSITY);
-    plan.pairs.forEach((pair, p) => {
-      for (const [side, label] of [
-        [1, 'L'],
-        [-1, 'R'],
-      ]) {
-        const wiring = side > 0 ? pair.wiring.left : pair.wiring.right;
-        let parent = this.torso;
-        let pivot = {x: pair.x, y: torsoY - torso.hy, z: z + side * torso.hz};
-        pair.segments.forEach((seg, k) => {
-          const body = addBody(
-            pivot.x,
-            pivot.y - seg.length / 2,
-            pivot.z,
-            {kind: 'capsule', half: seg.length / 2, radius: seg.radius},
-            LEG_DENSITY,
-          );
-          const type = k ? (seg.bend < 0 ? KNEE_BACK : KNEE_FORWARD) : HIP;
-          addJoint(
-            parent,
-            body,
-            pivot,
-            type,
-            wiring.joints[k],
-            `${p + 1}${label} ${SEGMENT_NAMES[k]}`,
-          );
-          parent = body;
-          pivot = {...pivot, y: pivot.y - seg.length};
-        });
-        const last = pair.segments.at(-1);
-        this.feet.push({
-          body: this.bodies.indexOf(parent),
-          offset: {x: 0, y: -last.length / 2, z: 0},
-          radius: last.radius,
-          wiring: wiring.foot,
-          name: `${p + 1}${label} foot`,
-        });
-      }
     });
-    if (plan.tail) {
-      let parent = this.torso;
-      let pivot = {x: -torso.hx, y: torsoY, z};
-      plan.tail.segments.forEach((seg, k) => {
-        const body = addBody(
-          pivot.x - seg.length / 2,
-          pivot.y,
-          pivot.z,
-          {
-            kind: 'capsule',
-            half: seg.length / 2,
-            radius: seg.radius,
-            horizontal: true,
-          },
-          LEG_DENSITY,
-        );
-        addJoint(
-          parent,
-          body,
-          pivot,
-          TAIL,
-          plan.tail.wiring.joints[k],
-          `tail ${k + 1}`,
-        );
-        parent = body;
-        pivot = {...pivot, x: pivot.x - seg.length};
-      });
-    }
+    this.mass = this.bodies.reduce((sum, b) => sum + b.mass(), 0);
 
-    const limbs = this.bodies.slice(1).reduce((s, b) => s + b.mass(), 0);
-    this.colliders[0].setMass(Math.max(limbs, 2));
-
-    // Motors are stronger for heavier bodies on fewer legs, so a stubby
-    // biped and a big octopod can both hold themselves up.
-    const mass = (this.mass = this.bodies.reduce((s, b) => s + b.mass(), 0));
-    const legs = Math.max(2, plan.pairs.length * 2);
-    this.strength = clamp(mass / legs / BASE_LOAD, 0.5, 5);
-    for (const j of this.joints) {
-      j.joint.configureMotorModel(RAPIER.MotorModel.ForceBased);
-      j.joint.setMotorMaxForce(MOTOR_MAX_TORQUE * this.strength);
-      j.joint.configureMotorPosition(
-        j.rest,
-        MOTOR_STIFFNESS * this.strength,
-        MOTOR_DAMPING * this.strength,
-      );
-    }
-
-    // The brain's input weights, gathered from each leg's wiring into one
+    // The brain's input weights, gathered from every part's wiring into one
     // matrix: one row per hidden neuron, one column per sense.
     const J = this.joints.length;
-    const F = this.feet.length;
-    const inputs = J + F + BODY_SENSES;
+    const T = this.sensors.length;
+    const inputs = J + T + BODY_SENSES;
     this.numInputs = inputs;
     this.weightsIn = new Float32Array(HIDDEN * inputs);
     for (let h = 0; h < HIDDEN; h++) {
       const row = h * inputs;
-      this.joints.forEach((j, c) => (this.weightsIn[row + c] = j.wiring.in[h]));
-      this.feet.forEach((f, c) => (this.weightsIn[row + J + c] = f.wiring[h]));
+      this.joints.forEach(
+        (j, c) => (this.weightsIn[row + c] = j.wiring.angle[h]),
+      );
+      this.sensors.forEach(
+        (s, c) => (this.weightsIn[row + J + c] = s.wiring[h]),
+      );
       for (let k = 0; k < BODY_SENSES; k++) {
-        this.weightsIn[row + J + F + k] = genome.body[h * BODY_SENSES + k];
+        this.weightsIn[row + J + T + k] = genome.body[h * BODY_SENSES + k];
       }
     }
-    this.memory = genome.memory;
+    this.memory = Float32Array.from(genome.memory);
+    this.weightsOut = this.joints.map((j) => Float32Array.from(j.wiring.out));
 
-    this.startX = this.torso.translation().x;
+    this.startX = this.center().x;
     this.steps = 0;
-    this.uprightSteps = 0;
+    this.broken = null; // what set off the physics guard, if anything
     this.inputs = new Float32Array(inputs);
     this.hidden = new Float32Array(HIDDEN);
     this.previous = new Float32Array(HIDDEN);
@@ -421,12 +403,15 @@ export class Creature {
     return 2 * Math.atan2(s, rel.w);
   }
 
-  footClearance(foot) {
-    const {p, q} = this.poses[foot.body];
-    const o = rotate(q, foot.offset);
-    const x = p.x + o.x;
-    const z = p.z + o.z;
-    return p.y + o.y - foot.radius - groundHeight(this.terrain, x, z);
+  // How far a part's lowest point is above the ground beneath it.
+  clearance({part, body, offset}) {
+    const {p, q} = this.poses[body];
+    const c = rotate(q, offset);
+    const x = p.x + c.x;
+    const z = p.z + c.z;
+    const rotation = qMul(q, part.rotation);
+    const low = p.y + c.y - reach(part.shape, unrotate(rotation, UP));
+    return low - groundHeight(this.terrain, x, z);
   }
 
   sense() {
@@ -434,13 +419,12 @@ export class Creature {
     this.readPoses();
     let k = 0;
     for (const j of this.joints) {
-      const mid = (j.min + j.max) / 2;
-      inputs[k++] = (this.jointAngle(j) - mid) / ((j.max - j.min) / 2);
+      inputs[k++] = (this.jointAngle(j) - j.rest) / j.range;
     }
-    for (const foot of this.feet) {
-      inputs[k++] = Math.max(0, 1 - this.footClearance(foot) / 0.05);
+    for (const s of this.sensors) {
+      inputs[k++] = Math.max(0, 1 - this.clearance(s) / TOUCH_DISTANCE);
     }
-    const {p, q} = this.poses[0];
+    const {q} = this.poses[0];
     const down = unrotate(q, {x: 0, y: -1, z: 0});
     const vel = unrotate(q, torso.linvel());
     const spin = unrotate(q, torso.angvel());
@@ -453,15 +437,14 @@ export class Creature {
     inputs[k++] = spin.x * 0.3;
     inputs[k++] = spin.y * 0.3;
     inputs[k++] = spin.z * 0.3;
-    const phase = 2 * Math.PI * this.plan.clockHz * this.steps * DT;
+    const phase = 2 * Math.PI * this.clockHz * this.steps * DT;
     inputs[k++] = Math.sin(phase);
     inputs[k++] = Math.cos(phase);
     inputs[k++] = 1;
     this.up = -down.y;
-    this.x = p.x;
   }
 
-  // Run the brain and point each joint's motor at the angle it chooses. The
+  // Run the brain and point each joint's muscle at the angle it chooses. The
   // hidden neurons also hear what they were all doing a step ago, which
   // gives the brain a short memory.
   think() {
@@ -475,68 +458,101 @@ export class Creature {
       for (let k = 0; k < HIDDEN; k++) sum += memory[back + k] * previous[k];
       hidden[h] = Math.tanh(sum);
     }
-    const {strength} = this;
     this.joints.forEach((j, o) => {
-      const w = j.wiring.out;
+      const w = this.weightsOut[o];
       let sum = w[HIDDEN];
       for (let h = 0; h < HIDDEN; h++) sum += w[h] * hidden[h];
       this.outputs[o] = Math.tanh(sum);
       j.joint.configureMotorPosition(
-        j.rest + j.swing * this.outputs[o],
-        MOTOR_STIFFNESS * strength,
-        MOTOR_DAMPING * strength,
+        j.rest + j.range * this.outputs[o],
+        j.stiffness,
+        j.damping,
       );
     });
   }
 
-  // Sense and think; call before each world.step(). Nothing ends early: a
-  // creature that falls over keeps trying, and may get back up or find a
-  // way to scoot along on the ground.
+  // Sense and think; call before each world.step().
   act() {
     this.sense();
     this.think();
     this.steps++;
-    if (!this.down) this.uprightSteps++;
+    if (this.steps % GUARD_EVERY === 0) this.guard();
   }
 
-  // Tipped more than 60°.
+  // Set this.broken if the body has done something no real body could.
+  guard() {
+    if (this.broken) return;
+    for (const b of this.bodies) {
+      const v = b.linvel();
+      if (!(Math.hypot(v.x, v.y, v.z) < MAX_SPEED)) {
+        this.broken = 'moved impossibly fast';
+        return;
+      }
+    }
+    for (const j of this.joints) {
+      const a = this.poses[j.parent];
+      const b = this.poses[j.child];
+      const pa = rotate(a.q, j.anchor1);
+      const pb = rotate(b.q, j.anchor2);
+      const gap = Math.hypot(
+        a.p.x + pa.x - b.p.x - pb.x,
+        a.p.y + pa.y - b.p.y - pb.y,
+        a.p.z + pa.z - b.p.z - pb.z,
+      );
+      if (gap > MAX_JOINT_GAP) {
+        this.broken = 'a joint came apart';
+        return;
+      }
+      const angle = this.jointAngle(j);
+      if (angle < j.min - MAX_OVERBEND || angle > j.max + MAX_OVERBEND) {
+        this.broken = 'a joint bent past its limit';
+        return;
+      }
+    }
+  }
+
+  // Tipped more than 60° from how it was built.
   get down() {
     return this.up < 0.5;
   }
 
-  // How far forward it has gotten, in meters.
-  distance() {
-    return this.torso.translation().x - this.startX;
+  // The center of mass.
+  center() {
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    for (const b of this.bodies) {
+      const c = b.worldCom();
+      const m = b.mass();
+      x += c.x * m;
+      y += c.y * m;
+      z += c.z * m;
+    }
+    return {x: x / this.mass, y: y / this.mass, z: z / this.mass};
   }
 
-  remove() {
-    for (const body of this.bodies) this.world.removeRigidBody(body);
+  // How far forward its center of mass has gotten, in meters.
+  distance() {
+    return this.center().x - this.startX;
   }
 }
 
-// A creature's score is how far forward it got, however it got there, plus
-// a bonus for each second it spent upright. Falling never ends a run, so a
-// creature can get back up and carry on. Without the bonus, flipping over and
-// scooting along on its back won every time (champions upright about 6% of
-// the time, 5.7-5.9m after 100 generations); with it they walk (upright
-// 99-100%, 4.8-9.4m). A bonus of 0.1 wasn't enough, and counting only distance
-// gained while upright didn't help either.
-export const UPRIGHT_BONUS = 0.3; // per second upright
-
+// A creature's score is how far forward its center of mass gets, however it
+// gets there, unless it broke the physics.
 export const score = (creature) =>
-  creature.distance() + UPRIGHT_BONUS * creature.uprightSteps * DT;
+  creature.broken ? -Infinity : creature.distance();
 
-// Run one creature for a whole episode. Each try gets a fresh world (about 0.14ms to build),
-// which makes scores exactly repeatable; reusing one world let runs differ by
-// up to a centimeter.
+// Run one creature for a whole episode. Each try gets a fresh world (about
+// 0.14ms to build), which makes scores exactly repeatable; reusing one world
+// let runs differ by up to a centimeter.
 export const evaluate = (RAPIER, terrain, genome) => {
   const world = createWorld(RAPIER, terrain);
   const creature = new Creature(RAPIER, world, genome, terrain);
-  for (let i = 0; i < EPISODE_STEPS; i++) {
+  for (let i = 0; i < EPISODE_STEPS && !creature.broken; i++) {
     creature.act();
     world.step();
   }
-  const fitness = score(creature);
+  const result = {fitness: score(creature), broken: creature.broken};
   world.free();
-  return {fitness, seconds: EPISODE_STEPS * DT};
+  return result;
 };

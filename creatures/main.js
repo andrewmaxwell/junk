@@ -3,17 +3,15 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
 import {drawBrain, neuronAt} from './brainView.js';
 import {drawChart} from './chart.js';
-import {decode, describe, encode} from './genome.js';
+import {check, decode, describe, encode} from './genome.js';
 import {
   Creature,
   DT,
   EPISODE_SECONDS,
   TERRAIN,
-  UPRIGHT_BONUS,
   createWorld,
   evaluate,
   makeTerrain,
-  score,
 } from './sim.js';
 import {VETERANS} from './veterans.js';
 
@@ -105,7 +103,7 @@ const startEvolution = (saved) => {
       color: new THREE.Color().setHSL(i / ISLANDS, 0.7, 0.55),
       generation: 0,
       champion: undefined, // {genome, fitness, generation}
-      parents: undefined, // [{genome (encoded), fitness}], for saving
+      parents: undefined, // [{genome, fitness}], for saving
       history: [], // {t, score} for the chart
       worker: new Worker('./worker.js', {type: 'module'}),
     };
@@ -115,9 +113,10 @@ const startEvolution = (saved) => {
     if (before?.parents?.length) {
       try {
         const [best] = before.parents;
+        check(best.genome);
         island.champion = {
-          genome: decode(best.genome),
-          fitness: best.fitness,
+          genome: best.genome,
+          fitness: best.fitness ?? -Infinity, // JSON keeps -Infinity as null
           generation: before.generation,
         };
         Object.assign(island, {
@@ -153,7 +152,9 @@ const onGeneration = (island, data) => {
   evaluationLog.push({t, simulated: data.simulated});
 
   island.champion = {...data.best, generation: data.generation};
-  island.history.push({t, score: data.best.fitness});
+  if (Number.isFinite(data.best.fitness)) {
+    island.history.push({t, score: data.best.fitness});
+  }
   if (island.history.length > 1500) {
     island.history = island.history.filter((_, k) => k % 2 === 0);
   }
@@ -183,26 +184,28 @@ const makeGuest = (genome, name, note) => ({
 });
 
 let shared;
-const readLink = () => {
+const readLink = async () => {
   shared = undefined;
   const code = new URLSearchParams(location.hash.slice(1)).get('c');
   if (!code) return;
   try {
-    shared = makeGuest(decode(code), 'Shared creature', 'from a link');
+    shared = makeGuest(await decode(code), 'Shared creature', 'from a link');
   } catch (error) {
     showError(`That link doesn't hold a creature (${error.message}).`);
   }
 };
-readLink();
-addEventListener('hashchange', () => {
-  readLink();
+await readLink();
+addEventListener('hashchange', async () => {
+  await readLink();
   if (shared) selected = 'guest';
   guest = undefined;
   startRace();
 });
 
-const veterans = VETERANS.map((v) =>
-  makeGuest(decode(v.genome), 'Veteran', v.note),
+const veterans = await Promise.all(
+  VETERANS.map(async (v) =>
+    makeGuest(await decode(v.genome), 'Veteran', v.note),
+  ),
 );
 let nextVeteran = Math.floor(Math.random() * veterans.length);
 const pickGuest = () =>
@@ -432,19 +435,46 @@ const buildCourse = (count) => {
   course = {count, group, near, far};
 };
 
+// One group per rigid body, holding a mesh for each of its parts, posed
+// like the shapes in the physics. Parts are shaded a little lighter or
+// darker by how far down the tree they are, so the body plan reads.
+const geometryFor = (shape) => {
+  switch (shape.kind) {
+    case 'box':
+      return new THREE.BoxGeometry(shape.hx * 2, shape.hy * 2, shape.hz * 2);
+    case 'capsule':
+      return new THREE.CapsuleGeometry(shape.radius, shape.half * 2, 6, 14);
+    case 'cylinder':
+      return new THREE.CylinderGeometry(
+        shape.radius,
+        shape.radius,
+        shape.half * 2,
+        18,
+      );
+    default:
+      return new THREE.SphereGeometry(shape.radius, 20, 14);
+  }
+};
 const creatureMeshes = (creature, color) => {
-  const material = new THREE.MeshStandardMaterial({color, roughness: 0.55});
-  return creature.shapes.map((shape, body) => {
-    const geometry =
-      shape.kind === 'box'
-        ? new THREE.BoxGeometry(shape.hx * 2, shape.hy * 2, shape.hz * 2)
-        : new THREE.CapsuleGeometry(shape.radius, shape.half * 2, 6, 12);
-    if (shape.horizontal) geometry.rotateZ(Math.PI / 2);
-    const mesh = new THREE.Mesh(geometry, material);
+  const groups = creature.bodies.map(() => new THREE.Group());
+  const meshes = creature.sensors.map(({part, body, offset}) => {
+    const depth =
+      part.name === 'body' ? 0 : part.name.replace(/[^0-9]/g, '').length;
+    const mesh = new THREE.Mesh(
+      geometryFor(part.shape),
+      new THREE.MeshStandardMaterial({
+        color: color.clone().offsetHSL(0, 0, 0.06 - 0.05 * (depth % 3)),
+        roughness: 0.55,
+      }),
+    );
+    mesh.position.copy(offset);
+    mesh.quaternion.copy(part.rotation);
     mesh.castShadow = true;
     mesh.userData.body = body;
+    groups[body].add(mesh);
     return mesh;
   });
+  return {groups, meshes};
 };
 
 // ---------- The live race ----------
@@ -461,7 +491,10 @@ const startRace = () => {
   if (race) {
     for (const r of race.runners) r.world.free();
     scene.remove(race.group);
-    race.group.traverse((o) => o.geometry?.dispose());
+    race.group.traverse((o) => {
+      o.geometry?.dispose();
+      o.material?.dispose();
+    });
   }
   // A new race drops whatever was being dragged.
   drag = undefined;
@@ -491,9 +524,9 @@ const startRace = () => {
       offset: new THREE.Vector3(0, 0, laneZ(k, entrants.length)),
       shoved: false,
     };
-    runner.meshes = creatureMeshes(creature, entrant.color);
+    Object.assign(runner, creatureMeshes(creature, entrant.color));
     for (const mesh of runner.meshes) mesh.userData.runner = runner;
-    group.add(...runner.meshes);
+    group.add(...runner.groups);
     return runner;
   });
   scene.add(group);
@@ -626,12 +659,15 @@ const select = (key, keep) => {
   $('#brain').hidden = selected === undefined;
   // The others fade, since runners stray into each other's lanes.
   for (const r of race?.runners ?? []) {
-    const {material} = r.meshes[0];
     const faded = selected !== undefined && r.entrant.key !== selected;
-    material.transparent = faded;
-    material.opacity = faded ? 0.3 : 1;
-    material.depthWrite = !faded;
-    for (const mesh of r.meshes) mesh.castShadow = !faded;
+    for (const mesh of r.meshes) {
+      Object.assign(mesh.material, {
+        transparent: faded,
+        opacity: faded ? 0.3 : 1,
+        depthWrite: !faded,
+      });
+      mesh.castShadow = !faded;
+    }
   }
   $('#share-status').textContent = '';
   updatePanels();
@@ -653,7 +689,7 @@ $('#share').addEventListener('click', async () => {
   const runner = race.runners.find((r) => r.entrant.key === selected);
   if (!runner) return;
   const url = new URL(location.href);
-  url.hash = `c=${encode(runner.champion.genome)}`;
+  url.hash = `c=${await encode(runner.champion.genome)}`;
   const status = $('#share-status');
   try {
     if (isPhone && navigator.share) {
@@ -689,8 +725,8 @@ const tmp = new THREE.Vector3();
 const updateView = () => {
   for (const r of race.runners) {
     r.creature.bodies.forEach((body, k) => {
-      r.meshes[k].position.copy(body.translation()).add(r.offset);
-      r.meshes[k].quaternion.copy(body.rotation());
+      r.groups[k].position.copy(body.translation()).add(r.offset);
+      r.groups[k].quaternion.copy(body.rotation());
     });
   }
   // What to frame: the chosen runner, or the islands' pack from its leader
@@ -698,13 +734,13 @@ const updateView = () => {
   // all lanes. The guest is left out, since a veteran soon walks out of sight.
   const pack = race.runners.filter((r) => r.entrant !== guest);
   const xs = (pack.length ? pack : race.runners).map(
-    (r) => r.creature.torso.translation().x,
+    (r) => r.creature.center().x,
   );
   const front = Math.max(...xs);
   const followed = race.runners.find((r) => r.entrant.key === selected);
   let x0, x1, z0, z1, y;
   if (followed) {
-    const p = tmp.copy(followed.creature.torso.translation());
+    const p = tmp.copy(followed.creature.center());
     p.add(followed.offset);
     [x0, x1, z0, z1, y] = [
       p.x - 1.5,
@@ -820,10 +856,6 @@ const buildRows = () => {
   );
 };
 
-// A runner's score so far, which ends the race at exactly its score unless
-// it was shoved.
-const liveScore = (r) => score(r.creature);
-
 const updatePanels = () => {
   if (!race) return;
   const t = elapsed();
@@ -835,38 +867,39 @@ const updatePanels = () => {
     (evaluationLog.length ? `  ·  ${Math.round(speedup())}× real time` : '');
   for (const r of race.runners) {
     const {champion, entrant} = r;
-    const status = r.shoved ? ' shoved' : r.creature.down ? ' down' : '';
+    const status = r.creature.broken ? ' broke' : r.shoved ? ' shoved' : '';
     r.row.querySelector('.now').textContent =
-      `${liveScore(r).toFixed(1)} / ${champion.fitness.toFixed(1)}${status}`;
+      `${r.creature.distance().toFixed(1)} / ${champion.fitness.toFixed(1)} m${status}`;
     r.row.querySelector('.best').textContent =
       `${entrant === guest ? `${entrant.name}: ` : ''}${describe(champion.genome)}`;
     r.row.classList.toggle('selected', entrant.key === selected);
   }
   const waiting = islands.filter((s) => !s.champion).length;
   $('#waiting').textContent = waiting
-    ? `Islands are trying out their first ${islands.length * 48} random brains…`
+    ? `Islands are trying out their first ${islands.length * 48} random creatures…`
     : '';
   drawChart($('#chart'), islands, t);
 
   const runner = race.runners.find((r) => r.entrant.key === selected);
   if (runner) {
     const {entrant, champion, creature} = runner;
-    const {plan, mass} = creature;
+    const {clockHz, mass} = creature;
     $('#brain .title').textContent =
       entrant === guest
         ? `${entrant.name}, ${entrant.note}`
         : `${entrant.name}'s champion, generation ${champion.generation}`;
     $('#brain .facts').textContent =
       `${describe(champion.genome)} · ${mass.toFixed(1)} kg · ` +
-      `clock ${plan.clockHz.toFixed(1)} Hz · walked ${creature.distance().toFixed(1)} m`;
+      `clock ${clockHz.toFixed(1)} Hz · moved ${creature.distance().toFixed(1)} m`;
     $('#brain .dot').style.background = entrant.color.getStyle();
   }
 };
 setInterval(updatePanels, 250);
 $('#score-note').textContent =
-  `Score = meters forward in ${EPISODE_SECONDS} s + ${UPRIGHT_BONUS} per second upright. ` +
+  `Score = how far its center of mass moves forward in ${EPISODE_SECONDS} s, however it gets there. ` +
   `Each race replays its runners exactly, on the very ground they were scored on, ` +
-  `so “3.1 / 9.4” is 3.1 so far of the 9.4 it will finish with, unless someone shoves it.`;
+  `so “3.1 / 9.4 m” is 3.1 m so far of the 9.4 m it will finish with, unless someone shoves it. ` +
+  `A creature that does something no real body could, like a joint coming apart, scores nothing.`;
 $('#about').open = innerWidth >= 600;
 
 // ---------- Main loop ----------
