@@ -56,13 +56,15 @@ const ACTIVATION = 1 - Math.exp(-DT / ACTIVATION_SECONDS);
 // Sideways, the ground repeats exactly every `period` meters. The live race
 // replays each runner in a world of its own and draws it a whole number of
 // periods over, so it's drawn on exactly the ground it walks on, however far
-// it strays sideways (champions stray 1-5m in 15 seconds). The strip is wide
-// so that straying never reaches its flat edges.
+// it strays sideways. Champions usually stray 1-5 m in 15 s, but one walked
+// diagonally 16 m off a 12 m strip, onto flat ground where the drawing still
+// showed hills, so the strip reaches 30 m, and a creature that gets to its
+// edges anyway stops being scored (see the guard).
 export const TERRAIN = {
   x0: -5,
   x1: 60,
-  z0: -12,
-  z1: 12,
+  z0: -30,
+  z1: 30,
   cell: 0.2,
   period: 1.6,
   seed: 7,
@@ -202,6 +204,8 @@ const MAX_OVERBEND = 0.35; // radians past a joint's limits
 // spin. Creatures that held up at finer physics stayed under 4; ones that
 // only worked at 60 Hz reached 9-24. Random bodies peak at 4.8.
 const MAX_PHANTOM_SPIN = 5;
+// m from the strip's sides and far end, where the hills start fading to flat.
+const EDGE = 1.5;
 const PHANTOM_AVERAGING = 0.1; // of each new sample, ~1 s at one per 6 steps
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -541,6 +545,13 @@ export class Creature {
       const angle = this.jointAngle(j);
       if (angle < j.min - MAX_OVERBEND || angle > j.max + MAX_OVERBEND) {
         this.broken = 'a joint bent past its limit';
+        return;
+      }
+    }
+    const {x1, z0, z1} = TERRAIN;
+    for (const {p} of this.poses) {
+      if (p.x > x1 - EDGE || p.z < z0 + EDGE || p.z > z1 - EDGE) {
+        this.broken = 'it left the course';
         return;
       }
     }

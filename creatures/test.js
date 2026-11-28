@@ -371,6 +371,13 @@ const silence = (genome) => {
   const [phantom] = trial((c) =>
     child(c).setAngvel({x: 0, y: 100, z: 0}, false),
   );
+  // Moved whole, joints intact, to the strip's side, where the hills fade.
+  const [away] = trial((c) => {
+    for (const b of c.bodies) {
+      const p = b.translation();
+      b.setTranslation({...p, z: p.z + TERRAIN.z1 - 1}, false);
+    }
+  });
   const [calm] = trial(() => {});
   check_(
     apart === 'a joint came apart' &&
@@ -379,8 +386,9 @@ const silence = (genome) => {
       apartScore === -Infinity &&
       fastScore === -Infinity &&
       phantom === 'the physics engine was fighting itself' &&
+      away === 'it left the course' &&
       !calm,
-    `the physics guard stops broken bodies (${apart}; ${fast}; ${bent}; ${phantom}; a calm one: ${calm ?? 'not stopped'})`,
+    `the physics guard stops broken bodies (${apart}; ${fast}; ${bent}; ${phantom}; ${away}; a calm one: ${calm ?? 'not stopped'})`,
   );
 }
 
