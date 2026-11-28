@@ -206,6 +206,23 @@ const MAX_OVERBEND = 0.35; // radians past a joint's limits
 const MAX_PHANTOM_SPIN = 5;
 // m from the strip's sides and far end, where the hills start fading to flat.
 const EDGE = 1.5;
+// J/kg that a creature's energy (motion plus height) may rise between checks
+// beyond the most its muscles could have done: each joint's strongest torque
+// times how far it turned. Honest creatures never come near it (random bodies
+// at most 0.01, champions never above 0), but a light part squeezed between
+// a heavy one and the ground can be launched by the solver: one landing
+// gained 21 J/kg in a single step.
+const MAX_FREE_ENERGY = 1;
+// Part of the saved-progress fingerprint, since a new or changed limit leaves
+// most scores alone but can disqualify a saved champion. List new limits here.
+export const GUARD_LIMITS = [
+  MAX_SPEED,
+  MAX_JOINT_GAP,
+  MAX_OVERBEND,
+  MAX_PHANTOM_SPIN,
+  EDGE,
+  MAX_FREE_ENERGY,
+].join(' ');
 const PHANTOM_AVERAGING = 0.1; // of each new sample, ~1 s at one per 6 steps
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -390,6 +407,20 @@ export class Creature {
       });
     });
     this.mass = this.bodies.reduce((sum, b) => sum + b.mass(), 0);
+    // For the energy check. Copied, since Rapier's getters return views that
+    // the next getter can overwrite.
+    this.inertia = this.bodies.map((b) => {
+      const {x, y, z} = b.principalInertia();
+      const f = b.principalInertiaLocalFrame();
+      return {
+        m: b.mass(),
+        I: {x, y, z},
+        frame: {w: f.w, x: f.x, y: f.y, z: f.z},
+      };
+    });
+    this.angles = new Float64Array(this.joints.length);
+    this.muscleWork = 0; // J, the most the muscles could have done since the last check
+    this.energyBefore = this.energy();
 
     // The brain's input weights, gathered from every part's wiring into one
     // matrix: one row per hidden neuron, one column per sense.
@@ -453,7 +484,11 @@ export class Creature {
     this.readPoses();
     let k = 0;
     for (const j of this.joints) {
-      inputs[k++] = (this.jointAngle(j) - j.rest) / j.range;
+      const angle = this.jointAngle(j);
+      if (this.steps)
+        this.muscleWork += j.torque * Math.abs(angle - this.angles[k]);
+      this.angles[k] = angle;
+      inputs[k++] = (angle - j.rest) / j.range;
     }
     for (const s of this.sensors) {
       inputs[k++] = Math.max(0, 1 - this.clearance(s) / TOUCH_DISTANCE);
@@ -555,20 +590,43 @@ export class Creature {
         return;
       }
     }
-    if (!this.turnedFrom) return;
-    let phantom = 0;
-    this.bodies.forEach((b, k) => {
-      const turned = turnRate(this.turnedFrom[k], this.poses[k].q);
-      const w = b.angvel();
-      phantom = Math.max(
-        phantom,
-        Math.hypot(w.x - turned.x, w.y - turned.y, w.z - turned.z),
-      );
-    });
-    this.phantomSpin += (phantom - this.phantomSpin) * PHANTOM_AVERAGING;
-    if (this.phantomSpin > MAX_PHANTOM_SPIN) {
-      this.broken = 'the physics engine was fighting itself';
+    if (this.turnedFrom) {
+      let phantom = 0;
+      this.bodies.forEach((b, k) => {
+        const turned = turnRate(this.turnedFrom[k], this.poses[k].q);
+        const w = b.angvel();
+        phantom = Math.max(
+          phantom,
+          Math.hypot(w.x - turned.x, w.y - turned.y, w.z - turned.z),
+        );
+      });
+      this.phantomSpin += (phantom - this.phantomSpin) * PHANTOM_AVERAGING;
+      if (this.phantomSpin > MAX_PHANTOM_SPIN) {
+        this.broken = 'the physics engine was fighting itself';
+        return;
+      }
     }
+    const energy = this.energy();
+    const gained = energy - this.energyBefore - this.muscleWork;
+    this.energyBefore = energy;
+    this.muscleWork = 0;
+    if (gained > MAX_FREE_ENERGY * this.mass) {
+      this.broken = 'it gained energy from nowhere';
+    }
+  }
+
+  // Motion plus height, in joules.
+  energy() {
+    let e = 0;
+    this.bodies.forEach((b, k) => {
+      const {m, I, frame} = this.inertia[k];
+      const v = b.linvel();
+      const w = unrotate(qMul(b.rotation(), frame), b.angvel());
+      e += 0.5 * m * (v.x * v.x + v.y * v.y + v.z * v.z);
+      e += 0.5 * (I.x * w.x * w.x + I.y * w.y * w.y + I.z * w.z * w.z);
+      e += m * 9.81 * b.worldCom().y;
+    });
+    return e;
   }
 
   // Tipped more than 60° from how it was built.

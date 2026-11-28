@@ -378,6 +378,13 @@ const silence = (genome) => {
       b.setTranslation({...p, z: p.z + TERRAIN.z1 - 1}, false);
     }
   });
+  // Lifted whole by 1 m: about 10 J/kg that no muscle supplied.
+  const [lifted] = trial((c) => {
+    for (const b of c.bodies) {
+      const p = b.translation();
+      b.setTranslation({...p, y: p.y + 1}, false);
+    }
+  });
   const [calm] = trial(() => {});
   check_(
     apart === 'a joint came apart' &&
@@ -387,8 +394,9 @@ const silence = (genome) => {
       fastScore === -Infinity &&
       phantom === 'the physics engine was fighting itself' &&
       away === 'it left the course' &&
+      lifted === 'it gained energy from nowhere' &&
       !calm,
-    `the physics guard stops broken bodies (${apart}; ${fast}; ${bent}; ${phantom}; ${away}; a calm one: ${calm ?? 'not stopped'})`,
+    `the physics guard stops broken bodies (${apart}; ${fast}; ${bent}; ${phantom}; ${away}; ${lifted}; a calm one: ${calm ?? 'not stopped'})`,
   );
 }
 

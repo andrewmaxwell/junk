@@ -9,6 +9,7 @@ import {
   Creature,
   DT,
   EPISODE_SECONDS,
+  GUARD_LIMITS,
   TERRAIN,
   bodyProblem,
   createWorld,
@@ -60,16 +61,17 @@ const elapsed = () => (performance.now() - startedAt) / 1000;
 // next generation is bred from), its generation and its chart. Saved every
 // so often and when the page is hidden, so a reload carries on.
 const SAVE_KEY = 'creatures-progress';
-// The exact score of one fixed random creature. Any change to the physics,
-// bodies or brains changes it, and saved progress from other physics is
-// dropped: its creatures were bred for a world that no longer exists.
-const physics = String(
+// The exact score of one fixed random creature, plus the physics guard's
+// limits. Any change to the physics, bodies or brains changes it, and saved
+// progress from other physics is dropped: its creatures were bred for a world
+// that no longer exists.
+const physics = `${
   evaluate(
     RAPIER,
     terrain,
     randomGenome(makeRandom(1), (g) => !bodyProblem(RAPIER, g)),
-  ).fitness,
-);
+  ).fitness
+} ${GUARD_LIMITS}`;
 const loadProgress = () => {
   try {
     const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
@@ -874,9 +876,14 @@ const updatePanels = () => {
     (evaluationLog.length ? `  ·  ${Math.round(speedup())}× real time` : '');
   for (const r of race.runners) {
     const {champion, entrant} = r;
-    const status = r.creature.broken ? ' broke' : r.shoved ? ' shoved' : '';
-    r.row.querySelector('.now').textContent =
-      `${r.creature.distance().toFixed(1)} / ${champion.fitness.toFixed(1)} m${status}`;
+    const {broken} = r.creature;
+    const now = r.creature.distance().toFixed(1);
+    // Only a shared creature can have scored nothing, and it says why. A
+    // shove adds energy, which can set off the physics guard.
+    r.row.querySelector('.now').textContent = !Number.isFinite(champion.fitness)
+      ? `${now} m, scores nothing${broken && !r.shoved ? `: ${broken}` : ''}`
+      : `${now} / ${champion.fitness.toFixed(1)} m` +
+        (r.shoved ? ' shoved' : broken ? ' broke' : '');
     r.row.querySelector('.best').textContent =
       `${entrant === guest ? `${entrant.name}: ` : ''}${describe(champion.genome)}`;
     r.row.classList.toggle('selected', entrant.key === selected);
