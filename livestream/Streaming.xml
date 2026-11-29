@@ -1,0 +1,1714 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<streaming>
+	<service>
+		<name>YouTube RTMP</name>
+		<servers>
+			<server group="Primary">
+				<name>Primary</name>
+				<url>rtmps://a.rtmps.youtube.com/live2</url>
+			</server>
+			<server group="Secondary">
+				<name>Secondary</name>
+				<url>rtmps://b.rtmps.youtube.com/live2?backup=1</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="2160p" fps="60" codec="H264">
+					<bitrate>51000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="2160p" fps="30" codec="H264">
+					<bitrate>34000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="2160p" fps="60" codec="H264">
+					<bitrate>35500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="2160p" fps="30" codec="H264">
+					<bitrate>23500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>2250000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="2160p" fps="60" codec="H264">
+					<bitrate>20000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="2160p" fps="30" codec="H264">
+					<bitrate>13000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Church 6.8 Mbps</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>6800000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+	<service>
+		<name>YouTube SRT (Beta)</name>
+		<servers>
+			<server group="Primary">
+				<name>Primary</name>
+				<url>srt://a.srt.youtube.com:2010</url>
+				<srt-extensions>
+					<stream-id>
+						<item key="copy" value="0"/>
+					</stream-id>
+				</srt-extensions>
+			</server>
+			<server group="Secondary">
+				<name>Secondary</name>
+				<url>srt://b.srt.youtube.com:2010</url>
+				<srt-extensions>
+					<stream-id>
+						<item key="copy" value="1"/>
+					</stream-id>
+				</srt-extensions>
+			</server> 
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="2160p" fps="60" codec="H264">
+					<bitrate>51000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="2160p" fps="30" codec="H264">
+					<bitrate>34000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="2160p" fps="60" codec="H264">
+					<bitrate>35500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="2160p" fps="30" codec="H264">
+					<bitrate>23500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>2250000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="2160p" fps="60" codec="H264">
+					<bitrate>20000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="2160p" fps="30" codec="H264">
+					<bitrate>13000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+	<service>
+		<name>Facebook</name>
+		<servers>
+			<server>
+				<name>Default</name>
+				<url>rtmps://live-api-s.facebook.com:443/rtmp</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>2250000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+		</profiles>
+<!-- RTMP session username and password, if required by service
+		<credentials>
+			<username>test</username>
+			<password>abc123xyz</password>
+		</credentials>
+-->
+	</service>
+
+	<service customizable-url="true">
+		<name>Microsoft Teams</name>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>2250000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service customizable-url="true">
+		<name>Instagram</name>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>2250000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service>
+		<name>Twitch</name>
+		<servers>
+			<server>
+				<name>Auto</name>
+				<url>rtmp://live.twitch.tv/app</url>
+			</server>
+			<server>
+				<name>Asia: China, Hong Kong</name>
+				<url>rtmp://hkg06.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: India, Bangalore (1)</name>
+				<url>rtmp://blr01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: India, Chennai</name>
+				<url>rtmp://maa01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: India, Hyderabad (1)</name>
+				<url>rtmp://hyd01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: India, Mumbai</name>
+				<url>rtmp://bom01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: India, New Delhi</name>
+				<url>rtmp://del01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Indonesia, Cikarang Barat (1)</name>
+				<url>rtmp://jkt01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Indonesia, Jakarta (2)</name>
+				<url>rtmp://jkt02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Japan, Osaka (1)</name>
+				<url>rtmp://osa01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Japan, Tokyo (3)</name>
+				<url>rtmp://tyo03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Japan, Tokyo (5)</name>
+				<url>rtmp://tyo05.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Manila, Philippines (1)</name>
+				<url>rtmp://mnl01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Singapore (1)</name>
+				<url>rtmp://sin01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Singapore (4)</name>
+				<url>rtmp://sin04.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: South Korea, Seoul (1)</name>
+				<url>rtmp://sel01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: South Korea, Seoul (3)</name>
+				<url>rtmp://sel03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: South Korea, Seoul (4)</name>
+				<url>rtmp://sel04.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Taiwan, Taipei (1)</name>
+				<url>rtmp://tpe01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Asia: Taiwan, Taipei (3)</name>
+				<url>rtmp://tpe03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Australia: Sydney (2)</name>
+				<url>rtmp://syd02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Australia: Sydney (3)</name>
+				<url>rtmp://syd03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Austria, Vienna (2)</name>
+				<url>rtmp://vie02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Czech Republic, Prague</name>
+				<url>rtmp://prg03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Denmark, Copenhagen</name>
+				<url>rtmp://cph.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Finland, Helsinki (3)</name>
+				<url>rtmp://hel03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: France, Marseille (2)</name>
+				<url>rtmp://mrs02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: France, Marseille</name>
+				<url>rtmp://mrs.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: France, Paris (10)</name>
+				<url>rtmp://cdg10.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: France, Paris (2)</name>
+				<url>rtmp://cdg02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Germany, Berlin</name>
+				<url>rtmp://ber.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Germany, Dusseldorf (1)</name>
+				<url>rtmp://dus01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Germany, Frankfurt (2)</name>
+				<url>rtmp://fra02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Germany, Frankfurt (5)</name>
+				<url>rtmp://fra05.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Germany, Frankfurt (6)</name>
+				<url>rtmp://fra06.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Germany, Munich (1)</name>
+				<url>rtmp://muc01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Italy, Milan (2)</name>
+				<url>rtmp://mil02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Netherlands, Amsterdam (2)</name>
+				<url>rtmp://ams02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Netherlands, Amsterdam (3)</name>
+				<url>rtmp://ams03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Norway, Oslo</name>
+				<url>rtmp://osl.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Poland, Warsaw (2)</name>
+				<url>rtmp://waw02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Spain, Madrid (1)</name>
+				<url>rtmp://mad01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Spain, Madrid (2)</name>
+				<url>rtmp://mad02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Sweden, Stockholm (3)</name>
+				<url>rtmp://arn03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: Sweden, Stockholm (4)</name>
+				<url>rtmp://arn04.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: UK, London (3)</name>
+				<url>rtmp://lhr03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: UK, London (4)</name>
+				<url>rtmp://lhr04.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>Europe: UK, London (8)</name>
+				<url>rtmp://lhr08.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>NA: Canada, Quebec</name>
+				<url>rtmp://ymq03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>NA: Canada, Toronto</name>
+				<url>rtmp://yto.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>NA: Mexico, Queretaro (3)</name>
+				<url>rtmp://qro03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>NA: Mexico, Queretaro (4)</name>
+				<url>rtmp://qro04.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>South America: Brazil, Fortaleza (1)</name>
+				<url>rtmp://for01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>South America: Brazil, Rio de Janeiro (4)</name>
+				<url>rtmp://rio04.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>South America: Brazil, Sao Paulo (5)</name>
+				<url>rtmp://sao05.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>South America: Brazil, Sao Paulo</name>
+				<url>rtmp://sao03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>South America: Buenos Aires, Argentina (1)</name>
+				<url>rtmp://bue01.contribute.live-video.net/app</url>
+			</server>
+            <server>
+                <name>South America: Chile, Santiago (1)</name>
+                <url>rtmp://scl01.contribute.live-video.net/app</url>
+            </server>
+			<server>
+				<name>South America: Colombia, Bogota (1)</name>
+				<url>rtmp://bog01.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US Central: Dallas, TX</name>
+				<url>rtmp://dfw.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US Central: Denver, CO (52)</name>
+				<url>rtmp://den52.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US Central: Houston, TX (50)</name>
+				<url>rtmp://iah50.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US East: Ashburn, VA (3)</name>
+				<url>rtmp://iad03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US East: Ashburn, VA (5)</name>
+				<url>rtmp://iad05.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US East: Atlanta, GA</name>
+				<url>rtmp://atl.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US East: Chicago, IL (3)</name>
+				<url>rtmp://ord03.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US East: Chicago, IL (56)</name>
+				<url>rtmp://ord56.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US East: Miami, FL (5)</name>
+				<url>rtmp://mia05.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US East: New York, NY (50)</name>
+				<url>rtmp://jfk50.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US East: New York, NY</name>
+				<url>rtmp://jfk.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US West: Los Angeles, CA</name>
+				<url>rtmp://lax.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US West: Phoenix, AZ</name>
+				<url>rtmp://phx.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US West: Portland, OR</name>
+				<url>rtmp://pdx.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US West: Salt Lake City, UT</name>
+				<url>rtmp://slc.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US West: San Francisco, CA</name>
+				<url>rtmp://sfo.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US West: San Jose, California (6)</name>
+				<url>rtmp://sjc06.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US West: Seattle, WA (2)</name>
+				<url>rtmp://sea02.contribute.live-video.net/app</url>
+			</server>
+			<server>
+				<name>US West: Seattle, WA</name>
+				<url>rtmp://sea.contribute.live-video.net/app</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>8000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+	
+	<service>
+		<name>X (Twitter)</name>
+		<servers>
+			<server>
+				<name>Asia Pacific (Tokyo)</name>
+				<url>rtmp://jp.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>Asia Pacific (Seoul)</name>
+				<url>rtmp://kr.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>Asia Pacific (Mumbai)</name>
+				<url>rtmp://in.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>Asia Pacific (Singapore)</name>
+				<url>rtmp://sg.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>Asia Pacific (Sydney)</name>
+				<url>rtmp://au.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>Canada (Central)</name>
+				<url>rtmp://va.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>EU (Frankfurt)</name>
+				<url>rtmp://de.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>EU (Ireland)</name>
+				<url>rtmp://ie.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>South America (São Paulo)</name>
+				<url>rtmp://br.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>US East (N. Virginia)</name>
+				<url>rtmp://va.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>US East (Ohio)</name>
+				<url>rtmp://va.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>US West (Oregon)</name>
+				<url>rtmp://or.pscp.tv:80/x</url>
+			</server>
+			<server>
+				<name>US West (N. California)</name>
+				<url>rtmp://ca.pscp.tv:80/x</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6750000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>5625000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7875000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6750000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>5062500</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3375000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>6750000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>5625000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service>
+		<name>Restream.IO</name>
+		<servers>
+			<server>
+				<name>Autodetect</name>
+				<url>rtmp://live.restream.io/live</url>
+			</server>
+			<server>
+				<name>EU-West (London, GB)</name>
+				<url>rtmp://london.restream.io/live</url>
+			</server>
+			<server>
+				<name>EU-West (Amsterdam, NL)</name>
+				<url>rtmp://amsterdam.restream.io/live</url>
+			</server>
+			<server>
+				<name>EU-West (Luxembourg)</name>
+				<url>rtmp://luxembourg.restream.io/live</url>
+			</server>
+			<server>
+				<name>EU-West (Paris, FR)</name>
+				<url>rtmp://paris.restream.io/live</url>
+			</server>
+			<server>
+				<name>EU-West (Milan, IT)</name>
+				<url>rtmp://milan.restream.io/live</url>
+			</server>
+			<server>
+				<name>EU-Central (Frankfurt, DE)</name>
+				<url>rtmp://frankfurt.restream.io/live</url>
+			</server>
+			<server>
+				<name>EU-East (Falkenstein, DE)</name>
+				<url>rtmp://falkenstein.restream.io/live</url>
+			</server>
+			<server>
+				<name>EU-East (Prague, Czech)</name>
+				<url>rtmp://prague.restream.io/live</url>
+			</server>
+			<server>
+				<name>EU-South (Madrid, Spain)</name>
+				<url>rtmp://madrid.restream.io/live</url>
+			</server>
+			<server>
+				<name>Russia (Moscow)</name>
+				<url>rtmp://moscow.restream.io/live</url>
+			</server>
+			<server>
+				<name>Turkey (Istanbul)</name>
+				<url>rtmp://istanbul.restream.io/live</url>
+			</server>
+			<server>
+				<name>Israel (Tel Aviv)</name>
+				<url>rtmp://telaviv.restream.io/live</url>
+			</server>
+			<server>
+				<name>US-West (Seattle, WA)</name>
+				<url>rtmp://seattle.restream.io/live</url>
+			</server>
+			<server>
+				<name>US-West (San Jose, CA)</name>
+				<url>rtmp://sanjose.restream.io/live</url>
+			</server>
+			<server>
+				<name>US-Central (Dallas, TX)</name>
+				<url>rtmp://dallas.restream.io/live</url>
+			</server>
+			<server>
+				<name>US-East (Chicago, IL)</name>
+				<url>rtmp://chicago.restream.io/live</url>
+			</server>
+			<server>
+				<name>US-East (New York, NY)</name>
+				<url>rtmp://newyork.restream.io/live</url>
+			</server>
+			<server>
+				<name>US-East (Washington, DC)</name>
+				<url>rtmp://washington.restream.io/live</url>
+			</server>
+			<server>
+				<name>US-East (Miami, FL)</name>
+				<url>rtmp://miami.restream.io/live</url>
+			</server>
+			<server>
+				<name>NA-East (Toronto, Canada)</name>
+				<url>rtmp://toronto.restream.io/live</url>
+			</server>
+			<server>
+				<name>SA (Saint Paul, Brazil)</name>
+				<url>rtmp://saopaulo.restream.io/live</url>
+			</server>
+			<server>
+				<name>India (Bangalore)</name>
+				<url>rtmp://bangalore.restream.io/live</url>
+			</server>
+			<server>
+				<name>Asia (Singapore)</name>
+				<url>rtmp://singapore.restream.io/live</url>
+			</server>
+			<server>
+				<name>Asia (Seoul, South Korea)</name>
+				<url>rtmp://seoul.restream.io/live</url>
+			</server>
+			<server>
+				<name>Asia (Tokyo, Japan)</name>
+				<url>rtmp://tokyo.restream.io/live</url>
+			</server>
+			<server>
+				<name>Australia (Sydney)</name>
+				<url>rtmp://sydney.restream.io/live</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>2250000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service>
+		<name>Vimeo</name>
+		<servers>
+			<server>
+				<name>Default</name>
+				<url>rtmps://rtmp-global.cloud.vimeo.com:443/live</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>2250000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service>
+		<name>BoxCast</name>
+		<servers>
+			<server>
+				<name>Default</name>
+				<url>rtmp://rtmp.boxcast.com/live</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>2250000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service>
+		<name>Castr</name>
+		<servers>
+			<server>
+				<name>Autodetect</name>
+				<url>rtmp://live.castr.io/static</url>
+			</server>
+			<server>
+				<name>EU-West (London, GB)</name>
+				<url>rtmp://uk.castr.io/static</url>
+			</server>
+			<server>
+				<name>EU-West (Amsterdam, NL)</name>
+				<url>rtmp://uk.castr.io/static</url>
+			</server>
+			<server>
+				<name>EU-West (Luxembourg)</name>
+				<url>rtmp://fr.castr.io/static</url>
+			</server>
+			<server>
+				<name>EU-West (Paris, FR)</name>
+				<url>rtmp://fr.castr.io/static</url>
+			</server>
+			<server>
+				<name>EU-West (Milan, IT)</name>
+				<url>rtmp://fr.castr.io/static</url>
+			</server>
+			<server>
+				<name>EU-Central (Frankfurt, DE)</name>
+				<url>rtmp://fr.castr.io/static</url>
+			</server>
+			<server>
+				<name>EU-East (Falkenstein, DE)</name>
+				<url>rtmp://fr.castr.io/static</url>
+			</server>
+			<server>
+				<name>EU-East (Prague, Czech)</name>
+				<url>rtmp://fr.castr.io/static</url>
+			</server>
+			<server>
+				<name>EU-South (Madrid, Spain)</name>
+				<url>rtmp://fr.castr.io/static</url>
+			</server>
+			<server>
+				<name>Russia (Moscow)</name>
+				<url>rtmp://ru.castr.io/static</url>
+			</server>
+			<server>
+				<name>Turkey (Istanbul)</name>
+				<url>rtmp://fr.castr.io/static</url>
+			</server>
+			<server>
+				<name>Israel (Tel Aviv)</name>
+				<url>rtmp://fr.castr.io/static</url>
+			</server>
+			<server>
+				<name>US-West (Seattle, WA)</name>
+				<url>rtmp://se.castr.io/static</url>
+			</server>
+			<server>
+				<name>US-West (San Jose, CA)</name>
+				<url>rtmp://la.castr.io/static</url>
+			</server>
+			<server>
+				<name>US-Central (Dallas, TX)</name>
+				<url>rtmp://da.castr.io/static</url>
+			</server>
+			<server>
+				<name>US-East (Chicago, IL)</name>
+				<url>rtmp://cg.castr.io/static</url>
+			</server>
+			<server>
+				<name>US-East (New York, NY)</name>
+				<url>rtmp://ny.castr.io/static</url>
+			</server>
+			<server>
+				<name>US-East (Washington, DC)</name>
+				<url>rtmp://ny.castr.io/static</url>
+			</server>
+			<server>
+				<name>US-East (Miami, FL)</name>
+				<url>rtmp://mi.castr.io/static</url>
+			</server>
+			<server>
+				<name>NA-East (Toronto, Canada)</name>
+				<url>rtmp://qc.castr.io/static</url>
+			</server>
+			<server>
+				<name>SA (Saint Paul, Brazil)</name>
+				<url>rtmp://br.castr.io/static</url>
+			</server>
+			<server>
+				<name>India (Bangalore)</name>
+				<url>rtmp://in.castr.io/static</url>
+			</server>
+			<server>
+				<name>Asia (Singapore)</name>
+				<url>rtmp://sg.castr.io/static</url>
+			</server>
+			<server>
+				<name>Asia (Seoul, South Korea)</name>
+				<url>rtmp://sg.castr.io/static</url>
+			</server>
+			<server>
+				<name>Asia (Tokyo, Japan)</name>
+				<url>rtmp://sg.castr.io/static</url>
+			</server>
+			<server>
+				<name>Australia (Sydney)</name>
+				<url>rtmp://au.castr.io/static</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>4000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="720p" fps="60" codec="H264">
+					<bitrate>2250000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="720p" fps="30" codec="H264">
+					<bitrate>1500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+				</config>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+					<audio-bitrate>128000</audio-bitrate>
+					<keyframe-interval>2</keyframe-interval>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service>
+		<name>SOOP</name>
+		<servers>
+			<server>
+				<name>Default</name>
+				<url>rtmp://stream.soop.live/app</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>8000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>5000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3500000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>2000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>1000000</bitrate>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service customizable-url="true">
+		<name>Bilibili</name>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service>
+		<name>DouYu</name>
+		<servers>
+			<server>
+				<name>3A</name>
+				<url>rtmp://sendtc3.douyu.com/live</url>
+			</server>
+			<server>
+				<name>3B</name>
+				<url>rtmp://sendtc3a.douyu.com/live</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+	<service>
+		<name>Weibo</name>
+		<servers>
+			<server>
+				<name>Default</name>
+				<url>rtmp://pswb.live.weibo.com/alicdn</url>
+			</server>
+		</servers>
+		<profiles>
+			<profile>
+				<name>HyperDeck High</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Medium</name>
+			</profile>
+			<profile>
+				<name>HyperDeck Low</name>
+			</profile>
+			<profile>
+				<name>Streaming High</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>9000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>6000000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Medium</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>7000000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>4500000</bitrate>
+				</config>
+			</profile>
+			<profile>
+				<name>Streaming Low</name>
+				<config resolution="1080p" fps="60" codec="H264">
+					<bitrate>4500000</bitrate>
+				</config>
+				<config resolution="1080p" fps="30" codec="H264">
+					<bitrate>3000000</bitrate>
+				</config>
+			</profile>
+		</profiles>
+	</service>
+
+</streaming>
