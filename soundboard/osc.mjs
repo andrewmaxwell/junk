@@ -9,6 +9,10 @@ const parts = [pad(Buffer.from(addr)), pad(Buffer.from(types))];
     const b = Buffer.alloc(4);
     b.writeInt32BE(+args[i]);
     parts.push(b);
+  } else if (t === 'f') {
+    const b = Buffer.alloc(4);
+    b.writeFloatBE(+args[i]);
+    parts.push(b);
   } else parts.push(pad(Buffer.from(args[i], 'latin1')));
 });
 const s = dgram.createSocket('udp4');
