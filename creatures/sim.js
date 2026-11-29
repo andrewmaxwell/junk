@@ -4,6 +4,7 @@
 import {BODY_SENSES, HIDDEN} from './genome.js';
 import {
   DENSITY,
+  add,
   buildPlan,
   qConj,
   qMul,
@@ -47,44 +48,34 @@ const ACTIVATION = 1 - Math.exp(-DT / ACTIVATION_SECONDS);
 
 // ---------- Terrain ----------
 
-// The ground is the same for every creature and every generation: flat for
-// the first few meters, then bumpier and less predictable the farther it
-// goes. Gentle rolling hills come first, then shorter, choppier bumps join in,
-// so getting farther is also getting harder. The strip's sides and far end
-// fade back to flat, where it meets the flat ground all around it.
-//
-// Sideways, the ground repeats exactly every `period` meters. The live race
-// replays each runner in a world of its own and draws it a whole number of
-// periods over, so it's drawn on exactly the ground it walks on, however far
-// it strays sideways. Champions usually stray 1-5 m in 15 s, but one walked
-// diagonally 16 m off a 12 m strip, onto flat ground where the drawing still
-// showed hills, so the strip reaches 30 m, and a creature that gets to its
-// edges anyway stops being scored (see the guard).
+// The ground is the same for every creature and every generation: a square
+// field with a flat pad in the middle, where creatures start, and rolling
+// hills with shorter, choppier bumps on them everywhere else. The field's
+// edges fade back to flat, where it meets the flat ground all around it.
 export const TERRAIN = {
-  x0: -5,
-  x1: 60,
-  z0: -30,
-  z1: 30,
-  cell: 0.2,
-  period: 1.6,
+  x0: -40,
+  x1: 40,
+  z0: -40,
+  z1: 40,
+  cell: 0.25,
   seed: 7,
+  pad: 4, // m, the flat middle's radius
+  ramp: 6, // m beyond that over which the bumps grow to full height
 };
 
-// Each kind of bump: its wavelengths in meters, where it starts, and how much
-// taller (rms, in meters) it gets per meter beyond that.
+// Each kind of bump: its wavelengths in meters and its full height (rms, in
+// meters).
 const BUMPS = [
-  {shortest: 2.5, longest: 5, start: 3, growth: 0.008},
-  {shortest: 1.2, longest: 2, start: 6, growth: 0.006},
-  {shortest: 0.8, longest: 1.1, start: 10, growth: 0.004},
+  {shortest: 2.5, longest: 5, rms: 0.07},
+  {shortest: 1.2, longest: 2, rms: 0.035},
+  {shortest: 0.8, longest: 1.1, rms: 0.015},
 ];
 
 export const makeTerrain = () => {
-  const {x0, x1, z0, z1, cell, period, seed} = TERRAIN;
+  const {x0, x1, z0, z1, cell, seed, pad, ramp} = TERRAIN;
   const nx = Math.round((x1 - x0) / cell);
   const nz = Math.round((z1 - z0) / cell);
   const random = makeRandom(seed);
-  // Sideways frequencies are whole multiples of this, so the ground repeats.
-  const kzStep = (2 * Math.PI) / period;
   const kinds = BUMPS.map((kind) => ({
     ...kind,
     waves: Array.from({length: 8}, () => {
@@ -94,37 +85,83 @@ export const makeTerrain = () => {
       const k = (2 * Math.PI) / wavelength;
       return {
         kx: Math.cos(angle) * k,
-        kz: Math.round((Math.sin(angle) * k) / kzStep) * kzStep,
+        kz: Math.sin(angle) * k,
         phase: random() * Math.PI * 2,
       };
     }),
   }));
-  // The bumps at (x, z), before the edges fade to flat. Repeats every period
-  // sideways.
+  const smooth = (u) => {
+    const v = Math.min(1, Math.max(0, u));
+    return v * v * (3 - 2 * v);
+  };
+  // The ground's height at (x, z).
   const at = (x, z) => {
     let h = 0;
     for (const kind of kinds) {
-      const rms = Math.max(0, x - kind.start) * kind.growth;
-      if (!rms) continue;
       let sum = 0;
       for (const w of kind.waves)
         sum += Math.sin(w.kx * x + w.kz * z + w.phase);
       // 8 unit sine waves have an rms of 2.
-      h += (rms * sum) / 2;
+      h += (kind.rms * sum) / 2;
     }
-    return h * Math.min(1, Math.max(0, (x1 - x) / 1.5));
+    const middle = smooth((Math.hypot(x, z) - pad) / ramp);
+    const edge = smooth(Math.min(x - x0, x1 - x, z - z0, z1 - z) / 1.5);
+    return h * middle * edge;
   };
   const heights = new Float32Array((nx + 1) * (nz + 1));
   for (let i = 0; i <= nx; i++) {
-    const x = x0 + i * cell;
     for (let j = 0; j <= nz; j++) {
-      const z = z0 + j * cell;
-      const side = Math.min(1, Math.max(0, (z1 - Math.abs(z)) / 1));
-      heights[i * (nz + 1) + j] = at(x, z) * side;
+      heights[i * (nz + 1) + j] = at(x0 + i * cell, z0 + j * cell);
     }
   }
   return {nx, nz, heights, at};
 };
+
+// ---------- The target ----------
+
+// A glowing ball that wanders the field at a steady walking pace, turning
+// this way and that, and that creatures chase. It starts a few meters from
+// the creature in some direction, heading roughly away, so standing still
+// loses. Each seed gives a different path; evolution tries every creature on
+// several, so only creatures that really steer toward it do well.
+export const TARGET_SPEED = 0.7; // m/s
+const TARGET_START = 3; // m from the creature
+const TARGET_RANGE = 28; // m from the middle, beyond which it turns back
+
+export class Target {
+  // `angle` is which way from the creature it starts, random if not given.
+  constructor(seed, from = {x: 0, z: 0}, angle) {
+    const random = makeRandom(seed);
+    angle ??= random() * Math.PI * 2;
+    random();
+    this.x = from.x + Math.cos(angle) * TARGET_START;
+    this.z = from.z + Math.sin(angle) * TARGET_START;
+    this.heading = angle + (random() - 0.5) * Math.PI;
+    // How fast it turns: a mix of slow and quicker swings, rad/s.
+    this.turns = [0.15, 0.5].map((rate) => ({
+      amount: 0.4 + random() * 0.6,
+      rate: rate * (0.7 + random() * 0.6),
+      phase: random() * Math.PI * 2,
+    }));
+    this.time = 0;
+  }
+
+  step(dt = DT) {
+    this.time += dt;
+    let turn = 0;
+    for (const {amount, rate, phase} of this.turns) {
+      turn += amount * Math.sin(2 * Math.PI * rate * this.time + phase);
+    }
+    // Far out, turn back toward the middle.
+    if (Math.hypot(this.x, this.z) > TARGET_RANGE) {
+      const home = Math.atan2(-this.z, -this.x);
+      turn += 2 * Math.sin(home - this.heading);
+    }
+    this.heading += turn * dt;
+    this.x += Math.cos(this.heading) * TARGET_SPEED * dt;
+    this.z += Math.sin(this.heading) * TARGET_SPEED * dt;
+  }
+}
 
 // Height of the ground under (x, z). Each grid cell is two flat triangles
 // split along the same diagonal Rapier uses, so the creatures feel exactly the
@@ -167,8 +204,7 @@ export const createWorld = (RAPIER, terrain) => {
       .setFriction(1)
       .setCollisionGroups(groundGroups),
   );
-  // Flat ground all around the strip. Without it, creatures that wandered
-  // off the strip's edge fell forever.
+  // Flat ground all around the field, so nothing falls forever.
   const flat = (cx, cz, hx, hz) =>
     world.createCollider(
       RAPIER.ColliderDesc.cuboid(hx, 1, hz)
@@ -204,7 +240,7 @@ const MAX_OVERBEND = 0.35; // radians past a joint's limits
 // spin. Creatures that held up at finer physics stayed under 4; ones that
 // only worked at 60 Hz reached 9-24. Random bodies peak at 4.8.
 const MAX_PHANTOM_SPIN = 5;
-// m from the strip's sides and far end, where the hills start fading to flat.
+// m from the field's edges, where the hills fade to flat.
 const EDGE = 1.5;
 // J/kg that a creature's energy (motion plus height) may rise between checks
 // beyond the most its muscles could have done: each joint's strongest torque
@@ -295,8 +331,23 @@ export const bodyProblem = (RAPIER, genome) => {
 };
 
 export class Creature {
-  constructor(RAPIER, world, genome, terrain, plan = buildPlan(genome)) {
+  // `at` is where on the flat middle it starts, `facing` the way its root's
+  // front (+x) points, in radians from +x toward +z, and `target` what it
+  // chases: anything with x and z, usually a Target.
+  constructor(
+    RAPIER,
+    world,
+    genome,
+    terrain,
+    {
+      plan = buildPlan(genome),
+      at = {x: 0, z: 0},
+      facing = 0,
+      target = {x: 0, z: 0},
+    } = {},
+  ) {
     this.world = world;
+    this.target = target;
     this.terrain = terrain;
     this.genome = genome;
     this.plan = plan;
@@ -310,6 +361,16 @@ export class Creature {
       ),
     );
     const lift = {x: 0, y: START_CLEARANCE - lowest, z: 0};
+    // The whole creature is turned to face `facing`. Its bodies' shapes,
+    // anchors and hinge axes are all in their own frames, so joint angles
+    // still start at zero.
+    const yaw = {
+      w: Math.cos(-facing / 2),
+      x: 0,
+      y: Math.sin(-facing / 2),
+      z: 0,
+    };
+    const place = (p) => add(rotate(yaw, p), {x: at.x, y: 0, z: at.z});
 
     // One rigid body per jointed part, holding its own shape and any parts
     // fused to it. Every body starts unrotated, with its shapes turned
@@ -318,20 +379,16 @@ export class Creature {
     const origins = [];
     this.sensors = parts.map((part, k) => {
       if (part.body === k) {
-        const origin = {...part.center, y: part.center.y + lift.y};
+        const origin = add(part.center, lift);
         origins[k] = origin;
+        const p = place(origin);
         this.bodies[k] = world.createRigidBody(
-          RAPIER.RigidBodyDesc.dynamic().setTranslation(
-            origin.x,
-            origin.y,
-            origin.z,
-          ),
+          RAPIER.RigidBodyDesc.dynamic()
+            .setTranslation(p.x, p.y, p.z)
+            .setRotation(yaw),
         );
       }
-      const offset = sub(
-        {...part.center, y: part.center.y + lift.y},
-        origins[part.body],
-      );
+      const offset = sub(add(part.center, lift), origins[part.body]);
       world.createCollider(
         shapeDesc(RAPIER, part.shape)
           .setTranslation(offset.x, offset.y, offset.z)
@@ -358,7 +415,7 @@ export class Creature {
       if (!part.joint) return;
       const {pivot, axis, min, max, rest, range, torque} = part.joint;
       const parent = parts[part.parent].body;
-      const p = {...pivot, y: pivot.y + lift.y};
+      const p = add(pivot, lift);
       const anchor1 = sub(p, origins[parent]);
       const anchor2 = sub(p, origins[part.body]);
       const joint = world.createImpulseJoint(
@@ -444,7 +501,9 @@ export class Creature {
     this.memory = Float32Array.from(genome.memory);
     this.weightsOut = this.joints.map((j) => Float32Array.from(j.wiring.out));
 
-    this.startX = this.center().x;
+    // How far it's been from the target, summed at every guard check.
+    this.awaySum = 0;
+    this.awayChecks = 0;
     this.steps = 0;
     this.broken = null; // what set off the physics guard, if anything
     this.phantomSpin = 0; // running average, rad/s
@@ -506,6 +565,17 @@ export class Creature {
     inputs[k++] = spin.x * 0.3;
     inputs[k++] = spin.y * 0.3;
     inputs[k++] = spin.z * 0.3;
+    // Which way the target is, in the root's own frame, and how far.
+    const toward = unrotate(q, {
+      x: this.target.x - this.poses[0].p.x,
+      y: 0,
+      z: this.target.z - this.poses[0].p.z,
+    });
+    const away = Math.hypot(toward.x, toward.z) || 1;
+    inputs[k++] = toward.x / away;
+    inputs[k++] = toward.y / away;
+    inputs[k++] = toward.z / away;
+    inputs[k++] = Math.min(away / 5, 2);
     const phase = 2 * Math.PI * this.clockHz * this.steps * DT;
     inputs[k++] = Math.sin(phase);
     inputs[k++] = Math.cos(phase);
@@ -583,10 +653,15 @@ export class Creature {
         return;
       }
     }
-    const {x1, z0, z1} = TERRAIN;
+    const {x0, x1, z0, z1} = TERRAIN;
     for (const {p} of this.poses) {
-      if (p.x > x1 - EDGE || p.z < z0 + EDGE || p.z > z1 - EDGE) {
-        this.broken = 'it left the course';
+      if (
+        p.x < x0 + EDGE ||
+        p.x > x1 - EDGE ||
+        p.z < z0 + EDGE ||
+        p.z > z1 - EDGE
+      ) {
+        this.broken = 'it left the field';
         return;
       }
     }
@@ -612,7 +687,10 @@ export class Creature {
     this.muscleWork = 0;
     if (gained > MAX_FREE_ENERGY * this.mass) {
       this.broken = 'it gained energy from nowhere';
+      return;
     }
+    this.awaySum += this.away();
+    this.awayChecks++;
   }
 
   // Motion plus height, in joules.
@@ -649,28 +727,75 @@ export class Creature {
     return {x: x / this.mass, y: y / this.mass, z: z / this.mass};
   }
 
-  // How far forward its center of mass has gotten, in meters.
-  distance() {
-    return this.center().x - this.startX;
+  // How far its center of mass is from the target, along the ground, in m.
+  away() {
+    const c = this.center();
+    return Math.hypot(c.x - this.target.x, c.z - this.target.z);
+  }
+
+  // How far it has kept from the target on average, in m.
+  meanAway() {
+    return this.awayChecks ? this.awaySum / this.awayChecks : this.away();
   }
 }
 
-// A creature's score is how far forward its center of mass gets, however it
-// gets there, unless it broke the physics.
+// A creature's score on one try is how close it kept to the target, on
+// average, as a negative distance (so higher is better), unless it broke the
+// physics.
 export const score = (creature) =>
-  creature.broken ? -Infinity : creature.distance();
+  creature.broken ? -Infinity : -creature.meanAway();
 
-// Run one creature for a whole episode. Each try gets a fresh world (about
-// 0.14ms to build), which makes scores exactly repeatable; reusing one world
-// let runs differ by up to a centimeter.
-export const evaluate = (RAPIER, terrain, genome) => {
+// Every creature is tried on this many target paths, and its fitness is its
+// average score. One try rewards luck: a gait is chaotic enough that a
+// champion's brain weights off by a millionth could score half as much.
+export const TRIALS = 3;
+
+// One try, ready to run: a fresh world (about 0.2ms to build), which makes it
+// exactly repeatable, and a target path from `seed`.
+export const startTrial = (RAPIER, terrain, genome, seed, angle) => {
   const world = createWorld(RAPIER, terrain);
-  const creature = new Creature(RAPIER, world, genome, terrain);
-  for (let i = 0; i < EPISODE_STEPS && !creature.broken; i++) {
-    creature.act();
-    world.step();
+  const target = new Target(seed, undefined, angle);
+  // It starts facing the ball, as an animal faces its prey, so walking
+  // straight ahead pays off from the start and steering pays off on top.
+  const facing = Math.atan2(target.z, target.x);
+  const creature = new Creature(RAPIER, world, genome, terrain, {
+    target,
+    facing,
+  });
+  return {world, target, creature, steps: 0};
+};
+
+// Runs a try on for up to `steps` more steps, stopping if it breaks.
+export const runTrial = (trial, steps) => {
+  for (let i = 0; i < steps && !trial.creature.broken; i++) {
+    trial.creature.act();
+    trial.target.step();
+    trial.world.step();
+    trial.steps++;
   }
-  const result = {fitness: score(creature), broken: creature.broken};
-  world.free();
-  return result;
+};
+
+// Which way each of a set of paths starts from the creature: evenly around
+// it, turned a different way for each set, so that a creature that can only
+// walk one way can't get lucky.
+export const pathAngles = (seeds) => {
+  const turn = ((seeds[0] % 1000) / 1000) * Math.PI * 2;
+  return seeds.map((_, k) => turn + (k / seeds.length) * Math.PI * 2);
+};
+
+// A creature's fitness over a set of target paths: its average score, or
+// -Infinity if it broke the physics on any of them.
+export const evaluate = (RAPIER, terrain, genome, seeds = [1, 2, 3]) => {
+  const angles = pathAngles(seeds);
+  let total = 0;
+  let broken = null;
+  for (const [k, seed] of seeds.entries()) {
+    const trial = startTrial(RAPIER, terrain, genome, seed, angles[k]);
+    runTrial(trial, EPISODE_STEPS);
+    total += score(trial.creature);
+    broken ??= trial.creature.broken;
+    trial.world.free();
+    if (broken) break;
+  }
+  return {fitness: broken ? -Infinity : total / seeds.length, broken};
 };

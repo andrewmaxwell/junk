@@ -17,8 +17,9 @@
 import {gaussian} from './random.js';
 
 export const HIDDEN = 16;
-// tilt (3), speed (3), spin (3), clock (2), constant (1)
-export const BODY_SENSES = 12;
+// tilt (3), speed (3), spin (3), target direction (3) and distance (1),
+// clock (2), constant (1)
+export const BODY_SENSES = 16;
 export const SHAPES = ['box', 'capsule', 'ball', 'cylinder'];
 export const MAX_PARTS = 20; // counting every copy
 export const MAX_REPEAT = 5;
@@ -38,6 +39,16 @@ const copyWiring = (random) => ({
   touch: weights(random, HIDDEN, 1 / Math.sqrt(TYPICAL_INPUTS)),
   // Small at first, so new creatures twitch rather than thrash.
   out: weights(random, HIDDEN + 1, 0.3 / Math.sqrt(HIDDEN + 1)),
+});
+
+// Wiring for a part that grows on an evolved creature: it senses nothing and
+// holds its joint at rest, so the brain carries on as before until evolution
+// finds a use for it. Random wiring scrambled the whole brain, so new parts
+// almost never survived.
+const silentWiring = () => ({
+  angle: Array(HIDDEN).fill(0),
+  touch: Array(HIDDEN).fill(0),
+  out: Array(HIDDEN + 1).fill(0),
 });
 
 const gene = (random) => random() * 2 - 1;
@@ -87,13 +98,14 @@ export const copies = (genome) => {
 
 // Give every copy of every part its wiring: new copies are wired like the
 // last existing copy (or freshly, if there's none), extra wiring is dropped.
-export const fitWiring = (genome, random) => {
+// `fresh` wires a part that has none yet.
+export const fitWiring = (genome, random, fresh = copyWiring) => {
   for (const [part, count] of copies(genome)) {
     while (part.wiring.length < count) {
       part.wiring.push(
         part.wiring.length
           ? structuredClone(part.wiring.at(-1))
-          : copyWiring(random),
+          : fresh(random),
       );
     }
     part.wiring.length = count;
@@ -142,37 +154,41 @@ export const rewire = (genome, random) => {
 
 // ---------- Mutation ----------
 
-const MUTATION_RATE = 0.1; // chance each number changes
+// Each child changes a handful of numbers: usually a few, sometimes a few
+// dozen (spread evenly on a log scale from 1 to MAX_CHANGES). Changing a
+// tenth of every number, as this once did, changed 70-100 at a time, and the
+// typical child of a champion lost most of its distance: 1 in 240 beat its
+// parent.
+const MAX_CHANGES = 40;
 const MUTATION_SIZE = 0.3;
 
 // Change numbers here and there: body genes and brain weights alike.
 export const mutateNumbers = (genome, random) => {
-  const nudge = (list, round = (v) => v) => {
-    for (let i = 0; i < list.length; i++) {
-      if (random() < MUTATION_RATE) {
-        list[i] = round(list[i] + gaussian(random) * MUTATION_SIZE);
-      }
-    }
-  };
+  // Every list of numbers, and whether it holds 32-bit brain weights.
+  const lists = [];
   for (const {part} of allParts(genome)) {
-    nudge(part.size);
-    nudge(part.at);
-    nudge(part.turn);
-    nudge(part.axis);
-    const scalars = [part.rest, part.range, part.taper];
-    nudge(scalars);
-    [part.rest, part.range, part.taper] = scalars;
+    lists.push([part.size], [part.at], [part.turn], [part.axis]);
+    lists.push([[part.rest, part.range, part.taper], false, part]);
     for (const w of part.wiring) {
-      nudge(w.angle, f32);
-      nudge(w.touch, f32);
-      nudge(w.out, f32);
+      lists.push([w.angle, true], [w.touch, true], [w.out, true]);
     }
   }
   const clock = [genome.clock];
-  nudge(clock);
+  lists.push([clock], [genome.body, true], [genome.memory, true]);
+  const total = lists.reduce((sum, [list]) => sum + list.length, 0);
+  const changes = Math.floor(Math.exp(random() * Math.log(MAX_CHANGES + 1)));
+  for (let c = 0; c < changes; c++) {
+    let n = Math.floor(random() * total);
+    const entry = lists.find(([list]) => (n -= list.length) < 0);
+    const [list, weight] = entry;
+    const i = n + list.length;
+    const v = list[i] + gaussian(random) * MUTATION_SIZE;
+    list[i] = weight ? f32(v) : v;
+  }
+  for (const [list, , part] of lists) {
+    if (part) [part.rest, part.range, part.taper] = list;
+  }
   [genome.clock] = clock;
-  nudge(genome.body, f32);
-  nudge(genome.memory, f32);
   return genome;
 };
 
@@ -250,7 +266,7 @@ export const changeShape = (genome, random) => {
   for (let tries = 0; tries < 10; tries++) {
     if (pick(random, ops)(genome, random)) break;
   }
-  return fitWiring(genome, random);
+  return fitWiring(genome, random, silentWiring);
 };
 
 // ---------- Labels ----------

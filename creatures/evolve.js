@@ -5,12 +5,14 @@
 
 import {changeShape, mutateNumbers, randomGenome, rewire} from './genome.js';
 import {
-  Creature,
   DT,
   EPISODE_STEPS,
+  TRIALS,
   bodyProblem,
-  createWorld,
+  pathAngles,
+  runTrial,
   score,
+  startTrial,
 } from './sim.js';
 
 export const POPULATION = 48;
@@ -54,46 +56,59 @@ export const nextGeneration = (RAPIER, scored, random) => {
   return next;
 };
 
-// Early stopping, sized from recorded runs (see CLAUDE.md): every new child
-// walks CHECK_SECONDS, and only the KEEP best so far walk the rest of the
-// episode. The others are dropped, since they were all but sure to miss the
-// parents anyway. Everyone who can become a parent has a full, exact score.
+// Early stopping: every creature tries each path for CHECK_SECONDS, and only
+// the KEEP closest so far finish them. The others were all but sure to miss
+// the parents anyway. (Judging on the first path alone picked almost at
+// random: 5 s in, nobody has gotten anywhere on one path.)
 export const CHECK_SECONDS = 5;
 export const KEEP = 20;
 
-// Scores a generation. Elites carry over unchanged, and a score repeats
-// exactly, so `known` (genome -> fitness from the last generation) spares
-// running them again. Returns every genome with its fitness (-Infinity if
-// it was stopped early or broke the physics) and how many creature-seconds
-// were simulated.
-export const scorePopulation = (RAPIER, terrain, population, known) => {
+// Scores a generation on `seeds`, one target path each, fresh every
+// generation so that nobody can just learn the paths. Elites are scored
+// again too: a champion has to keep earning its place. Returns every genome
+// with its fitness (-Infinity if it was stopped early or broke the physics)
+// and how many creature-seconds were simulated.
+export const scorePopulation = (RAPIER, terrain, population, seeds) => {
   let simulated = 0;
   const run = (trial, steps) => {
-    for (let i = 0; i < steps && !trial.creature.broken; i++) {
-      trial.creature.act();
-      trial.world.step();
-      simulated += DT;
-    }
+    const before = trial.steps;
+    runTrial(trial, steps);
+    simulated += (trial.steps - before) * DT;
   };
-  const scored = population.map((genome) =>
-    known?.has(genome) ? {genome, fitness: known.get(genome)} : {genome},
-  );
-  const trials = scored.filter((s) => s.fitness === undefined);
+  const angles = pathAngles(seeds);
   const check = Math.round(CHECK_SECONDS / DT);
-  for (const trial of trials) {
-    trial.world = createWorld(RAPIER, terrain);
-    trial.creature = new Creature(RAPIER, trial.world, trial.genome, terrain);
-    run(trial, check);
-    trial.soFar = score(trial.creature);
-  }
-  trials.sort((a, b) => b.soFar - a.soFar);
-  trials.forEach((trial, k) => {
-    if (k < KEEP) run(trial, EPISODE_STEPS - check);
-    trial.fitness = k < KEEP ? score(trial.creature) : -Infinity;
-    trial.world.free();
+  const entries = population.map((genome) => {
+    const tries = seeds.map((seed, k) =>
+      startTrial(RAPIER, terrain, genome, seed, angles[k]),
+    );
+    for (const trial of tries) run(trial, check);
+    const soFar = tries.reduce((sum, trial) => sum + score(trial.creature), 0);
+    return {genome, tries, soFar};
+  });
+  const order = [...entries].sort((a, b) => b.soFar - a.soFar);
+  order.forEach((entry, k) => {
+    const {tries} = entry;
+    if (k >= KEEP) {
+      entry.fitness = -Infinity;
+      for (const trial of tries) trial.world.free();
+      return;
+    }
+    let total = 0;
+    for (const trial of tries) {
+      if (Number.isFinite(total)) {
+        run(trial, EPISODE_STEPS - trial.steps);
+        total += score(trial.creature);
+      }
+      trial.world.free();
+    }
+    entry.fitness = total / seeds.length;
   });
   return {
-    scored: scored.map(({genome, fitness}) => ({genome, fitness})),
+    scored: entries.map(({genome, fitness}) => ({genome, fitness})),
     simulated,
   };
 };
+
+// A generation's target paths.
+export const pathSeeds = (random) =>
+  Array.from({length: TRIALS}, () => Math.floor(random() * 2 ** 31));

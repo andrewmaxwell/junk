@@ -11,16 +11,20 @@ import {
   createWorld,
   evaluate,
   groundHeight,
+  TARGET_SPEED,
+  TRIALS,
+  Target,
   makeTerrain,
-  score,
 } from './sim.js';
 import {add, buildPlan, qMul, reach, rotate, sub, unrotate} from './body.js';
 import {
   allParts,
+  changeShape,
   check,
   decode,
   describe,
   encode,
+  mutateNumbers,
   partCount,
   randomGenome,
 } from './genome.js';
@@ -71,7 +75,7 @@ const terrain = makeTerrain();
     `physics ground matches sensed ground (worst ${(worst * 100).toFixed(2)}cm)`,
   );
 
-  // Off the strip there's flat physics ground too. Creatures that wandered
+  // Off the field there's flat physics ground too. Creatures that wandered
   // off the edge used to fall forever.
   let missing = 0;
   for (const [x, z] of [
@@ -90,46 +94,60 @@ const terrain = makeTerrain();
   }
   check_(
     !missing,
-    `flat ground surrounds the strip on every side (${missing} gaps)`,
+    `flat ground surrounds the field on every side (${missing} gaps)`,
   );
   world.free();
 }
 
-// The start and the strip's edges stay flat, so creatures start level and the
-// strip meets the flat ground drawn around it. Farther out it gets bumpier.
+// The middle, where creatures start, and the field's edges stay flat, so
+// creatures start level and the field meets the flat ground drawn around it.
+// Everywhere else it's hilly.
 {
+  const {x0, x1, z0, z1, pad} = TERRAIN;
   let worst = 0;
-  for (let x = TERRAIN.x0; x <= TERRAIN.x1; x += 0.5) {
-    worst = Math.max(
-      worst,
-      Math.abs(groundHeight(terrain, x, TERRAIN.z0)),
-      Math.abs(groundHeight(terrain, x, TERRAIN.z1)),
-    );
+  for (let t = x0; t <= x1; t += 0.5) {
+    for (const [x, z] of [
+      [t, z0],
+      [t, z1],
+      [x0, t],
+      [x1, t],
+    ]) {
+      worst = Math.max(worst, Math.abs(groundHeight(terrain, x, z)));
+    }
   }
-  for (let z = TERRAIN.z0; z <= TERRAIN.z1; z += 0.5) {
-    worst = Math.max(
-      worst,
-      Math.abs(groundHeight(terrain, 1, z)),
-      Math.abs(groundHeight(terrain, TERRAIN.x1, z)),
-    );
-  }
+  for (let x = -pad; x <= pad; x += 0.25)
+    for (let z = -pad; z <= pad; z += 0.25)
+      if (Math.hypot(x, z) <= pad)
+        worst = Math.max(worst, Math.abs(groundHeight(terrain, x, z)));
+  let tallest = 0;
+  for (let x = 12; x < 30; x += 0.1)
+    tallest = Math.max(tallest, Math.abs(groundHeight(terrain, x, 7)));
   check_(
-    worst < 1e-6,
-    `start, sides and far end are flat (worst ${worst.toExponential(1)}m)`,
+    worst < 1e-6 && tallest > 0.1,
+    `the middle and the edges are flat, hills elsewhere (worst ${worst.toExponential(1)}m; bumps up to ${(tallest * 100).toFixed(0)}cm)`,
   );
-  const tallest = (x0) => {
-    let m = 0;
-    for (let x = x0; x < x0 + 5; x += 0.1)
-      for (let z = -3; z <= 3; z += 0.1)
-        m = Math.max(m, Math.abs(groundHeight(terrain, x, z)));
-    return m;
-  };
-  const near = tallest(3);
-  const mid = tallest(10);
-  const far = tallest(20);
+}
+
+// The ball wanders the same path for the same seed, at its steady pace, and
+// stays on the field however long it goes.
+{
+  const a = new Target(11);
+  const b = new Target(11);
+  let farthest = 0;
+  let pace = 0;
+  for (let i = 0; i < 60 * 600; i++) {
+    const {x, z} = a;
+    a.step();
+    b.step();
+    pace = Math.max(
+      pace,
+      Math.abs(Math.hypot(a.x - x, a.z - z) / DT - TARGET_SPEED),
+    );
+    farthest = Math.max(farthest, Math.abs(a.x), Math.abs(a.z));
+  }
   check_(
-    near < mid && mid < far,
-    `bumps grow with distance (${(near * 100).toFixed(0)}, ${(mid * 100).toFixed(0)}, ${(far * 100).toFixed(0)}cm at 3, 10, 20m)`,
+    a.x === b.x && a.z === b.z && farthest < TERRAIN.x1 - 5 && pace < 1e-9,
+    `the ball repeats its path, keeps its pace and stays on the field (farthest ${farthest.toFixed(1)} m in 10 minutes)`,
   );
 }
 
@@ -346,7 +364,7 @@ const silence = (genome) => {
     spoil(c);
     c.readPoses();
     c.guard();
-    const result = [c.broken, score(c)];
+    const result = [c.broken, c.broken ? -Infinity : 0];
     world.free();
     return result;
   };
@@ -371,11 +389,11 @@ const silence = (genome) => {
   const [phantom] = trial((c) =>
     child(c).setAngvel({x: 0, y: 100, z: 0}, false),
   );
-  // Moved whole, joints intact, to the strip's side, where the hills fade.
+  // Moved whole, joints intact, to the field's edge, where the hills fade.
   const [away] = trial((c) => {
     for (const b of c.bodies) {
       const p = b.translation();
-      b.setTranslation({...p, z: p.z + TERRAIN.z1 - 1}, false);
+      b.setTranslation({...p, x: p.x + TERRAIN.x1 - 1}, false);
     }
   });
   // Lifted whole by 1 m: about 10 J/kg that no muscle supplied.
@@ -393,7 +411,7 @@ const silence = (genome) => {
       apartScore === -Infinity &&
       fastScore === -Infinity &&
       phantom === 'the physics engine was fighting itself' &&
-      away === 'it left the course' &&
+      away === 'it left the field' &&
       lifted === 'it gained energy from nowhere' &&
       !calm,
     `the physics guard stops broken bodies (${apart}; ${fast}; ${bent}; ${phantom}; ${away}; ${lifted}; a calm one: ${calm ?? 'not stopped'})`,
@@ -408,7 +426,7 @@ const silence = (genome) => {
   const b = evaluate(RAPIER, terrain, genome).fitness;
   check_(
     a === b && Number.isFinite(a),
-    `scores repeat exactly on the static ground (${a.toFixed(4)}m twice)`,
+    `scores repeat exactly on the static ground (${a.toFixed(4)} twice)`,
   );
 }
 
@@ -438,37 +456,9 @@ const silence = (genome) => {
   );
 }
 
-// The live race replays each champion exactly: every runner gets a world of
-// its own, stepped in turn with the others. Its final score must be the one
-// evaluate gave it, to the last bit. (Sharing one world between runners in
-// different lanes put a 15.2 champion at 0.1m: other lanes have other bumps.)
-// Shared links carry genomes bit for bit, so a shared creature replays too.
+// Shared links carry genomes bit for bit.
 {
-  const random = makeRandom(7);
-  const genomes = randomPopulation(RAPIER, random).slice(0, 6);
-  const shared = await Promise.all(
-    genomes.map(async (g) => decode(await encode(g))),
-  );
-  const runners = shared.map((genome) => {
-    const world = createWorld(RAPIER, terrain);
-    const creature = new Creature(RAPIER, world, genome, terrain);
-    creature.sense();
-    return {world, creature};
-  });
-  for (let i = 0; i < EPISODE_STEPS; i++) {
-    for (const r of runners) {
-      if (r.creature.broken) continue;
-      r.creature.act();
-      r.world.step();
-    }
-  }
-  const off = runners.filter(
-    (r, k) =>
-      score(r.creature) !== evaluate(RAPIER, terrain, genomes[k]).fitness,
-  ).length;
-  for (const r of runners) r.world.free();
-  check_(!off, `race replays match their scores exactly (${off} of 6 off)`);
-
+  const genomes = randomPopulation(RAPIER, makeRandom(7)).slice(0, 6);
   let lossy = 0;
   for (const genome of genomes) {
     if (
@@ -493,33 +483,99 @@ const silence = (genome) => {
   );
 }
 
-// Early stopping: creatures that run the whole episode get exactly the
-// score evaluate gives (they're run in two stretches), elites keep their
-// known scores without running, and the parents are all fully scored.
+// Early stopping: creatures that run every path to the end get exactly the
+// score evaluate gives (they're run in two stretches), and the parents are
+// all fully scored.
 {
   const random = makeRandom(8);
-  const first = scorePopulation(
+  const seeds = [21, 22, 23];
+  const {scored, simulated} = scorePopulation(
     RAPIER,
     terrain,
     randomPopulation(RAPIER, random),
+    seeds,
   );
-  const known = new Map(first.scored.map((s) => [s.genome, s.fitness]));
-  const next = nextGeneration(RAPIER, first.scored, random);
-  const {scored, simulated} = scorePopulation(RAPIER, terrain, next, known);
   const full = scored.filter((s) => s.fitness > -Infinity);
   const off = full.filter(
-    (s) =>
-      !known.has(s.genome) &&
-      s.fitness !== evaluate(RAPIER, terrain, s.genome).fitness,
+    (s) => s.fitness !== evaluate(RAPIER, terrain, s.genome, seeds).fitness,
   ).length;
-  const reused = scored.filter((s) => known.has(s.genome)).length;
   const parentsFull = [...scored]
     .sort((a, b) => b.fitness - a.fitness)
     .slice(0, PARENTS)
     .every((s) => s.fitness > -Infinity);
   check_(
-    !off && reused === 4 && parentsFull && full.length <= KEEP + reused,
-    `early stopping keeps exact scores (${off} off, ${reused} elites reused, ${scored.length - full.length} stopped or broken, ${simulated.toFixed(0)} creature-seconds instead of ${scored.length * EPISODE_STEPS * DT})`,
+    !off && parentsFull && full.length <= KEEP,
+    `early stopping keeps exact scores (${off} off, ${scored.length - full.length} stopped or broken, ${simulated.toFixed(0)} creature-seconds instead of ${scored.length * TRIALS * EPISODE_STEPS * DT})`,
+  );
+}
+
+// A creature starting anywhere on the middle, facing any way, senses the
+// ball the same way: straight ahead when it faces it.
+{
+  const genome = randomGenome(makeRandom(9), canBuild);
+  let worst = 0;
+  for (const facing of [0, 1, 2.5, -2]) {
+    const world = createWorld(RAPIER, terrain);
+    const at = {x: 1, z: -1};
+    const target = {
+      x: at.x + 3 * Math.cos(facing),
+      z: at.z + 3 * Math.sin(facing),
+    };
+    const c = new Creature(RAPIER, world, genome, terrain, {
+      at,
+      facing,
+      target,
+    });
+    c.sense();
+    const k = c.joints.length + c.sensors.length + 9;
+    worst = Math.max(
+      worst,
+      Math.abs(c.inputs[k] - 1),
+      Math.abs(c.inputs[k + 2]),
+    );
+    world.free();
+  }
+  check_(
+    worst < 1e-6,
+    `a creature facing the ball senses it dead ahead (worst ${worst.toExponential(1)})`,
+  );
+}
+
+// Children change a handful of numbers, not a tenth of them all, and a part
+// grown on an evolved creature starts out silent: it can't scramble a brain
+// that works.
+{
+  const random = makeRandom(10);
+  const parent = randomGenome(random, canBuild);
+  const flat = (g) =>
+    JSON.stringify(g)
+      .match(/-?[0-9.]+(e-?[0-9]+)?/g)
+      .map(Number);
+  const before = flat(parent);
+  const changed = [];
+  for (let k = 0; k < 200; k++) {
+    const after = flat(mutateNumbers(structuredClone(parent), random));
+    changed.push(after.filter((v, i) => v !== before[i]).length);
+  }
+  changed.sort((a, b) => a - b);
+  let loud = 0;
+  let grown = 0;
+  // A brand-new part, not a copy of one: genes the parent doesn't have.
+  const sizes = new Set(allParts(parent).map(({part}) => String(part.size)));
+  for (let k = 0; k < 300; k++) {
+    const g = changeShape(structuredClone(parent), random);
+    for (const {part} of allParts(g)) {
+      if (sizes.has(String(part.size))) continue;
+      grown++;
+      const silent = part.wiring.every((w) =>
+        [...w.angle, ...w.touch, ...w.out].every((v) => v === 0),
+      );
+      if (!silent) loud++;
+    }
+  }
+  check_(
+    changed[100] <= 10 && changed[199] <= 40 && grown > 5 && !loud,
+    `children change a handful of numbers (median ${changed[100]}, most ${changed[199]} of ${before.length}) and grown parts start silent (${grown - loud} of ${grown})`,
   );
 }
 

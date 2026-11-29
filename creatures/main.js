@@ -8,9 +8,11 @@ import {makeRandom} from './random.js';
 import {
   Creature,
   DT,
-  EPISODE_SECONDS,
   GUARD_LIMITS,
+  TARGET_SPEED,
   TERRAIN,
+  TRIALS,
+  Target,
   bodyProblem,
   createWorld,
   evaluate,
@@ -24,9 +26,8 @@ const ISLANDS = Math.max(
   Math.min(isPhone ? 4 : 8, (navigator.hardwareConcurrency || 4) - 2),
 );
 const RATE_WINDOW = 10; // seconds, for the speed readout
-// Runners are drawn this far apart, a whole number of the ground's sideways
-// periods, so each is drawn on exactly the ground it walks on.
-const LANE = TERRAIN.period;
+const RACE_SECONDS = 30; // twice as long as the tries they're scored on
+const START_RING = 3; // m from the ball, as in their tries
 
 const showError = (message) => {
   $('#error').textContent = message;
@@ -90,11 +91,25 @@ const saveProgress = () => {
       JSON.stringify({
         physics,
         elapsed: elapsed(),
-        islands: islands.map(({generation, history, parents}) => ({
-          generation,
-          history,
-          parents,
-        })),
+        islands: islands.map(
+          ({
+            generation,
+            history,
+            parents,
+            smooth,
+            record,
+            recordAt,
+            species,
+          }) => ({
+            generation,
+            history,
+            parents,
+            smooth,
+            record,
+            recordAt,
+            species,
+          }),
+        ),
       }),
     );
   } catch {
@@ -107,11 +122,40 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) saveProgress();
 });
 
+// An island whose smoothed score hasn't improved in STALE generations dies
+// out, unless it's the best island, and something new takes its place: half
+// the time a fresh random species, otherwise colonists from a better island,
+// each with a new or reshaped part, which then go their own way. Without
+// this, an island was stuck for good with the body it started from.
+const STALE = 150; // generations
+const BETTER = 0.05; // m closer, to count as an improvement
+const SMOOTHING = 0.05; // of each generation's best, for the smoothed score
+let news = {text: '', t: -Infinity};
+
+const launch = (island, {parents, generation = 0, colonists = false} = {}) => {
+  island.worker?.terminate();
+  island.worker = new Worker('./worker.js', {type: 'module'});
+  island.worker.onmessage = ({data}) => onGeneration(island, data);
+  island.worker.onerror = (e) =>
+    showError(
+      `${island.name} stopped: ${e.message ?? 'worker failed to load'}`,
+    );
+  island.worker.postMessage({
+    type: 'start',
+    island: island.key,
+    seed: (Math.random() * 2 ** 31) | 0,
+    parents,
+    generation,
+    colonists,
+  });
+};
+
 const startEvolution = (saved) => {
   for (const island of islands) island.worker.terminate();
   evaluationLog = [];
   loggingSince = performance.now();
   startedAt = performance.now() - (saved?.elapsed ?? 0) * 1000;
+  news = {text: '', t: -Infinity};
   islands = Array.from({length: ISLANDS}, (_, i) => {
     const island = {
       key: i,
@@ -120,8 +164,11 @@ const startEvolution = (saved) => {
       generation: 0,
       champion: undefined, // {genome, fitness, generation}
       parents: undefined, // [{genome, fitness}], for saving
-      history: [], // {t, score} for the chart
-      worker: new Worker('./worker.js', {type: 'module'}),
+      history: [], // {t, score} for the chart, score null for a new species
+      smooth: undefined, // smoothed best score
+      record: -Infinity, // best smoothed score this species has reached
+      recordAt: 0, // generation it got there
+      species: 1, // how many species have lived here
     };
     // Pick up where a saved island left off, champion and all, so the race
     // has its runners at once.
@@ -135,30 +182,59 @@ const startEvolution = (saved) => {
           fitness: best.fitness ?? -Infinity, // JSON keeps -Infinity as null
           generation: before.generation,
         };
+        const {generation, parents, history, smooth, record, recordAt} = before;
         Object.assign(island, {
-          generation: before.generation,
-          parents: before.parents,
-          history: before.history ?? [],
+          generation,
+          parents,
+          history: history ?? [],
+          smooth: smooth ?? undefined,
+          record: record ?? -Infinity,
+          recordAt: recordAt ?? generation,
+          species: before.species ?? 1,
         });
       } catch {
         island.champion = undefined;
       }
     }
-    island.worker.onmessage = ({data}) => onGeneration(island, data);
-    island.worker.onerror = (e) =>
-      showError(
-        `Island ${i + 1} stopped: ${e.message ?? 'worker failed to load'}`,
-      );
-    island.worker.postMessage({
-      type: 'start',
-      island: i,
-      seed: (Math.random() * 2 ** 31) | 0,
-      parents: island.parents,
-      generation: island.generation,
-    });
+    launch(island, {parents: island.parents, generation: island.generation});
     return island;
   });
   startRace();
+};
+
+// A new species for an island: fresh random creatures, or colonists from a
+// better island.
+const replace = (island) => {
+  const better = islands.filter(
+    (s) => s !== island && s.parents && s.smooth > island.smooth,
+  );
+  const source =
+    better.length && Math.random() < 0.5
+      ? better[Math.floor(Math.random() * better.length)]
+      : undefined;
+  const age = island.generation;
+  Object.assign(island, {
+    generation: 0,
+    champion: undefined,
+    parents: undefined,
+    smooth: undefined,
+    record: -Infinity,
+    recordAt: 0,
+    species: island.species + 1,
+  });
+  island.history.push({t: elapsed(), score: null});
+  launch(island, {
+    parents: source && structuredClone(source.parents),
+    colonists: Boolean(source),
+  });
+  news = {
+    t: elapsed(),
+    text:
+      `${island.name}'s species died out after ${age} generations` +
+      (source
+        ? `; colonists from ${source.name} moved in.`
+        : '; a new random species took its place.'),
+  };
 };
 
 const onGeneration = (island, data) => {
@@ -168,11 +244,30 @@ const onGeneration = (island, data) => {
   evaluationLog.push({t, simulated: data.simulated});
 
   island.champion = {...data.best, generation: data.generation};
-  if (Number.isFinite(data.best.fitness)) {
-    island.history.push({t, score: data.best.fitness});
+  const best = data.best.fitness;
+  if (Number.isFinite(best)) {
+    island.smooth =
+      island.smooth === undefined
+        ? best
+        : island.smooth + (best - island.smooth) * SMOOTHING;
+    island.history.push({t, score: island.smooth});
+    if (island.smooth > island.record + BETTER) {
+      island.record = island.smooth;
+      island.recordAt = data.generation;
+    }
   }
   if (island.history.length > 1500) {
-    island.history = island.history.filter((_, k) => k % 2 === 0);
+    island.history = island.history.filter(
+      (p, k) => k % 2 === 0 || p.score === null,
+    );
+  }
+  const leader = Math.max(...islands.map((s) => s.smooth ?? -Infinity));
+  if (
+    data.generation - island.recordAt > STALE &&
+    island.smooth < leader &&
+    islands.length > 1
+  ) {
+    replace(island);
   }
 };
 
@@ -187,15 +282,14 @@ const speedup = () => {
 
 // ---------- The guest lane ----------
 
-// A creature shared by link races in a lane of its own. Its score is measured
-// here, so the replay matches it in this browser.
+// A creature shared by link joins the chase too.
 const guestColor = new THREE.Color('#59636e');
 const makeGuest = (genome, name, note) => ({
   key: 'guest',
   name,
   note,
   color: guestColor,
-  champion: {genome, fitness: evaluate(RAPIER, terrain, genome).fitness},
+  champion: {genome},
 });
 
 let shared;
@@ -300,17 +394,12 @@ const groundMaterial = new THREE.MeshStandardMaterial({
   roughness: 0.95,
 });
 
-// The course the runners are drawn on: the scoring strip's ground, which
-// repeats sideways, continued across every lane. Each runner is replayed in
-// a world of its own and drawn some whole number of periods over, so the
-// ground under it here is exactly the ground under it there. The outer edges
-// fade to flat the same way the strip's do.
+// The field the runners are drawn on, exactly the ground they walk on.
 const HOLLOW = new THREE.Color('#7e9e62');
 const CREST = new THREE.Color('#fbf3d0');
-const courseMesh = (zLow, zHigh) => {
-  const {x0, x1, cell} = TERRAIN;
-  const nx = Math.round((x1 - x0) / cell);
-  const nz = Math.round((zHigh - zLow) / cell);
+const fieldMesh = () => {
+  const {x0, z0, cell} = TERRAIN;
+  const {nx, nz, heights} = terrain;
   const positions = new Float32Array((nx + 1) * (nz + 1) * 3);
   const uvs = new Float32Array((nx + 1) * (nz + 1) * 2);
   // Hollows darker and greener, crests paler, so bumps read at a glance even
@@ -321,12 +410,11 @@ const courseMesh = (zLow, zHigh) => {
     for (let j = 0; j <= nz; j++) {
       const k = i * (nz + 1) + j;
       const x = x0 + i * cell;
-      const z = zLow + j * cell;
-      const edge = Math.min(1, Math.max(0, Math.min(z - zLow, zHigh - z)));
-      const h = terrain.at(x, z) * edge;
+      const z = z0 + j * cell;
+      const h = heights[k];
       positions.set([x, h, z], k * 3);
       uvs.set([x / 2, z / 2], k * 2);
-      color.lerpColors(HOLLOW, CREST, THREE.MathUtils.clamp(0.5 + h * 2, 0, 1));
+      color.lerpColors(HOLLOW, CREST, THREE.MathUtils.clamp(0.5 + h * 3, 0, 1));
       colors.set([color.r, color.g, color.b], k * 3);
     }
   }
@@ -351,17 +439,18 @@ const courseMesh = (zLow, zHigh) => {
   mesh.receiveShadow = true;
   return mesh;
 };
+scene.add(fieldMesh());
 
-// Flat ground all around the course.
+// Flat ground all around the field.
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(600, 600),
   new THREE.MeshStandardMaterial({
     map: checker.clone(),
     color: '#c9dcb4',
     roughness: 0.95,
-    // Drawn first and leaving no depth behind, so the course always covers
-    // it. Where the course's bumps fade into the flat, the two surfaces
-    // were millimeters apart and flickered as they fought over pixels.
+    // Drawn first and leaving no depth behind, so the field always covers
+    // it. Where the field's bumps fade into the flat, the two surfaces were
+    // millimeters apart and flickered as they fought over pixels.
     depthWrite: false,
   }),
 );
@@ -371,77 +460,69 @@ ground.renderOrder = -1;
 ground.receiveShadow = true;
 scene.add(ground);
 
-const label = (text) => {
+// The ball they chase: a glowing orb with a soft halo, floating a little
+// above the ground, and a shadow-like spot under it so you can tell where it
+// is over the bumps.
+const BALL_HEIGHT = 0.45;
+const ball = new THREE.Group();
+ball.add(
+  new THREE.Mesh(
+    new THREE.SphereGeometry(0.16, 24, 16),
+    new THREE.MeshStandardMaterial({
+      color: '#ffb02e',
+      emissive: '#ff8a00',
+      emissiveIntensity: 0.9,
+    }),
+  ),
+);
+const halo = (() => {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 64;
+  canvas.width = canvas.height = 64;
   const ctx = canvas.getContext('2d');
-  ctx.font = 'bold 40px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(255,255,255,0.95)';
-  ctx.fillText(text, 64, 32);
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,200,90,0.9)');
+  g.addColorStop(0.4, 'rgba(255,170,60,0.35)');
+  g.addColorStop(1, 'rgba(255,160,40,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({map: texture, depthWrite: false}),
-  );
-  sprite.scale.set(1.2, 0.6, 1);
-  return sprite;
-};
-
-// A line across the course every 5 meters, draped over the bumps.
-const lineMaterial = new THREE.MeshBasicMaterial({
-  color: 'white',
-  transparent: true,
-  opacity: 0.6,
-});
-const distanceLine = (x, zLow, zHigh) => {
-  const width = zHigh - zLow;
-  const line = new THREE.Mesh(
-    new THREE.PlaneGeometry(x ? 0.04 : 0.06, width, 1, Math.ceil(width / 0.1)),
-    lineMaterial,
-  );
-  const position = line.geometry.attributes.position;
-  line.rotation.x = -Math.PI / 2;
-  for (let k = 0; k < position.count; k++) {
-    const z = (zLow + zHigh) / 2 - position.getY(k);
-    const edge = Math.min(1, Math.max(0, Math.min(z - zLow, zHigh - z)));
-    position.setZ(k, terrain.at(x + position.getX(k), z) * edge + 0.012);
-  }
-  line.position.set(x, 0, 0);
-  return line;
-};
-
-// Lane centers sit on whole periods, nearest lane first. Rebuilt only when
-// the number of lanes changes.
-let course;
-const laneZ = (k, count) => (Math.floor((count - 1) / 2) - k) * LANE;
-const buildCourse = (count) => {
-  if (course?.count === count) return;
-  if (course) {
-    scene.remove(course.group);
-    course.group.traverse((o) => o.geometry?.dispose());
-  }
-  // Each runner's own strip reaches this far to either side of it.
-  const reach = TERRAIN.z1;
-  const zHigh = laneZ(0, count) + reach;
-  const zLow = laneZ(count - 1, count) - reach;
-  const group = new THREE.Group();
-  group.add(courseMesh(zLow, zHigh));
-  const near = laneZ(0, count) + LANE / 2;
-  const far = laneZ(count - 1, count) - LANE / 2;
-  for (let x = 0; x < TERRAIN.x1 - 1; x += 5) {
-    group.add(distanceLine(x, far - 1, near + 1));
-  }
-  // Distance signs beyond the far lane, where they don't hide anyone.
-  for (let x = 5; x < TERRAIN.x1 - 1; x += 5) {
-    const sign = label(`${x} m`);
-    sign.position.set(x, 0.5 + terrain.at(x, far - 1.5), far - 1.5);
-    group.add(sign);
-  }
-  scene.add(group);
-  course = {count, group, near, far};
+  return texture;
+})();
+const glow = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: halo,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  }),
+);
+glow.scale.setScalar(1.1);
+ball.add(glow);
+// Bigger than the ball, so it's easy to grab.
+const ballHandle = new THREE.Mesh(
+  new THREE.SphereGeometry(0.6, 12, 8),
+  new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  }),
+);
+ball.add(ballHandle);
+const spot = new THREE.Mesh(
+  new THREE.CircleGeometry(0.35, 24),
+  new THREE.MeshBasicMaterial({
+    color: '#ffb347',
+    transparent: true,
+    opacity: 0.35,
+    depthWrite: false,
+  }),
+);
+spot.rotation.x = -Math.PI / 2;
+scene.add(ball, spot);
+const placeBall = ({x, z}) => {
+  const y = terrain.at(x, z);
+  ball.position.set(x, y + BALL_HEIGHT, z);
+  spot.position.set(x, y + 0.02, z);
 };
 
 // One group per rigid body, holding a mesh for each of its parts, posed
@@ -486,12 +567,13 @@ const creatureMeshes = (creature, color) => {
   return {groups, meshes};
 };
 
-// ---------- The live race ----------
+// ---------- The live chase ----------
 
-// Each island's current champion, and the guest, walks in its own lane in
-// real time. Each runner has a world of its own, built just like the one it
-// was scored in, so the race is an exact replay: unless someone shoves it, a
-// runner ends the race with exactly the score it was picked for.
+// Each island's current champion, and the guest, chase the same ball across
+// the field in real time, starting in a ring around it as far away as in
+// their tries. Each runner has a world of its own, so they never bump into
+// each other. The ball wanders a path none of them has seen before, and you
+// can drag it to lead them around.
 let race;
 let selected; // key of the runner being inspected: an island's index or 'guest'
 let guest;
@@ -514,15 +596,24 @@ const startRace = () => {
     ...islands.filter((s) => s.champion),
     ...(guest ? [guest] : []),
   ];
-  buildCourse(Math.max(1, entrants.length));
+  const target = new Target((Math.random() * 2 ** 31) | 0);
+  target.x = target.z = 0;
+  placeBall(target);
   const group = new THREE.Group();
+  const turn = Math.random() * Math.PI * 2;
   const runners = entrants.map((entrant, k) => {
+    const angle = turn + (k / entrants.length) * Math.PI * 2;
+    const at = {
+      x: Math.cos(angle) * START_RING,
+      z: Math.sin(angle) * START_RING,
+    };
     const world = createWorld(RAPIER, terrain);
     const creature = new Creature(
       RAPIER,
       world,
       entrant.champion.genome,
       terrain,
+      {at, target, facing: angle + Math.PI},
     );
     creature.sense(); // so the brain view has something to show at once
     const runner = {
@@ -530,7 +621,6 @@ const startRace = () => {
       world,
       creature,
       champion: entrant.champion,
-      offset: new THREE.Vector3(0, 0, laneZ(k, entrants.length)),
       shoved: false,
     };
     Object.assign(runner, creatureMeshes(creature, entrant.color));
@@ -539,7 +629,7 @@ const startRace = () => {
     return runner;
   });
   scene.add(group);
-  race = {runners, group, time: 0};
+  race = {runners, group, target, time: 0};
   if (!runners.some((r) => r.entrant.key === selected)) selected = undefined;
   buildRows();
   select(selected, true);
@@ -552,12 +642,18 @@ const stepRace = () => {
     r.creature.act();
     r.world.step();
   }
+  if (drag?.ball) {
+    race.target.x = drag.target.x;
+    race.target.z = drag.target.z;
+  } else {
+    race.target.step();
+  }
   race.time += DT;
   // Early on, restart while more islands finish their first generation.
   const champions = islands.filter((s) => s.champion).length;
   const racing = race.runners.filter((r) => r.entrant !== guest).length;
   const newcomers = (race.time < 3 || !racing) && champions > racing;
-  if (race.time > EPISODE_SECONDS || newcomers) startRace();
+  if (race.time > RACE_SECONDS || newcomers) startRace();
 };
 
 // ---------- Grabbing and inspecting ----------
@@ -589,6 +685,21 @@ renderer.domElement.addEventListener(
   (e) => {
     if (!race || drag) return;
     rayAt(e);
+    // The ball first: it slides along the ground under the pointer.
+    if (raycaster.intersectObject(ballHandle).length) {
+      controls.enabled = false;
+      drag = {
+        ball: true,
+        target: new THREE.Vector3(race.target.x, 0, race.target.z),
+        plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -BALL_HEIGHT),
+        x: e.clientX,
+        y: e.clientY,
+        pointerId: e.pointerId,
+        moved: false,
+      };
+      renderer.domElement.setPointerCapture(e.pointerId);
+      return;
+    }
     const hit = raycaster.intersectObjects(
       race.runners.flatMap((r) => r.meshes),
     )[0];
@@ -597,11 +708,9 @@ renderer.domElement.addEventListener(
     const {runner, body} = hit.object.userData;
     const rigid = runner.creature.bodies[body];
     const q = new THREE.Quaternion().copy(rigid.rotation());
-    // The grabbed point on the body, in the body's own frame. Runners are
-    // drawn moved over to their lanes, so take that back out first.
+    // The grabbed point on the body, in the body's own frame.
     const local = hit.point
       .clone()
-      .sub(runner.offset)
       .sub(new THREE.Vector3().copy(rigid.translation()))
       .applyQuaternion(q.invert());
     drag = {
@@ -628,11 +737,19 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) drag.moved = true;
   rayAt(e);
   raycaster.ray.intersectPlane(drag.plane, drag.target);
+  if (drag.ball) {
+    // Keep it on the field, where the creatures can follow.
+    const r = Math.hypot(drag.target.x, drag.target.z);
+    const most = TERRAIN.x1 - 6;
+    if (r > most) drag.target.multiplyScalar(most / r);
+  }
 });
 
 const endDrag = (e) => {
   if (!drag || e.pointerId !== drag.pointerId) return;
-  if (!drag.moved) select(drag.runner.entrant.key);
+  if (drag.ball) {
+    // carries on wandering from where it was left
+  } else if (!drag.moved) select(drag.runner.entrant.key);
   else drag.runner.shoved = true;
   drag = undefined;
   grabLine.visible = false;
@@ -642,7 +759,7 @@ renderer.domElement.addEventListener('pointerup', endDrag);
 renderer.domElement.addEventListener('pointercancel', endDrag);
 
 // A spring from the grabbed point to the pointer.
-const pull = ({body, local, target, runner}) => {
+const pull = ({body, local, target}) => {
   const q = new THREE.Quaternion().copy(body.rotation());
   const point = local
     .clone()
@@ -651,13 +768,12 @@ const pull = ({body, local, target, runner}) => {
   const v = body.linvel();
   const force = target
     .clone()
-    .sub(runner.offset)
     .sub(point)
     .multiplyScalar(400)
     .sub(new THREE.Vector3(v.x, v.y, v.z).multiplyScalar(25));
   force.clampLength(0, 500);
   body.applyImpulseAtPoint(force.multiplyScalar(DT), point, true);
-  grabLine.geometry.setFromPoints([point.add(runner.offset), target]);
+  grabLine.geometry.setFromPoints([point, target]);
   grabLine.visible = true;
 };
 
@@ -666,7 +782,7 @@ const pull = ({body, local, target, runner}) => {
 const select = (key, keep) => {
   selected = keep || selected !== key ? key : undefined;
   $('#brain').hidden = selected === undefined;
-  // The others fade, since runners stray into each other's lanes.
+  // The others fade, since runners crowd around the ball.
   for (const r of race?.runners ?? []) {
     const faded = selected !== undefined && r.entrant.key !== selected;
     for (const mesh of r.meshes) {
@@ -716,72 +832,59 @@ $('#share').addEventListener('click', async () => {
 
 // ---------- Camera ----------
 
-// Like a race on TV: the camera keeps the leading pack in view from the side,
-// pulling back as they spread out, or stays close on the one you picked. You
-// can still orbit and zoom; your zoom is kept as a factor on top.
+// Like a chase on TV: the camera keeps the ball and the pack around it in
+// view, pulling back as they spread out, or stays close on the one you
+// picked. You can still orbit and zoom; your zoom is kept as a factor on top.
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.47;
 controls.minDistance = 0.8;
 controls.maxDistance = 80;
-controls.target.set(1, 0.3, 0);
-camera.position.set(-2, 5, 10);
+controls.target.set(0, 0.3, 0);
+camera.position.set(-4, 7, 9);
 let zoom = 1; // the viewer's own zoom, relative to the automatic framing
 let framedDistance;
-const focus = new THREE.Vector3(1, 0.3, 0);
+const focus = new THREE.Vector3(0, 0.3, 0);
 const tmp = new THREE.Vector3();
+const PACK = 8; // m from the ball; runners farther behind drop out of shot
 
 const updateView = () => {
   for (const r of race.runners) {
     r.creature.bodies.forEach((body, k) => {
-      r.groups[k].position.copy(body.translation()).add(r.offset);
+      r.groups[k].position.copy(body.translation());
       r.groups[k].quaternion.copy(body.rotation());
     });
   }
-  // What to frame: the chosen runner, or the islands' pack from its leader
-  // back to 8m behind it (stragglers further back drop out of shot), across
-  // all lanes. The guest is left out, since it may soon walk out of sight.
-  const pack = race.runners.filter((r) => r.entrant !== guest);
-  const xs = (pack.length ? pack : race.runners).map(
-    (r) => r.creature.center().x,
-  );
-  const front = Math.max(...xs);
+  const {target} = race;
+  placeBall(target);
+  // What to frame: the chosen runner, or the ball and everyone near it.
   const followed = race.runners.find((r) => r.entrant.key === selected);
-  let x0, x1, z0, z1, y;
-  if (followed) {
-    const p = tmp.copy(followed.creature.center());
-    p.add(followed.offset);
-    [x0, x1, z0, z1, y] = [
-      p.x - 1.5,
-      p.x + 1.5,
-      p.z - 1.5,
-      p.z + 1.5,
-      p.y * 0.5,
-    ];
-  } else {
-    const near = xs.filter((x) => x > front - 8);
-    x0 = Math.min(...near, 0) - 0.5;
-    x1 = Math.max(...near, 1) + 0.5;
-    if (x0 < x1 - 8.5) x0 = x1 - 8.5;
-    z0 = course.far;
-    z1 = course.near;
-    y = 0.3;
+  const points = followed
+    ? [followed.creature.center()]
+    : [
+        {x: target.x, y: 0.3, z: target.z},
+        ...race.runners
+          .map((r) => r.creature.center())
+          .filter((c) => Math.hypot(c.x - target.x, c.z - target.z) < PACK),
+      ];
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  for (const p of points) {
+    x0 = Math.min(x0, p.x);
+    x1 = Math.max(x1, p.x);
+    z0 = Math.min(z0, p.z);
+    z1 = Math.max(z1, p.z);
   }
+  const y = followed ? points[0].y * 0.5 : 0.3;
   focus.lerp(tmp.set((x0 + x1) / 2, y, (z0 + z1) / 2), 0.05);
-  // Far enough back that the stretch of course fits across the screen and
-  // the lanes fit from nearest to farthest.
-  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const elevation = Math.asin(
-    THREE.MathUtils.clamp(
-      (camera.position.y - controls.target.y) /
-        camera.position.distanceTo(controls.target),
-      0.1,
-      1,
-    ),
-  );
-  const fitX = (x1 - x0) / 2 / (tanV * camera.aspect);
-  const fitZ = (((z1 - z0) / 2) * Math.sin(elevation)) / tanV + (z1 - z0) / 2;
-  const wanted = Math.max(followed ? 4 : 5, fitX, fitZ) * 1.05;
+  // Far enough back that a circle around them all fits on screen, whichever
+  // way the viewer has turned the camera.
+  const radius = Math.hypot(x1 - x0, z1 - z0) / 2 + 1;
+  const halfV = THREE.MathUtils.degToRad(camera.fov / 2);
+  const half = Math.min(halfV, Math.atan(Math.tan(halfV) * camera.aspect));
+  const wanted = Math.max(followed ? 4 : 6, radius / Math.sin(half));
   framedDistance =
     framedDistance === undefined
       ? wanted
@@ -877,21 +980,23 @@ const updatePanels = () => {
   for (const r of race.runners) {
     const {champion, entrant} = r;
     const {broken} = r.creature;
-    const now = r.creature.distance().toFixed(1);
-    // Only a shared creature can have scored nothing, and it says why. A
-    // shove adds energy, which can set off the physics guard.
-    r.row.querySelector('.now').textContent = !Number.isFinite(champion.fitness)
-      ? `${now} m, scores nothing${broken && !r.shoved ? `: ${broken}` : ''}`
-      : `${now} / ${champion.fitness.toFixed(1)} m` +
-        (r.shoved ? ' shoved' : broken ? ' broke' : '');
+    // A shove adds energy, which can set off the physics guard.
+    const status = r.shoved ? ', shoved' : broken ? ', broke' : '';
+    r.row.querySelector('.now').textContent =
+      `${r.creature.away().toFixed(1)} m${status}`;
     r.row.querySelector('.best').textContent =
-      `${entrant === guest ? `${entrant.name}: ` : ''}${describe(champion.genome)}`;
+      entrant === guest
+        ? `${entrant.name}: ${describe(champion.genome)}`
+        : `${describe(champion.genome)} · avg ${(-champion.fitness).toFixed(1)} m`;
     r.row.classList.toggle('selected', entrant.key === selected);
   }
   const waiting = islands.filter((s) => !s.champion).length;
-  $('#waiting').textContent = waiting
-    ? `Islands are trying out their first ${islands.length * 48} random creatures…`
-    : '';
+  $('#waiting').textContent =
+    t - news.t < 60
+      ? news.text
+      : waiting === islands.length
+        ? `Islands are trying out their first ${islands.length * 48} random creatures…`
+        : '';
   drawChart($('#chart'), islands, t);
 
   const runner = race.runners.find((r) => r.entrant.key === selected);
@@ -904,15 +1009,15 @@ const updatePanels = () => {
         : `${entrant.name}'s champion, generation ${champion.generation}`;
     $('#brain .facts').textContent =
       `${describe(champion.genome)} · ${mass.toFixed(1)} kg · ` +
-      `clock ${clockHz.toFixed(1)} Hz · moved ${creature.distance().toFixed(1)} m`;
+      `clock ${clockHz.toFixed(1)} Hz · ${creature.away().toFixed(1)} m from the ball`;
     $('#brain .dot').style.background = entrant.color.getStyle();
   }
 };
 setInterval(updatePanels, 250);
 $('#score-note').textContent =
-  `Score = how far its center of mass moves forward in ${EPISODE_SECONDS} s, however it gets there. ` +
-  `Each race replays its runners exactly, on the very ground they were scored on, ` +
-  `so “3.1 / 9.4 m” is 3.1 m so far of the 9.4 m it will finish with, unless someone shoves it. ` +
+  `Each row shows how far that runner is from the ball right now, its body, and the score that made it its island's champion: ` +
+  `how far it kept from the ball on average, over ${TRIALS} tries of 15 s on paths it had never seen, with the ball walking at ${TARGET_SPEED} m/s. ` +
+  `Every generation gets new paths, so nobody can memorize them. The chart shows each island's score, smoothed, closer at the top; a break is an island whose species died out and was replaced. ` +
   `A creature that does something no real body could, like a joint coming apart, scores nothing.`;
 $('#about').open = innerWidth >= 600;
 

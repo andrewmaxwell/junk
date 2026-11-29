@@ -12,10 +12,11 @@ import {makeRandom} from './random.js';
 import {
   PARENTS,
   nextGeneration,
+  pathSeeds,
   randomPopulation,
   scorePopulation,
 } from './evolve.js';
-import {check} from './genome.js';
+import {changeShape, check} from './genome.js';
 
 // Listen before RAPIER finishes loading so no message is missed.
 const start = new Promise((resolve) => {
@@ -25,7 +26,7 @@ const start = new Promise((resolve) => {
 });
 
 await RAPIER.init();
-const {island, seed, parents, ...saved} = await start;
+const {island, seed, parents, colonists, ...saved} = await start;
 const random = makeRandom(seed);
 
 // Carry on from saved parents that are still whole, buildable genomes, or
@@ -39,6 +40,19 @@ const usable = (parents ?? []).filter(({genome}) => {
     return false;
   }
 });
+// Colonists from another island each get a new body part or a reshaped one,
+// so the new island starts out its own species.
+if (colonists) {
+  for (const entry of usable) {
+    for (let tries = 0; tries < 20; tries++) {
+      const genome = changeShape(structuredClone(entry.genome), random);
+      if (!bodyProblem(RAPIER, genome)) {
+        entry.genome = genome;
+        break;
+      }
+    }
+  }
+}
 let generation = usable.length ? saved.generation + 1 : 0;
 let population = usable.length
   ? nextGeneration(
@@ -50,7 +64,6 @@ let population = usable.length
       random,
     )
   : randomPopulation(RAPIER, random);
-let known; // last generation's scores, so elites aren't run again
 
 // Everyone walks the same ground.
 const terrain = makeTerrain();
@@ -61,9 +74,8 @@ for (;;) {
     RAPIER,
     terrain,
     population,
-    known,
+    pathSeeds(random),
   );
-  known = new Map(scored.map((s) => [s.genome, s.fitness]));
 
   const ranked = [...scored].sort((a, b) => b.fitness - a.fitness);
   postMessage({

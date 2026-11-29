@@ -10,6 +10,10 @@ const BODY_SENSES = [
   {group: 'tilt', names: ['down (forward)', 'down (up)', 'down (sideways)']},
   {group: 'speed', names: ['speed forward', 'speed up', 'speed sideways']},
   {group: 'spin', names: ['roll', 'yaw', 'pitch']},
+  {
+    group: 'ball',
+    names: ['ball ahead', 'ball above', 'ball sideways', 'ball distance'],
+  },
   {group: 'clock', names: ['clock sin', 'clock cos']},
   {group: 'constant', names: ['constant']},
 ];
