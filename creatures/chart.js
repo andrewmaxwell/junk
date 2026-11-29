@@ -1,11 +1,12 @@
 // Each island's smoothed score over time: how far its champions keep from
 // the ball, closest at the top. A null score breaks the line, where an
-// island's species died out.
+// island's species died out. A dashed line marks what a creature that never
+// moves would score, the bar chasing has to beat.
 
 const formatTime = (s) =>
   `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-export const drawChart = (canvas, islands, now) => {
+export const drawChart = (canvas, islands, now, still) => {
   const dpr = devicePixelRatio || 1;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -24,7 +25,7 @@ export const drawChart = (canvas, islands, now) => {
   const duration = Math.max(60, now);
   // Scores are negative distances; the chart runs from 0 m at the top to
   // the farthest at the bottom.
-  let farthest = 4;
+  let farthest = Math.max(4, still);
   for (const island of islands) {
     for (const p of island.history) {
       if (p.score !== null) farthest = Math.max(farthest, -p.score);
@@ -54,6 +55,15 @@ export const drawChart = (canvas, islands, now) => {
   ctx.textAlign = 'right';
   ctx.fillText(formatTime(duration), right, height - 2);
 
+  ctx.save();
+  ctx.setLineDash([3, 3]);
+  ctx.strokeStyle = 'rgba(30,45,60,0.45)';
+  ctx.beginPath();
+  ctx.moveTo(left, y(-still));
+  ctx.lineTo(right, y(-still));
+  ctx.stroke();
+  ctx.restore();
+
   ctx.lineWidth = 1.5;
   for (const island of islands) {
     ctx.strokeStyle = island.color.getStyle();
@@ -68,4 +78,14 @@ export const drawChart = (canvas, islands, now) => {
     }
     ctx.stroke();
   }
+
+  // Labeled last, with a halo, so the lines don't hide it.
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.strokeText('standing still', right, y(-still) - 1);
+  ctx.fillStyle = '#5b6b78';
+  ctx.fillText('standing still', right, y(-still) - 1);
 };

@@ -2,7 +2,7 @@ Creatures - 2026 - Strange creatures evolve their bodies and tiny brains from sc
 
 A glowing ball wanders across a hilly field, and creatures chase it. Every visit starts from random bodies and brains: piles of boxes, balls, capsules and cylinders hinged together any which way, mostly flopping and toppling. Over the next minutes and hours each island finds its own way to keep up, and since each starts from a different random body, they get there differently: inchworms, lurching ball clusters, tumbling stick bundles that learn to turn.
 
-Drag the ball to lead them around. Tap a creature (or its row) to follow it and watch its brain think. Drag a creature to shove it and see whether it recovers. Drag empty space to look around; scroll or pinch to zoom. **Share** in the brain panel makes a link that brings that exact creature back as a grey runner, for anyone. Progress is saved in your browser, so a reload carries on where it left off, unless the simulation itself has changed since, which starts over on its own; **Start over** clears it.
+Drag the ball to lead them around. Tap a creature (or its row) to follow it and watch its brain think, and press **Ancestors** to race it against its own island's earlier champions and see what it learned. Drag a creature to shove it and see whether it recovers. Drag empty space to look around; scroll or pinch to zoom. **Share** in the brain panel makes a link that brings that exact creature back as a grey runner, for anyone. Progress is saved in your browser, so a reload carries on where it left off, unless the simulation itself has changed since, which starts over on its own; **Start over** clears it.
 
 ## How it works
 
@@ -24,9 +24,11 @@ A creature's score is negative distance in meters, shown as its average distance
 
 The field is 80 m square and never changes: flat in the middle, where creatures start, with rolling hills and shorter, choppier bumps on them everywhere else, up to about 16 cm.
 
-The chart shows each island's score over time, smoothed, closest at the top.
+The chart shows each island's score over time, smoothed, closest at the top. The dashed line is what a creature that never moves would score (about 6.6 m, averaged over 900 paths): below it, a species does worse than standing still, which most do for their first few dozen generations.
 
-The live chase puts every island's champion, and any shared creature, in a ring 3 m around the ball, facing it, and lets the ball wander a new path for 30 seconds, twice as long as their tries. Each runner has a physics world of its own, so they pass through each other. A row shows how far its runner is from the ball right now and the average it scored in training. A creature you shove is marked as shoved.
+Each island keeps its champion from generations 0, 10, 25, 50, 100, 200, 400 and so on, doubling, and saves them with its progress. **Ancestors** races the current champion against them on a fresh path, oldest palest. A species that dies out takes its ancestors with it.
+
+The live chase puts every island's champion, and any shared creature, in a ring 3 m around the ball, facing it, and lets the ball wander a new path for 30 seconds, twice as long as their tries. Each runner has a physics world of its own, so they pass through each other. A row shows how far its runner is from the ball right now and the average it scored in training. A creature you shove is marked as shoved. The camera keeps the ball and everyone within 8 m of it in view, and always the closest runner, so early on, when they all fall far behind, there's still someone to watch.
 
 Shared links carry the creature's genes exactly, as deflated JSON in the part of the URL after the `#`, which never reaches a server. They're about 10,000 characters. Rounded genes wouldn't do: a gait is chaotic enough that a creature a millionth off can fall where the original walked. 
 

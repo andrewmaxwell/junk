@@ -17,6 +17,7 @@ import {
   createWorld,
   evaluate,
   makeTerrain,
+  standingStill,
 } from './sim.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -49,6 +50,8 @@ try {
 }
 
 const terrain = makeTerrain();
+// What a creature that never moves would score, about 6.6 m: the bar to beat.
+const STILL = standingStill();
 
 // ---------- Evolution, in workers ----------
 
@@ -100,6 +103,7 @@ const saveProgress = () => {
             record,
             recordAt,
             species,
+            ancestors,
           }) => ({
             generation,
             history,
@@ -108,6 +112,7 @@ const saveProgress = () => {
             record,
             recordAt,
             species,
+            ancestors,
           }),
         ),
       }),
@@ -169,6 +174,7 @@ const startEvolution = (saved) => {
       record: -Infinity, // best smoothed score this species has reached
       recordAt: 0, // generation it got there
       species: 1, // how many species have lived here
+      ancestors: [], // [{genome, fitness, generation}], see keepAncestor
     };
     // Pick up where a saved island left off, champion and all, so the race
     // has its runners at once.
@@ -191,6 +197,14 @@ const startEvolution = (saved) => {
           record: record ?? -Infinity,
           recordAt: recordAt ?? generation,
           species: before.species ?? 1,
+          ancestors: (before.ancestors ?? []).filter((a) => {
+            try {
+              check(a.genome);
+              return true;
+            } catch {
+              return false;
+            }
+          }),
         });
       } catch {
         island.champion = undefined;
@@ -221,7 +235,9 @@ const replace = (island) => {
     record: -Infinity,
     recordAt: 0,
     species: island.species + 1,
+    ancestors: [],
   });
+  if (lineage === island.key) lineage = undefined;
   island.history.push({t: elapsed(), score: null});
   launch(island, {
     parents: source && structuredClone(source.parents),
@@ -237,6 +253,28 @@ const replace = (island) => {
   };
 };
 
+// Each island keeps its champion from generations 0, 10, 25, 50, 100, 200,
+// 400 and so on, doubling, so its current champion can race its own
+// ancestors and you can see what it learned. A new species starts over.
+const nextMilestone = (generation) => {
+  if (generation === undefined) return 0;
+  if (generation < 10) return 10;
+  if (generation < 25) return 25;
+  let m = 50;
+  while (m <= generation) m *= 2;
+  return m;
+};
+const keepAncestor = (island, best, generation) => {
+  const last = island.ancestors.at(-1)?.generation;
+  if (generation >= nextMilestone(last) && Number.isFinite(best.fitness)) {
+    island.ancestors.push({
+      genome: best.genome,
+      fitness: best.fitness,
+      generation,
+    });
+  }
+};
+
 const onGeneration = (island, data) => {
   const t = elapsed();
   island.generation = data.generation;
@@ -244,6 +282,7 @@ const onGeneration = (island, data) => {
   evaluationLog.push({t, simulated: data.simulated});
 
   island.champion = {...data.best, generation: data.generation};
+  keepAncestor(island, data.best, data.generation);
   const best = data.best.fitness;
   if (Number.isFinite(best)) {
     island.smooth =
@@ -306,7 +345,10 @@ const readLink = async () => {
 await readLink();
 addEventListener('hashchange', async () => {
   await readLink();
-  if (shared) selected = 'guest';
+  if (shared) {
+    selected = 'guest';
+    lineage = undefined;
+  }
   startRace();
 });
 
@@ -577,6 +619,28 @@ const creatureMeshes = (creature, color) => {
 let race;
 let selected; // key of the runner being inspected: an island's index or 'guest'
 let guest;
+// An island whose champion is racing its own ancestors instead of the other
+// islands, or undefined for the usual chase.
+let lineage;
+
+// The island's champion and its kept ancestors, oldest palest.
+const lineageEntrants = (island) => {
+  const {champion} = island;
+  const older = island.ancestors.filter(
+    (a) => a.generation < champion.generation,
+  );
+  const pale = new THREE.Color('#e4e8ea');
+  return [
+    ...older.map((a, k) => ({
+      key: `${island.key}@${a.generation}`,
+      name: `${island.name}, generation ${a.generation}`,
+      ancestor: true,
+      color: island.color.clone().lerp(pale, 0.8 * (1 - k / older.length)),
+      champion: a,
+    })),
+    island,
+  ];
+};
 
 const startRace = () => {
   if (race) {
@@ -592,10 +656,11 @@ const startRace = () => {
   grabLine.visible = false;
   controls.enabled = true;
   guest = shared;
-  const entrants = [
-    ...islands.filter((s) => s.champion),
-    ...(guest ? [guest] : []),
-  ];
+  const lineageIsland = islands.find((s) => s.key === lineage && s.champion);
+  if (!lineageIsland) lineage = undefined;
+  const entrants = lineageIsland
+    ? lineageEntrants(lineageIsland)
+    : [...islands.filter((s) => s.champion), ...(guest ? [guest] : [])];
   const target = new Target((Math.random() * 2 ** 31) | 0);
   target.x = target.z = 0;
   placeBall(target);
@@ -629,7 +694,7 @@ const startRace = () => {
     return runner;
   });
   scene.add(group);
-  race = {runners, group, target, time: 0};
+  race = {runners, group, target, time: 0, lineage};
   if (!runners.some((r) => r.entrant.key === selected)) selected = undefined;
   buildRows();
   select(selected, true);
@@ -652,7 +717,10 @@ const stepRace = () => {
   // Early on, restart while more islands finish their first generation.
   const champions = islands.filter((s) => s.champion).length;
   const racing = race.runners.filter((r) => r.entrant !== guest).length;
-  const newcomers = (race.time < 3 || !racing) && champions > racing;
+  const newcomers =
+    race.lineage === undefined &&
+    (race.time < 3 || !racing) &&
+    champions > racing;
   if (race.time > RACE_SECONDS || newcomers) startRace();
 };
 
@@ -799,6 +867,18 @@ const select = (key, keep) => {
 };
 $('#brain .close').addEventListener('click', () => select(selected));
 
+// Race the selected island's champion against its own ancestors, or go back
+// to the usual chase.
+$('#ancestors').addEventListener('click', () => {
+  lineage = selected;
+  selected = undefined;
+  startRace();
+});
+$('#all-islands').addEventListener('click', () => {
+  lineage = undefined;
+  startRace();
+});
+
 const brainCanvas = $('#brain canvas');
 const showNeuron = (e) => {
   const rect = brainCanvas.getBoundingClientRect();
@@ -859,13 +939,16 @@ const updateView = () => {
   placeBall(target);
   // What to frame: the chosen runner, or the ball and everyone near it.
   const followed = race.runners.find((r) => r.entrant.key === selected);
+  // Early on everyone falls far behind, so the closest always stays in shot.
+  const centers = race.runners
+    .map((r) => r.creature.center())
+    .map((c) => ({...c, away: Math.hypot(c.x - target.x, c.z - target.z)}))
+    .sort((a, b) => a.away - b.away);
   const points = followed
     ? [followed.creature.center()]
     : [
         {x: target.x, y: 0.3, z: target.z},
-        ...race.runners
-          .map((r) => r.creature.center())
-          .filter((c) => Math.hypot(c.x - target.x, c.z - target.z) < PACK),
+        ...centers.filter((c, k) => k === 0 || c.away < PACK),
       ];
   let x0 = Infinity;
   let x1 = -Infinity;
@@ -945,6 +1028,7 @@ const updateView = () => {
 
 $('#restart').addEventListener('click', () => {
   selected = undefined;
+  lineage = undefined;
   try {
     localStorage.removeItem(SAVE_KEY);
   } catch {
@@ -977,13 +1061,20 @@ const updatePanels = () => {
   $('#stats').textContent =
     `Generation ${generation}` +
     (evaluationLog.length ? `  ·  ${Math.round(speedup())}× real time` : '');
+  const lineageIsland = islands.find((s) => s.key === race.lineage);
+  $('#lineage-bar').hidden = !lineageIsland;
+  if (lineageIsland) {
+    $('#lineage-bar .text').textContent =
+      `${lineageIsland.name}'s champion racing its ancestors`;
+  }
   for (const r of race.runners) {
     const {champion, entrant} = r;
     const {broken} = r.creature;
     // A shove adds energy, which can set off the physics guard.
     const status = r.shoved ? ', shoved' : broken ? ', broke' : '';
+    const generation = lineageIsland ? `gen ${champion.generation} · ` : '';
     r.row.querySelector('.now').textContent =
-      `${r.creature.away().toFixed(1)} m${status}`;
+      `${generation}${r.creature.away().toFixed(1)} m${status}`;
     r.row.querySelector('.best').textContent =
       entrant === guest
         ? `${entrant.name}: ${describe(champion.genome)}`
@@ -997,7 +1088,7 @@ const updatePanels = () => {
       : waiting === islands.length
         ? `Islands are trying out their first ${islands.length * 48} random creatures…`
         : '';
-  drawChart($('#chart'), islands, t);
+  drawChart($('#chart'), islands, t, STILL);
 
   const runner = race.runners.find((r) => r.entrant.key === selected);
   if (runner) {
@@ -1006,7 +1097,12 @@ const updatePanels = () => {
     $('#brain .title').textContent =
       entrant === guest
         ? `${entrant.name}, ${entrant.note}`
-        : `${entrant.name}'s champion, generation ${champion.generation}`;
+        : entrant.ancestor
+          ? entrant.name
+          : `${entrant.name}'s champion, from generation ${champion.generation}`;
+    $('#ancestors').hidden =
+      race.lineage !== undefined ||
+      !entrant.ancestors?.some((a) => a.generation < champion.generation);
     $('#brain .facts').textContent =
       `${describe(champion.genome)} · ${mass.toFixed(1)} kg · ` +
       `clock ${clockHz.toFixed(1)} Hz · ${creature.away().toFixed(1)} m from the ball`;
@@ -1015,10 +1111,10 @@ const updatePanels = () => {
 };
 setInterval(updatePanels, 250);
 $('#score-note').textContent =
-  `Each row shows how far that runner is from the ball right now, its body, and the score that made it its island's champion: ` +
-  `how far it kept from the ball on average, over ${TRIALS} tries of 15 s on paths it had never seen, with the ball walking at ${TARGET_SPEED} m/s. ` +
-  `Every generation gets new paths, so nobody can memorize them. The chart shows each island's score, smoothed, closer at the top; a break is an island whose species died out and was replaced. ` +
-  `A creature that does something no real body could, like a joint coming apart, scores nothing.`;
+  `A row shows how far its runner is from the ball now, then its body and the average it kept in training: ` +
+  `${TRIALS} tries of 15 s on new paths, the ball walking at ${TARGET_SPEED} m/s. ` +
+  `On the chart, closer is higher; above the dashed line they beat a creature that never moves (${STILL.toFixed(1)} m), ` +
+  `and a break is a species dying out. Breaking the physics scores nothing.`;
 $('#about').open = innerWidth >= 600;
 
 // ---------- Main loop ----------

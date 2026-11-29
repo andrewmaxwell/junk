@@ -81,6 +81,14 @@
       #rows {
         margin: 6px 0;
       }
+      #lineage-bar {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 6px;
+        font-weight: 600;
+      }
       .row {
         display: flex;
         gap: 8px;
@@ -102,7 +110,7 @@
       }
       .row .now {
         flex: none;
-        width: 118px;
+        min-width: 118px;
         white-space: nowrap;
       }
       .dot {
@@ -231,25 +239,29 @@
         <button id="restart" class="action small">Start over</button>
       </header>
       <div id="stats" class="dim">Loading physics…</div>
+      <div id="lineage-bar" hidden>
+        <span class="text"></span>
+        <button id="all-islands" class="action small">All islands</button>
+      </div>
       <div id="rows"></div>
       <div id="waiting" class="dim note"></div>
       <canvas id="chart"></canvas>
       <details id="about">
         <summary class="dim">How to read this</summary>
         <div class="note dim">
-          Each island evolves its own creatures to chase the glowing ball, and
-          its current champion chases it here.
-          <span id="score-note"></span> A grey runner isn't evolving here:
-          it's a creature someone shared with you.
-          Drag the ball to lead them around. Tap a creature to see its brain,
-          or drag one to shove it. Progress is
-          saved in this browser, so a reload carries on; Start over clears it.
+          Each island evolves its own creatures from random ones, and its
+          champion chases the glowing ball here.
+          <span id="score-note"></span> Drag the ball to lead them, drag a
+          creature to shove it, or tap one to see its brain and race it
+          against its own ancestors. A grey runner was shared with you.
+          Progress is saved in this browser; Start over clears it.
         </div>
       </details>
     </div>
     <div id="brain" class="panel" hidden>
       <header>
         <span class="dot"></span><span class="title"></span>
+        <button id="ancestors" class="action" hidden>Ancestors</button>
         <button id="share" class="action">Share</button>
         <button class="close" aria-label="Close">×</button>
       </header>

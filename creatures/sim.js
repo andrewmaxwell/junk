@@ -783,6 +783,30 @@ export const pathAngles = (seeds) => {
   return seeds.map((_, k) => turn + (k / seeds.length) * Math.PI * 2);
 };
 
+// What a creature that never moves from where it starts would score, on
+// average over many sets of paths: the bar that chasing has to beat.
+export const standingStill = (sets = 300) => {
+  let total = 0;
+  for (let n = 0; n < sets; n++) {
+    const seeds = Array.from(
+      {length: TRIALS},
+      (_, k) => 7919 * (n * TRIALS + k + 1),
+    );
+    const angles = pathAngles(seeds);
+    for (const [k, seed] of seeds.entries()) {
+      const target = new Target(seed, undefined, angles[k]);
+      let sum = 0;
+      for (let step = 1; step <= EPISODE_STEPS; step++) {
+        // Measured at each guard check, before the target moves that step.
+        if (step % GUARD_EVERY === 0) sum += Math.hypot(target.x, target.z);
+        target.step();
+      }
+      total += sum / Math.floor(EPISODE_STEPS / GUARD_EVERY);
+    }
+  }
+  return total / (sets * TRIALS);
+};
+
 // A creature's fitness over a set of target paths: its average score, or
 // -Infinity if it broke the physics on any of them.
 export const evaluate = (RAPIER, terrain, genome, seeds = [1, 2, 3]) => {
