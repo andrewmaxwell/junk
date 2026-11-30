@@ -11,7 +11,7 @@
 /eq/2 PEQ 496.6 -7.25 3.2
 /eq/3 PEQ 2k34 -4.75 5.0
 /eq/4 PEQ 8k43 +0.75 2.2
-/mix OFF  +3.9 ON +0 OFF   -oo
+/mix ON  +3.9 ON +0 OFF   -oo
 /mix/01 ON  -4.3 +0 EQ-> 0
 /mix/02 ON  -2.3
 /mix/03 ON   -oo +0 EQ-> 0

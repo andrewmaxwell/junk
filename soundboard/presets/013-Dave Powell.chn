@@ -11,7 +11,7 @@
 /eq/2 PEQ 632.5 -2.00 2.0
 /eq/3 PEQ 3k55 +2.00 1.4
 /eq/4 HShv 10k02 +2.50 2.0
-/mix OFF  +0.2 ON +0 OFF   -oo
+/mix ON  +0.2 ON +0 OFF   -oo
 /mix/01 ON  -1.8 +0 EQ-> 0
 /mix/02 ON  -6.5
 /mix/03 ON   -oo +0 EQ-> 0

@@ -1,4 +1,4 @@
-#4.0# "2026_11_22" "" %000000000 1                                                                                                
+#4.0# "2026_11_29" "" %000000000 1                                                                                                
 /config/chlink OFF OFF OFF OFF OFF OFF OFF OFF OFF ON ON OFF OFF OFF OFF OFF
 /config/auxlink ON ON ON ON
 /config/fxlink ON ON ON ON
@@ -108,8 +108,8 @@
 /ch/03/dyn/filter OFF 3.0 990.9
 /ch/03/insert OFF POST OFF
 /ch/03/eq ON
-/ch/03/eq/1 VEQ 328.1 -4.50 2.0
-/ch/03/eq/2 PEQ 863.0 -2.50 1.4
+/ch/03/eq/1 VEQ 317.0 -6.75 2.0
+/ch/03/eq/2 PEQ 924.8 -6.00 1.4
 /ch/03/eq/3 PEQ 2k69 +0.25 1.6
 /ch/03/eq/4 HShv 7k60 -0.25  10
 /ch/03/mix OFF  +0.6 ON +0 OFF   -oo
@@ -821,7 +821,7 @@
 /ch/25/mix/02 ON   -oo
 /ch/25/mix/03 ON   -oo +0 EQ-> 0
 /ch/25/mix/04 ON   -oo
-/ch/25/mix/05 ON  -5.5 +0 PRE 0
+/ch/25/mix/05 ON -16.5 +0 PRE 0
 /ch/25/mix/06 OFF   -oo
 /ch/25/mix/07 OFF   -oo +0 PRE 0
 /ch/25/mix/08 ON   -oo
@@ -1990,12 +1990,12 @@
 /headamp/008 +18.0 OFF
 /headamp/009 +24.5 OFF
 /headamp/010 -12.0 OFF
-/headamp/011 +34.0 ON
+/headamp/011 +27.5 ON
 /headamp/012 -12.0 OFF
-/headamp/013 +40.5 ON
+/headamp/013 +32.0 ON
 /headamp/014 +12.0 OFF
 /headamp/015 +3.0 OFF
-/headamp/016 +37.0 OFF
+/headamp/016 +30.0 OFF
 /headamp/017 -12.0 OFF
 /headamp/018 +37.5 ON
 /headamp/019 +37.5 ON

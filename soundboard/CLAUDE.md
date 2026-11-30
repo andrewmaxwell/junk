@@ -49,7 +49,7 @@ Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, 
 
 - **Most channels are muted when the scene loads**, and the operator unmutes whoever is on.
 - **Mute groups change every week** depending on who's playing, so don't preserve them or flag them as problems. **Mute group 6 is the FX:** the FX send buses (13–15) and returns are muted on purpose, and the operator switches them on only during singing.
-- **Every in-use channel sends 0.0 POST to the Aux Mix (bus 5).** The Aux Mix feeds the hallway, the stream and the 2-track USB recording. Crowd Mic (ch 25) is deliberately −5.5 PRE. When copying settings from the board into master, set any Aux Mix send that has drifted back to 0.0.
+- **Every in-use channel sends 0.0 POST to the Aux Mix (bus 5).** The Aux Mix feeds the hallway, the stream and the 2-track USB recording. Crowd Mic (ch 25) is deliberately PRE at −16.5: on 2026-11-29 a drifted +5.0 made it ring and buzz through the Aux Mix (the hallway speakers), and the user lowered it to −16.5 on 2026-11-30. When copying settings from the board into master, set any Aux Mix send that has drifted back to 0.0.
 - **FX send levels set how much effect each source gets:** vocals −15, acoustic instruments −18, drums −18/−24, choir −20. Speech, bass, electric guitar and keys stay dry.
 - **Changes from week to week, so don't copy them into master unless asked:** who's on which vocal channel, faders, monitor sends, mute groups, the bass player's settings.
 - **Things that belong in master:** a mic's EQ when the user has tuned it on the board (they EQ by hand; pull it from the board afterwards), channel layout changes, new instruments, cleanups.
@@ -57,7 +57,7 @@ Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, 
 - **Some jacks are dead, so some inputs have been moved:** Cello comes in on input 31 and Bass on 32 (so ch 31/32 are labelled "DO NOT USE"), and Piano High is on input 14. Inputs 11 and 13 are unused.
 - LP-Guitar is now one mono channel on ch 17, and ch 18 is blank. Djembe is on ch 23.
 - The Aviom personal monitors (P16 outputs, AN-16i on several XLR outs) will be replaced with Behringer P16s, but on 2026-11-02 the user was told to wait a few more weeks: keep the Aviom system working until the user says otherwise. P16 output changes made on the board belong in master.
-- Cello's high shelf is a −4.75 dB cut at 5.57 kHz, which Ryan (the worship leader) and the team set on the board on Sunday 2026-11-01. On 2026-11-02 master's stale +9.5 boost (lowered to +3) overwrote it by mistake. On 2026-11-03 it was restored in master and the Cello preset, and on 2026-11-29 on the board too (scene 13 and preset 038). EQ the team set on the board during a service is deliberate tuning, so ask before overwriting it. Neither piano mic has a low cut: Piano High's was switched off on the board and kept on 2026-11-29. That day the piano gains also went up on the board and into master (Piano Low +34, Piano High +40.5). Violin's low cut is 149 Hz, below its open G (196 Hz).
+- Cello's high shelf is a −4.75 dB cut at 5.57 kHz, which Ryan (the worship leader) and the team set on the board on Sunday 2026-11-01. On 2026-11-02 master's stale +9.5 boost (lowered to +3) overwrote it by mistake. On 2026-11-03 it was restored in master and the Cello preset, and on 2026-11-29 on the board too (scene 13 and preset 038). EQ the team set on the board during a service is deliberate tuning, so ask before overwriting it. Neither piano mic has a low cut: Piano High's was switched off on the board and kept on 2026-11-29. That day the piano gains went up to +34/+40.5, but they fed back as soon as the piano mics were unmuted, so on 2026-11-30 master and the Piano high preset went down to Piano Low +27.5, Piano High +32. The user plans to try different mic placement the next time there's a pianist. Violin's low cut is 149 Hz, below its open G (196 Hz).
 - **Gates on Piano Low/High and Cello are deliberate:** those are condenser mics, and the gates silence room noise between pieces. Their thresholds are about −60 with ~1 s release, so they close only near silence.
 - **The drums are electronic (Roland TD-27KV2):** ch 15 is the kit's drum output and ch 16 its cymbal output, both line level, so they need no low cut or bleed handling.
 - **The subwoofer amp's crossover is in the London DSP**, so bus 8 needs no high cut on the board. Only low sources send to it; Piano High and Cymbals don't.
@@ -66,6 +66,13 @@ Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, 
 - USB card routing block 3 is set to `UIN17-24`, which looks odd, but nobody knows whether it matters. Leave it alone.
 - Unused channels and buses should be fully blank: copy them from an untouched one such as ch 26 or bus 10.
 
+## Wireless mics (Shure SLX-D)
+
+- Five receivers on the LAN, reached only through Shure's apps (their ESTA/ACN protocol; TCP 2202 is closed): SLXD4+ "Pastor" (G57, 10.0.0.195) and four SLXD4D (G58): 10.0.0.158 3 Ryan / 4 White, 10.0.0.156 5 Blue / 6 Red, 10.0.0.197 7Yellow / 8Orange, 10.0.0.180 9Guitar / 10Violin. All on group 1 frequencies.
+- 2026-11-30: firmware updated with Shure Update Utility (SUU) to the Feb 2026 release: SLXD4+ 2.0.25.1 → 2.0.38.9 (Wireless Workbench 7.9 had rejected the old one), SLXD4D 1.1.2.0 → 1.4.7.0. Names and frequencies survived. The user picked the February release over one released that same day. The transmitter firmware is loaded into the receivers but each mic still has to be synced to its receiver to get it.
+- Wireless Workbench and SUU fight over discovery: only one of them sees the receivers at a time, so quit one before using the other. SUU's network interface must be en0. Both apps ignore background clicks, so driving them needs full-screen control.
+- 10.0.0.101/.102 are Epson projectors.
+
 ## Presets
 
 - In the `/load` scope argument, the low 6 bits pick sections: 1 input gain and low cut, 2 config (name, icon, color), 4 gate (probably; untested), 8 compressor, 16 EQ, 32 sends. Whether a preset's stored flags use the same bits is unknown: Sydney's are `%…010100`, yet loading her preset on the board sets the channel name. Most presets have `%0011111100110100`. Keep each preset's flags when rewriting it.
@@ -73,4 +80,4 @@ Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, 
 - "empty" presets fill most unused slots; slot 29 is truly empty (a duplicate Peter was deleted).
 - Ch 7 "Dave" is Dave Powell (preset 013).
 - When master changes a channel, update the matching preset's gain, low cut, gate, compressor, EQ and Aux Mix send to match (names, faders and monitor sends stay per person). Every preset sends 0.0 to the Aux Mix.
-- Unknown how a preset's `/mix` ON/OFF (mute) affects anything; Mark Bass was saved muted like the rest of master.
+- Loading a preset sets the channel's mute and fader from the preset's `/mix` line (seen 2026-11-29: Liberty's muted preset loaded muted). **Singer presets are saved unmuted** (`/mix ON`), so a singer is live as soon as they're loaded; the user decided this on 2026-11-29. The scene itself still loads with channels muted. Mark Bass was saved muted like the rest of master.

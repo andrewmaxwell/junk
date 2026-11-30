@@ -7,11 +7,11 @@
 /dyn ON COMP RMS LIN -25.0 2.5 1 3.00 32 0.40  17 POST 0 100 OFF
 /dyn/filter OFF 3.0 990.9
 /eq ON
-/eq/1 VEQ 328.1 -4.50 2.0
-/eq/2 PEQ 863.0 -2.50 1.4
+/eq/1 VEQ 317.0 -6.75 2.0
+/eq/2 PEQ 924.8 -6.00 1.4
 /eq/3 PEQ 2k69 +0.25 1.6
 /eq/4 HShv 7k60 -0.25  10
-/mix OFF  -5.6 ON +0 OFF   -oo
+/mix ON  -5.6 ON +0 OFF   -oo
 /mix/01 ON  +8.3 +0 EQ-> 0
 /mix/02 ON  +6.5
 /mix/03 ON   -oo +0 EQ-> 0
