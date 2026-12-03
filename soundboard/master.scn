@@ -318,7 +318,7 @@
 /ch/09/mix/11 OFF   -oo +0 POST 0
 /ch/09/mix/12 OFF   -oo
 /ch/09/mix/13 OFF   -oo +0 POST 0
-/ch/09/mix/14 ON -18.0
+/ch/09/mix/14 ON  -8.5
 /ch/09/mix/15 ON   -oo +0 POST 0
 /ch/09/mix/16 OFF   -oo
 /ch/09/grp %00000000 %000010
@@ -350,7 +350,7 @@
 /ch/10/mix/11 OFF   -oo +0 POST 0
 /ch/10/mix/12 OFF   -oo
 /ch/10/mix/13 ON   -oo +0 POST 0
-/ch/10/mix/14 ON -18.0
+/ch/10/mix/14 ON  -8.5
 /ch/10/mix/15 ON   -oo +0 POST 0
 /ch/10/mix/16 OFF   -oo
 /ch/10/grp %00000000 %000000
@@ -382,7 +382,7 @@
 /ch/11/mix/11 OFF   -oo +0 POST 0
 /ch/11/mix/12 OFF   -oo
 /ch/11/mix/13 OFF   -oo +0 POST 0
-/ch/11/mix/14 ON -18.0
+/ch/11/mix/14 ON  -8.5
 /ch/11/mix/15 ON   -oo +0 POST 0
 /ch/11/mix/16 OFF   -oo
 /ch/11/grp %00000000 %000000
@@ -414,7 +414,7 @@
 /ch/12/mix/11 OFF   -oo +100 POST 0
 /ch/12/mix/12 OFF   -oo
 /ch/12/mix/13 ON   -oo +100 POST 0
-/ch/12/mix/14 ON -18.0
+/ch/12/mix/14 ON  -8.5
 /ch/12/mix/15 ON   -oo +100 POST 0
 /ch/12/mix/16 OFF   -oo
 /ch/12/grp %00000000 %000010
@@ -446,7 +446,7 @@
 /ch/13/mix/11 OFF   -oo +0 POST 0
 /ch/13/mix/12 OFF   -oo
 /ch/13/mix/13 ON   -oo +0 POST 0
-/ch/13/mix/14 ON -18.0
+/ch/13/mix/14 ON  -8.5
 /ch/13/mix/15 ON   -oo +0 POST 0
 /ch/13/mix/16 OFF   -oo
 /ch/13/grp %00000000 %000010
@@ -1282,7 +1282,7 @@
 /fxrtn/01/mix/14 ON   -oo
 /fxrtn/01/mix/15 ON   -oo -100 POST 0
 /fxrtn/01/mix/16 OFF   -oo
-/fxrtn/01/grp %00000000 %100000
+/fxrtn/01/grp %00000000 %000000
 /fxrtn/02/config "Vocal FX R" 61 MG
 /fxrtn/02/eq OFF
 /fxrtn/02/eq/1 PEQ 124.7 +0.00 2.0
@@ -1306,7 +1306,7 @@
 /fxrtn/02/mix/14 ON   -oo
 /fxrtn/02/mix/15 ON   -oo +100 POST 0
 /fxrtn/02/mix/16 OFF   -oo
-/fxrtn/02/grp %00000000 %100000
+/fxrtn/02/grp %00000000 %000000
 /fxrtn/03/config "Music FX L" 61 MG
 /fxrtn/03/eq OFF
 /fxrtn/03/eq/1 PEQ 124.7 +0.00 2.0
@@ -1330,7 +1330,7 @@
 /fxrtn/03/mix/14 ON   -oo
 /fxrtn/03/mix/15 ON   -oo +0 POST 0
 /fxrtn/03/mix/16 OFF   -oo
-/fxrtn/03/grp %00000000 %100000
+/fxrtn/03/grp %00000000 %000000
 /fxrtn/04/config "Music FX R" 61 MG
 /fxrtn/04/eq OFF
 /fxrtn/04/eq/1 PEQ 124.7 +0.00 2.0
@@ -1354,7 +1354,7 @@
 /fxrtn/04/mix/14 ON   -oo
 /fxrtn/04/mix/15 ON   -oo +0 POST 0
 /fxrtn/04/mix/16 OFF   -oo
-/fxrtn/04/grp %00000000 %100000
+/fxrtn/04/grp %00000000 %000000
 /fxrtn/05/config "Drum FX L" 61 MG
 /fxrtn/05/eq OFF
 /fxrtn/05/eq/1 PEQ 116.4 -0.25 2.0
@@ -1378,7 +1378,7 @@
 /fxrtn/05/mix/14 ON   -oo
 /fxrtn/05/mix/15 ON   -oo +0 POST 0
 /fxrtn/05/mix/16 OFF   -oo
-/fxrtn/05/grp %00000000 %100000
+/fxrtn/05/grp %00000000 %000000
 /fxrtn/06/config "Drum FX R" 61 MG
 /fxrtn/06/eq OFF
 /fxrtn/06/eq/1 PEQ 116.4 -0.25 2.0
@@ -1402,7 +1402,7 @@
 /fxrtn/06/mix/14 ON   -oo
 /fxrtn/06/mix/15 ON   -oo +0 POST 0
 /fxrtn/06/mix/16 OFF   -oo
-/fxrtn/06/grp %00000000 %100000
+/fxrtn/06/grp %00000000 %000000
 /fxrtn/07/config "" 1 OFF
 /fxrtn/07/eq OFF
 /fxrtn/07/eq/1 PEQ 124.7 +0.00 2.0
@@ -1887,13 +1887,13 @@
 /dca/8/config "" 1 OFF
 /fx/1 PLAT
 /fx/1/source MIX13 MIX13
-/fx/1/par 62 1.56 42 6k50 30 -2.0 60 5k5 1.09 211.44 18 20 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+/fx/1/par 62 1.56 42 6k50 30 -2.0 200 5k5 1.09 211.44 18 20 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 /fx/2 HALL
 /fx/2/source MIX14 MIX14
-/fx/2/par 104 1.57 76 5k74 25 9.5 83 6k0 0.95 30 50 50 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+/fx/2/par 104 1.57 76 5k74 25 0.0 150 6k0 0.95 30 50 50 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 /fx/3 VREV
 /fx/3/source MIX15 MIX15
-/fx/3/par 14 0.8 20 ON FRONT 0.0 60 15k3 0.78 0.53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+/fx/3/par 14 0.8 20 ON FRONT 0.0 150 8k0 0.78 0.53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 /fx/4 VRM
 /fx/4/source MIX16 MIX16
 /fx/4/par 20 2.16 24 30 22 0.0 1.10 0.69 89 10k4 28 34 OFF 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
