@@ -27,5 +27,5 @@
 /mix/13 ON -15.0 +0 POST 0
 /mix/14 OFF   -oo
 /mix/15 OFF   -oo +0 POST 0
-/mix/16 OFF   -oo
+/mix/16 ON -20.0
 /headamp/025 +24.0 OFF

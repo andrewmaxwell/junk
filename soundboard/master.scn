@@ -128,7 +128,7 @@
 /ch/03/mix/13 ON -15.0 +0 POST 0
 /ch/03/mix/14 ON   -oo
 /ch/03/mix/15 ON   -oo +0 POST 0
-/ch/03/mix/16 OFF   -oo
+/ch/03/mix/16 ON -20.0
 /ch/03/grp %00000000 %000001
 /ch/03/automix OFF -12.0
 /ch/04/config "Liberty" 42 WH 4
@@ -160,7 +160,7 @@
 /ch/04/mix/13 ON -15.0 +0 POST 0
 /ch/04/mix/14 OFF   -oo
 /ch/04/mix/15 OFF   -oo +0 POST 0
-/ch/04/mix/16 OFF   -oo
+/ch/04/mix/16 ON -20.0
 /ch/04/grp %00000000 %000001
 /ch/04/automix OFF -12.0
 /ch/05/config "Hannah" 42 BL 5
@@ -192,7 +192,7 @@
 /ch/05/mix/13 ON -15.0 +0 POST 0
 /ch/05/mix/14 OFF   -oo
 /ch/05/mix/15 OFF   -oo +0 POST 0
-/ch/05/mix/16 OFF   -oo
+/ch/05/mix/16 ON -20.0
 /ch/05/grp %00000000 %000001
 /ch/05/automix OFF -12.0
 /ch/06/config "Sarah G" 42 RD 6
@@ -224,7 +224,7 @@
 /ch/06/mix/13 ON -15.0 +0 POST 0
 /ch/06/mix/14 OFF   -oo
 /ch/06/mix/15 OFF   -oo +0 POST 0
-/ch/06/mix/16 OFF   -oo
+/ch/06/mix/16 ON -20.0
 /ch/06/grp %00000000 %000001
 /ch/06/automix OFF -12.0
 /ch/07/config "Dave" 41 YE 7
@@ -256,7 +256,7 @@
 /ch/07/mix/13 ON -15.0 +0 POST 0
 /ch/07/mix/14 ON   -oo
 /ch/07/mix/15 ON   -oo +0 POST 0
-/ch/07/mix/16 OFF   -oo
+/ch/07/mix/16 ON -20.0
 /ch/07/grp %00000000 %000000
 /ch/07/automix OFF -12.0
 /ch/08/config "Orange" 41 YEi 8
@@ -288,7 +288,7 @@
 /ch/08/mix/13 ON -15.0 +0 POST 0
 /ch/08/mix/14 ON   -oo
 /ch/08/mix/15 ON   -oo +0 POST 0
-/ch/08/mix/16 OFF   -oo
+/ch/08/mix/16 ON -20.0
 /ch/08/grp %00000000 %000000
 /ch/08/automix OFF -12.0
 /ch/09/config "Ryan Guitar" 23 CY 9
@@ -1265,7 +1265,7 @@
 /fxrtn/01/eq/2 PEQ 496.6 +0.00 2.0
 /fxrtn/01/eq/3 PEQ 1k97 +0.00 2.0
 /fxrtn/01/eq/4 HShv 10k02 +0.00 2.0
-/fxrtn/01/mix OFF   0.0 ON -100 OFF   -oo
+/fxrtn/01/mix ON   0.0 ON -100 OFF   -oo
 /fxrtn/01/mix/01 ON   -oo -100 POST 0
 /fxrtn/01/mix/02 ON   -oo
 /fxrtn/01/mix/03 ON   -oo -100 POST 0
@@ -1289,7 +1289,7 @@
 /fxrtn/02/eq/2 PEQ 496.6 +0.00 2.0
 /fxrtn/02/eq/3 PEQ 1k97 +0.00 2.0
 /fxrtn/02/eq/4 HShv 10k02 +0.00 2.0
-/fxrtn/02/mix OFF   0.0 ON +100 OFF   -oo
+/fxrtn/02/mix ON   0.0 ON +100 OFF   -oo
 /fxrtn/02/mix/01 ON   -oo +100 POST 0
 /fxrtn/02/mix/02 ON   -oo
 /fxrtn/02/mix/03 ON   -oo +100 POST 0
@@ -1313,7 +1313,7 @@
 /fxrtn/03/eq/2 PEQ 496.6 +0.00 2.0
 /fxrtn/03/eq/3 PEQ 1k97 +0.00 2.0
 /fxrtn/03/eq/4 HShv 10k02 +0.00 2.0
-/fxrtn/03/mix OFF   0.0 ON -100 OFF   -oo
+/fxrtn/03/mix ON   0.0 ON -100 OFF   -oo
 /fxrtn/03/mix/01 ON   -oo +0 POST 0
 /fxrtn/03/mix/02 ON   -oo
 /fxrtn/03/mix/03 ON   -oo +0 POST 0
@@ -1337,7 +1337,7 @@
 /fxrtn/04/eq/2 PEQ 496.6 +0.00 2.0
 /fxrtn/04/eq/3 PEQ 1k97 +0.00 2.0
 /fxrtn/04/eq/4 HShv 10k02 +0.00 2.0
-/fxrtn/04/mix OFF   0.0 ON +100 OFF   -oo
+/fxrtn/04/mix ON   0.0 ON +100 OFF   -oo
 /fxrtn/04/mix/01 ON   -oo +0 POST 0
 /fxrtn/04/mix/02 ON   -oo
 /fxrtn/04/mix/03 ON   -oo +0 POST 0
@@ -1361,7 +1361,7 @@
 /fxrtn/05/eq/2 PEQ 496.6 +0.00 2.0
 /fxrtn/05/eq/3 PEQ 1k97 +0.00 2.0
 /fxrtn/05/eq/4 HShv 4k85 -4.00 2.0
-/fxrtn/05/mix OFF   0.0 ON -100 OFF   -oo
+/fxrtn/05/mix ON   0.0 ON -100 OFF   -oo
 /fxrtn/05/mix/01 ON   -oo +0 POST 0
 /fxrtn/05/mix/02 ON   -oo
 /fxrtn/05/mix/03 ON   -oo +0 POST 0
@@ -1385,7 +1385,7 @@
 /fxrtn/06/eq/2 PEQ 496.6 +0.00 2.0
 /fxrtn/06/eq/3 PEQ 1k97 +0.00 2.0
 /fxrtn/06/eq/4 HShv 4k85 -4.00 2.0
-/fxrtn/06/mix OFF   0.0 ON +100 OFF   -oo
+/fxrtn/06/mix ON   0.0 ON +100 OFF   -oo
 /fxrtn/06/mix/01 ON   -oo +0 POST 0
 /fxrtn/06/mix/02 ON   -oo
 /fxrtn/06/mix/03 ON   -oo +0 POST 0
@@ -1403,18 +1403,18 @@
 /fxrtn/06/mix/15 ON   -oo +0 POST 0
 /fxrtn/06/mix/16 OFF   -oo
 /fxrtn/06/grp %00000000 %000000
-/fxrtn/07/config "" 1 OFF
+/fxrtn/07/config "Vox Delay L" 61 MG
 /fxrtn/07/eq OFF
 /fxrtn/07/eq/1 PEQ 124.7 +0.00 2.0
 /fxrtn/07/eq/2 PEQ 496.6 +0.00 2.0
 /fxrtn/07/eq/3 PEQ 1k97 +0.00 2.0
 /fxrtn/07/eq/4 HShv 10k02 +0.00 2.0
-/fxrtn/07/mix OFF   -oo ON -100 OFF   -oo
+/fxrtn/07/mix ON   0.0 ON -100 OFF   -oo
 /fxrtn/07/mix/01 ON   -oo +0 POST 0
 /fxrtn/07/mix/02 ON   -oo
 /fxrtn/07/mix/03 ON   -oo +0 POST 0
 /fxrtn/07/mix/04 ON   -oo
-/fxrtn/07/mix/05 OFF   -oo +0 POST 0
+/fxrtn/07/mix/05 ON   0.0 -100 POST 0
 /fxrtn/07/mix/06 OFF   -oo
 /fxrtn/07/mix/07 OFF   -oo +0 POST 0
 /fxrtn/07/mix/08 ON   -oo
@@ -1427,18 +1427,18 @@
 /fxrtn/07/mix/15 ON   -oo +0 POST 0
 /fxrtn/07/mix/16 OFF   -oo
 /fxrtn/07/grp %00000000 %000000
-/fxrtn/08/config "" 1 OFF
+/fxrtn/08/config "Vox Delay R" 61 MG
 /fxrtn/08/eq OFF
 /fxrtn/08/eq/1 PEQ 124.7 +0.00 2.0
 /fxrtn/08/eq/2 PEQ 496.6 +0.00 2.0
 /fxrtn/08/eq/3 PEQ 1k97 +0.00 2.0
 /fxrtn/08/eq/4 HShv 10k02 +0.00 2.0
-/fxrtn/08/mix OFF   -oo ON +100 OFF   -oo
+/fxrtn/08/mix ON   0.0 ON +100 OFF   -oo
 /fxrtn/08/mix/01 ON   -oo +0 POST 0
 /fxrtn/08/mix/02 ON   -oo
 /fxrtn/08/mix/03 ON   -oo +0 POST 0
 /fxrtn/08/mix/04 ON   -oo
-/fxrtn/08/mix/05 OFF   -oo +0 POST 0
+/fxrtn/08/mix/05 ON   0.0 +100 POST 0
 /fxrtn/08/mix/06 OFF   -oo
 /fxrtn/08/mix/07 OFF   -oo +0 POST 0
 /fxrtn/08/mix/08 ON   -oo
@@ -1736,7 +1736,7 @@
 /bus/15/mix/05 OFF   -oo +0 POST 0
 /bus/15/mix/06 OFF   -oo
 /bus/15/grp %00000000 %100000
-/bus/16/config "" 1 OFF
+/bus/16/config "Vocal Delay" 61 MG
 /bus/16/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 POST 0 100 OFF
 /bus/16/dyn/filter OFF 3.0 990.9
 /bus/16/insert OFF PRE OFF
@@ -1747,14 +1747,14 @@
 /bus/16/eq/4 PEQ 1k97 +0.00 2.0
 /bus/16/eq/5 PEQ 5k02 +0.00 2.0
 /bus/16/eq/6 HShv 10k02 +0.00 2.0
-/bus/16/mix OFF   -oo OFF +0 OFF   -oo
+/bus/16/mix OFF   0.0 OFF +0 OFF   -oo
 /bus/16/mix/01 OFF   -oo +0 POST 0
 /bus/16/mix/02 OFF   -oo
 /bus/16/mix/03 OFF   -oo +0 POST 0
 /bus/16/mix/04 OFF   -oo
 /bus/16/mix/05 OFF   -oo +0 POST 0
 /bus/16/mix/06 OFF   -oo
-/bus/16/grp %00000000 %000000
+/bus/16/grp %00000000 %100000
 /mtx/01/config "" 1 OFF
 /mtx/01/preamp OFF
 /mtx/01/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 POST 100 OFF
