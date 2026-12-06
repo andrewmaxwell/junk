@@ -110,3 +110,36 @@ These are the things the monitor can't see:
 - Ping loss during the healthy stream, over about 6200 pings each: router 0%, ATEM 0%, Cloudflare 0.02%, YouTube 0.24%, Google DNS 0.27%, first Spectrum hop 3.8%.
 - **A flaw in the monitor:** every 30 seconds, every hop (even the router) shows 2-8 seconds of latency spikes. They line up with the monitor's Wi-Fi check (`system_profiler`), which seems to make the Mac's Wi-Fi scan. That's why the p95 figures are high everywhere. It only affects the Mac's own measurements, not the ATEM. Fix: check Wi-Fi less often, or with a lighter command.
 - Fixed after the service: the monitor now reads Wi-Fi through CoreWLAN (`wifi.swift`, which it compiles at startup), and that doesn't cause a scan. In a test, the router's p95 fell from about 75 ms to 7 ms. Every 5 minutes, and whenever an incident starts, it also logs an `ingest` row: every address `a.rtmp.youtube.com` returns, with a ping to each. A test just after noon, on the church network, returned a mix of servers about 20 ms away and others about 43 ms away.
+
+## 2026-11-29
+
+- The worst Sunday so far. The monitor started at 10:26, after the stream was already up. There were six incidents (cache peaks 12, 5, 12, 12, 27 and 71) and two stream restarts, then it was clean from about 11:00 to 12:04.
+- 10:26-10:33: three small rises to 12 and one to 5, each recovering on its own.
+- 10:42:41: a steady climb to 27. The stream was stopped at 10:43:13 and restarted at 10:44:40.
+- 10:46:29: the ATEM went straight from streaming to idle, with the cache at 3 and no error code. Andrew saw "Error: no data" in YouTube Studio *before* the drop. So while YouTube said it was getting nothing, the ATEM's data was still leaving and being acknowledged. That's the strongest sign yet that the gap is at YouTube's end: its ingest accepting data that never reaches the stream. Restarted at 10:46:53.
+- 10:56:36, 10:57:15 and 10:58:33: three stalls in a row. Each time the cache climbed about 1% per second, and twice the backlog then went out in a burst (28 to 4 in six seconds). The third reached 71 before the stream was restarted at about 10:59:37. The ATEM showed one-second "idle" blips at 10:59:37, 10:59:45 and 11:00:03, and the cache fell fast each time, so each new connection drained it quickly.
+- During every fill, the router, the ATEM, Cloudflare and Google DNS were clean. Over the whole stream, YouTube lost 1.41% of pings, against 0.02% for Cloudflare. That's the biggest gap yet, and the analyzer flagged YouTube as bad in the first incident.
+- Ingest servers: 13-16 addresses per check. Most were about 20 ms away and 1-5 were about 45 ms away. The monitor can't tell which one the ATEM used.
+- The ATEM, read over the network: protocol 8.1.1, video format **1080p24**, service "YouTube" sending to `a.rtmp.youtube.com` (plain RTMP, port 1935), stored bitrates 12 and 20 Mbps. The stream averaged 10.9 Mbps. Quality was still "HyperDeck Low", and that preset has no bitrate in Streaming.xml.
+- The church's Streaming.xml lists YouTube as `rtmps://a.rtmps.youtube.com/live2`, so the ATEM isn't using that entry. The committed `Streaming.xml` adds a "Church 6.8 Mbps" profile under "YouTube RTMP".
+
+### Next Sunday
+
+1. Before the service, check the ATEM's firmware version in ATEM Software Control or ATEM Setup.
+2. Load `Streaming.xml`, then choose "YouTube RTMP", "Primary" and "Church 6.8 Mbps", and enter the stream key again. The monitor should show the server as `a.rtmps.youtube.com` and about 6-7 Mbps.
+3. Start the monitor before the stream does.
+4. If stalls continue on RTMPS, suspect the ATEM itself: firmware, or try YouTube's SRT option. To see the ATEM's own connection, mirror its switch port to the Mac and record the stream's packets during a stall.
+
+## 2026-11-30 (Monday test with the new settings)
+
+- Hannah loaded `Streaming.xml` and ran a private test stream. Over the network the ATEM showed service "YouTube RTMP", server `a.rtmps.youtube.com`, stored bitrates 6.0 and 6.8 Mbps, and encoding about 5.9 Mbps at 1080p24. That confirms the "Church 6.8 Mbps" profile gives 6 Mbps at 24 fps.
+- In the first hour, before the monitor was running, YouTube Studio showed "no data" for a few seconds several times, each recovering on its own. About an hour in, it said "More than one ingestion is using the primary URL". Only the ATEM streams with that key, so most likely the ATEM reconnected while YouTube still held the old connection. That suggests the ATEM reconnects by itself when its connection breaks.
+- The monitor ran from 2:36 to 3:20:21, when Hannah stopped the stream (a later stream, about 8 minutes in when logging began). For those 44 minutes: no state blips, the cache at 3 throughout, and no lost pings to the router or the ATEM. The YouTube ingest the Mac resolved was about 45 ms away.
+- Tentative: on RTMPS at 6 Mbps, a broken connection costs a few seconds of "no data" instead of a cache that fills until someone restarts the stream. Sunday will show whether that holds during a service.
+
+## 2026-12-06
+
+- First Sunday service on the new settings. The ATEM (now at 10.0.0.170, which the monitor found by itself) was already streaming to `a.rtmps.youtube.com` at 6.0/6.8 Mbps when the monitor started at 10:20. It encoded about 6.1 Mbps through the service.
+- One unbroken stream from before 10:20 until it was stopped at 12:07:59. There were no state changes or reconnects, and the cache stayed at 3 the whole time. The monitor logged no incidents, and nobody reported "no data" in YouTube Studio.
+- The network was clean: router p95 under 12 ms, YouTube 0.29% ping loss (Nov 29: 1.41%) and Cloudflare 0.02%. Wi-Fi was -44 to -51 dBm on 5 GHz. The ingest servers ranged from about 17 ms to 55 ms, so YouTube was not sending everything to the far servers as it did on Nov 22.
+- So far RTMPS at 6 Mbps looks like the fix, or at least it hides the stalls. One clean Sunday after three bad ones is encouraging but not proof, so keep running the monitor for a few more weeks.
