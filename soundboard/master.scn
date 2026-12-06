@@ -76,9 +76,9 @@
 /ch/02/dyn/filter OFF 3.0 158.9
 /ch/02/insert OFF POST OFF
 /ch/02/eq ON
-/ch/02/eq/1 PEQ 339.6 -14.2 0.7
-/ch/02/eq/2 PEQ 1k72 -5.25 4.8
-/ch/02/eq/3 VEQ 3k94 -5.00  10
+/ch/02/eq/1 PEQ 339.6 -13.5 0.7
+/ch/02/eq/2 PEQ 1k84 -7.50 3.4
+/ch/02/eq/3 VEQ 3k94 -2.25  10
 /ch/02/eq/4 PEQ 9k68 -0.25 0.6
 /ch/02/mix OFF  +5.3 ON +0 OFF   -oo
 /ch/02/mix/01 OFF   -oo +0 EQ-> 0
@@ -301,8 +301,8 @@
 /ch/09/insert OFF POST OFF
 /ch/09/eq ON
 /ch/09/eq/1 PEQ 232.3 +0.25 0.8
-/ch/09/eq/2 PEQ 532.1 -5.75 1.0
-/ch/09/eq/3 PEQ 6k18 +0.25 0.7
+/ch/09/eq/2 PEQ 532.1 -6.75 1.0
+/ch/09/eq/3 PEQ 6k39 +2.25 0.5
 /ch/09/eq/4 PEQ 9k68 +0.00 2.1
 /ch/09/mix OFF  -4.9 ON +0 OFF   -oo
 /ch/09/mix/01 ON  -4.3 +0 EQ-> 0
@@ -549,7 +549,7 @@
 /ch/16/automix OFF -12.0
 /ch/17/config "LP-Guitar" 20 YE 17
 /ch/17/delay OFF   0.3
-/ch/17/preamp +0.0 OFF ON 24  70
+/ch/17/preamp +0.0 OFF ON 24  59
 /ch/17/gate OFF GATE -80.0 60.0 1  502  983 0
 /ch/17/gate/filter OFF 3.0 990.9
 /ch/17/dyn ON COMP PEAK LOG -17.5 3.0 1 0.00 10 10.0  151 POST 0 100 OFF

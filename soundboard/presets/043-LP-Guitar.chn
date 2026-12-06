@@ -1,7 +1,7 @@
 #4.0# 43 "LP-Guitar" 0 %0011111100100000 1
 /config "LP-Guitar" 20 YE
 /delay OFF   0.3
-/preamp +0.0 OFF ON 24  70
+/preamp +0.0 OFF ON 24  59
 /gate OFF GATE -80.0 60.0 1  502  983 0
 /gate/filter OFF 3.0 990.9
 /dyn ON COMP PEAK LOG -17.5 3.0 1 0.00 10 10.0  151 POST 0 100 OFF

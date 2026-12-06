@@ -64,7 +64,7 @@ Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, 
 - **Gates on Piano Low/High and Cello are deliberate:** those are condenser mics, and the gates silence room noise between pieces. Their thresholds are about −60 with ~1 s release, so they close only near silence.
 - **The drums are electronic (Roland TD-27KV2):** ch 15 is the kit's drum output and ch 16 its cymbal output, both line level, so they need no low cut or bleed handling.
 - **The subwoofer amp's crossover is in the London DSP**, so bus 8 needs no high cut on the board. Only low sources send to it; Piano High and Cymbals don't.
-- The speech mics' (ch 1/2) deep, wide EQ cuts came from the October 2026 ring-out. Leave them unless the user says voices sound thin. On 2026-11-29 Sergei's (ch 2) were made shallower on the board (340 Hz −14.2, 1.72 kHz −5.25, 3.94 kHz −5.0) and the user kept that in master and his preset.
+- The speech mics' (ch 1/2) deep, wide EQ cuts came from the October 2026 ring-out. Leave them unless the user says voices sound thin. On 2026-11-29 Sergei's (ch 2) were made shallower on the board (340 Hz −14.2, 1.72 kHz −5.25, 3.94 kHz −5.0) and the user kept that in master and his preset. On 2026-12-06 they were retuned on the board again (340 Hz −13.5; 1.84 kHz −7.5, Q 3.4; 3.94 kHz −2.25) and kept in master and his preset.
 - Unused FX 5–8 and matrices have leftover settings but feed nothing. Clearing them wouldn't change the sound, so it isn't worth doing unless they get in the way.
 - USB card routing block 3 is set to `UIN17-24`, which looks odd, but nobody knows whether it matters. Leave it alone.
 - Unused channels and buses should be fully blank: copy them from an untouched one such as ch 26 or bus 10.
@@ -81,7 +81,7 @@ Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, 
 
 - In the `/load` scope argument, the low 6 bits pick sections: 1 input gain and low cut, 2 config (name, icon, color), 4 gate (probably; untested), 8 compressor, 16 EQ, 32 sends. Whether a preset's stored flags use the same bits is unknown: Sydney's are `%…010100`, yet loading her preset on the board sets the channel name. Most presets have `%0011111100110100`. Keep each preset's flags when rewriting it.
 - The gain always loads with a preset, onto the channel's input jack. Files say `/headamp/025` because they're read through ch 26.
-- "empty" presets fill most unused slots; slot 29 is truly empty (a duplicate Peter was deleted).
+- "empty" presets fill most unused slots; slot 29 is truly empty (a duplicate Peter was deleted). Slot 7 is John, a new singer on 2026-12-06, saved from Dave Powell's settings until his own get tuned.
 - Ch 7 "Dave" is Dave Powell (preset 013).
 - When master changes a channel, update the matching preset's gain, low cut, gate, compressor, EQ and Aux Mix send to match (names, faders and monitor sends stay per person). Every preset sends 0.0 to the Aux Mix.
 - Loading a preset sets the channel's mute and fader from the preset's `/mix` line (seen 2026-11-29: Liberty's muted preset loaded muted). **Singer presets are saved unmuted** (`/mix ON`), so a singer is live as soon as they're loaded; the user decided this on 2026-11-29. The scene itself still loads with channels muted. Mark Bass was saved muted like the rest of master.

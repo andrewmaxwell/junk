@@ -8,8 +8,8 @@
 /dyn/filter ON 2.0 2k43
 /eq ON
 /eq/1 PEQ 232.3 +0.25 0.8
-/eq/2 PEQ 532.1 -5.75 1.0
-/eq/3 PEQ 6k18 +0.25 0.7
+/eq/2 PEQ 532.1 -6.75 1.0
+/eq/3 PEQ 6k39 +2.25 0.5
 /eq/4 PEQ 9k68 +0.00 2.1
 /mix OFF  +1.1 ON +0 OFF   -oo
 /mix/01 ON  -1.5 +0 EQ-> 0
