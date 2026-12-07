@@ -279,7 +279,10 @@ function angles(E, P) {
   };
 }
 
-function couchGeom(R, x, backY, side, yaw = 0) {
+// Your seat: inches from the couch's left end (chaise on the right). The optimizer may move it within listener.mainSeatRange.
+const seatAt = (R, p) =>
+  p.seatAt ?? R.listener.mlpFromCouchLeft ?? couchWidth(R) / 2;
+function couchGeom(R, x, backY, side, yaw = 0, mainAt = couchWidth(R) / 2) {
   const c = R.couch,
     mw = c.main.w,
     md = c.main.d,
@@ -296,21 +299,30 @@ function couchGeom(R, x, backY, side, yaw = 0) {
     n = Ls.samples || 11,
     tot = mw + cw,
     seats = [];
-  // listening spots sampled evenly along the whole couch; every spot counts the same
-  for (let i = 0; i < n; i++) {
-    const sx = x + 6 + (tot - 12) * (n === 1 ? 0.5 : i / (n - 1)),
-      onCh = sx >= chX0 && sx <= chX0 + cw;
-    seats.push({
-      label: 'Spot ' + (i + 1),
+  const spot = (sx, label) => {
+    const onCh = sx >= chX0 && sx <= chX0 + cw;
+    return {
+      label,
       x: sx,
       y: earY,
       z: Ls.earZ,
-      reach: onCh ? [sx, backY - 34] : [sx, backY - md],
-      reachMax: onCh ? 28 : 22,
       front: onCh ? [sx, backY - cl - 7] : [sx, backY - md - 7],
-    });
-  }
-  const ref = Math.round((n - 1) / 2);
+    };
+  };
+  // listening spots sampled evenly along the whole couch, plus your seat, in order from the left
+  for (let i = 0; i < n; i++)
+    seats.push(
+      spot(
+        x + 6 + (tot - 12) * (n === 1 ? 0.5 : i / (n - 1)),
+        'Spot ' + (i + 1),
+      ),
+    );
+  const you = spot(x + mainAt, 'Your seat');
+  you.main = true;
+  seats.push(you);
+  seats.sort((a, b) => a.x - b.x);
+  const ref = seats.indexOf(you),
+    mid = [x + tot / 2, earY];
   if (yaw) {
     const px = x + tot / 2,
       py = backY,
@@ -321,15 +333,16 @@ function couchGeom(R, x, backY, side, yaw = 0) {
         px + (u - px) * c - (v - py) * s,
         py + (u - px) * s + (v - py) * c,
       ];
+    [mid[0], mid[1]] = rp(mid[0], mid[1]);
     for (const e of seats) {
       [e.x, e.y] = rp(e.x, e.y);
-      e.reach = rp(e.reach[0], e.reach[1]);
       e.front = rp(e.front[0], e.front[1]);
     }
     return {
       rects,
       seats,
       ref,
+      mid,
       mainX0,
       chX0,
       front: backY - md,
@@ -338,11 +351,21 @@ function couchGeom(R, x, backY, side, yaw = 0) {
       pivot: [px, py],
     };
   }
-  return {rects, seats, ref, mainX0, chX0, front: backY - md, backY, yaw: 0};
+  return {
+    rects,
+    seats,
+    ref,
+    mid,
+    mainX0,
+    chX0,
+    front: backY - md,
+    backY,
+    yaw: 0,
+  };
 }
 
 // ---------- Build a layout from parameters ----------
-// p: cx, zb, ty, legs(0 std,1 no legs,2 low bench), couchX, backY, side, lrHalf, lrY, ottGap, ottOff, endL, endR, pz, py,
+// p: cx, zb, ty, legs(0 std,1 no legs,2 low bench), couchX, backY, side, lrHalf, lrY, ottGap, ottOff, pz, py,
 //    mount: 'current' | 'auto'
 const couchWidth = (R) => R.couch.main.w + R.couch.chaise.w;
 function build(R, disp, p) {
@@ -372,7 +395,7 @@ function build(R, disp, p) {
       msg: 'A fixed ALR screen needs a flat wall, not a corner.',
     });
   if (p.cxOff != null) {
-    const g = couchGeom(R, p.couchX, p.backY, p.side, p.yaw || 0),
+    const g = couchGeom(R, p.couchX, p.backY, p.side, p.yaw || 0, seatAt(R, p)),
       m = g.seats[g.ref];
     p = Object.assign({}, p, {cx: m.x + p.cxOff});
     L.p = p;
@@ -518,13 +541,13 @@ function build(R, disp, p) {
     };
   }
   // couch, seats
-  const cg = couchGeom(R, p.couchX, p.backY, p.side, p.yaw || 0);
+  const cg = couchGeom(R, p.couchX, p.backY, p.side, p.yaw || 0, seatAt(R, p));
   L.couch = cg;
   L.obstacles.push(...cg.rects);
   L.seats = cg.seats;
-  L.mlp = cg.ref; // reference spot (middle of the couch) for placing surrounds and heights
+  L.mlp = cg.ref; // your seat: speakers are placed and aimed for it, and it counts most in the score
   const E = L.seats[L.mlp];
-  // ottoman + end tables
+  // ottoman
   const o = R.ottoman,
     mainC = cg.mainX0 + R.couch.main.w / 2 + (p.ottOff || 0);
   L.ottoman = rect(
@@ -556,33 +579,6 @@ function build(R, disp, p) {
       rotObs(o, cg.pivot[0], cg.pivot[1], cg.yaw * D2R);
   }
   L.obstacles.push(L.ottoman);
-  L.tables = [];
-  const et = R.endTable;
-  if (p.endL && !cg.yaw)
-    L.tables.push(
-      rect(
-        p.couchX - et.w - 1,
-        p.backY - et.d - 4,
-        p.couchX - 1,
-        p.backY - 4,
-        et.h,
-        'table',
-        'End table',
-      ),
-    );
-  if (p.endR && !cg.yaw)
-    L.tables.push(
-      rect(
-        p.couchX + couchWidth(R) + 1,
-        p.backY - et.d - 4,
-        p.couchX + couchWidth(R) + 1 + et.w,
-        p.backY - 4,
-        et.h,
-        'table',
-        'End table',
-      ),
-    );
-  L.obstacles.push(...L.tables);
   // fronts
   for (const [k, sg] of [
     ['FL', -1],
@@ -736,16 +732,13 @@ function build(R, disp, p) {
     const [dx, dy] = dirL(F, installedEar.x - P.x, installedEar.y - P.y);
     return unit([dx, dy, installedEar.z - P.z]);
   };
-  const at = (P, fraction) => {
-    const offset =
-      (R.listener.mlpFromCouchLeft ?? couchWidth(R) / 2) - couchWidth(R) / 2;
-    const yaw = cg.yaw * D2R;
-    return unit([
-      E.x + offset * (1 - fraction) * Math.cos(yaw) - P.x,
-      E.y + offset * (1 - fraction) * Math.sin(yaw) - P.y,
+  // aim from your seat (fraction 0) toward the middle of the couch (fraction 1)
+  const at = (P, fraction) =>
+    unit([
+      E.x + (cg.mid[0] - E.x) * fraction - P.x,
+      E.y + (cg.mid[1] - E.y) * fraction - P.y,
       E.z - P.z,
     ]);
-  };
   const cur = (k) => S[k].current && S[k].current.aim;
   L.aim = {};
   const toe =
@@ -1236,7 +1229,7 @@ function subCandidates(R, L, wk0) {
     F = L.F,
     obsP = L.obstacles.map((r) => polyR(F, r));
   const fronts = L.seats.map((s) => toR(F, s.front[0], s.front[1]));
-  const zone = wk0?.zone;
+  const zone = weightsOf(R).space > 0 ? wk0?.zone : null;
   const add = (x, y, where) => {
     const r = rectC(x, y, sb.w, sb.d, sb.h, 'sub', 'Sub'),
       P = rectPoly(r);
@@ -1681,7 +1674,9 @@ function evaluate(R, L, opts) {
     issues = L.issues.slice(),
     E = L.seats[L.mlp],
     n = L.seats.length;
-  const wt = L.seats.map(() => 1 / n),
+  // your seat carries listener.mainSeatWeight of the picture and sound score; the sampled spots share the rest
+  const mainW = R.listener.mainSeatWeight ?? 1 / n,
+    wt = L.seats.map((e, i) => (i === L.mlp ? mainW : (1 - mainW) / (n - 1))),
     fovT = opts.fov || R.fovTarget || 36;
   const {V, A, offAx, seatV, seatA, reflBad} = seatPens(R, L, L.seats, fovT);
   let vPen = 0,
@@ -1882,56 +1877,42 @@ function evaluate(R, L, opts) {
       });
     }
   }
-  // walkway and access
-  const wk = walkway(R, L, L.subRects, opts.walkStep);
-  const minimum = R.walkwayMinimum ?? 30;
+  // walkways: the doorway-to-doorway path and getting to your seat. With a walkways weight of 0 none of this counts.
+  const careWalk = weightsOf(R).space > 0,
+    wk = walkway(R, L, L.subRects, opts.walkStep),
+    minimum = R.walkwayMinimum ?? 30;
+  let sPen =
+    250 * Math.max(0, 0.3 - wk.open) +
+    50 * Math.max(0, wk.detour - 1.1) +
+    25 * wk.cross +
+    1.5 * Math.max(0, 40 - wk.width);
   if (wk.width < minimum) {
-    fPen += 4 * (minimum - wk.width);
-    hard++;
-    issues.push({
-      cat: 'fit',
-      msg:
-        'Doorway path measures ' +
-        wk.width.toFixed(1) +
-        ' in. against the ' +
-        minimum +
-        ' in. minimum.',
-    });
+    sPen += 4 * (minimum - wk.width);
+    if (careWalk) {
+      hard++;
+      issues.push({
+        cat: 'space',
+        msg:
+          'Doorway path measures ' +
+          wk.width.toFixed(1) +
+          ' in. against the ' +
+          minimum +
+          ' in. minimum.',
+      });
+    }
   }
   wk.seatAccess.forEach((w, i) => {
-    if (w < 12) {
-      fPen += Math.min(20, (12 - w) * 2) * (i === L.mlp ? 1 : 0.3);
-      if (i === L.mlp)
-        issues.push({
-          cat: 'fit',
-          msg:
-            L.seats[i].label +
-            ' is hard to get to (' +
-            Math.round(w) +
-            ' in. gap).',
-        });
-    }
-  });
-  // reach
-  const surf = [L.ottoman].concat(L.tables);
-  const reach = L.seats.map((e) => {
-    const d = Math.min(...surf.map((r) => distObs(e.reach[0], e.reach[1], r)));
-    return {seat: e.label, d, ok: d <= e.reachMax};
-  });
-  reach.forEach((r, i) => {
-    if (!r.ok) {
-      const e = L.seats.find((x) => x.label === r.seat);
-      fPen += Math.min(15, (r.d - e.reachMax) * 1.2) * (i === L.mlp ? 1 : 0.25);
-      if (i === L.mlp)
-        issues.push({
-          cat: 'fit',
-          msg:
-            r.seat +
-            ' has no surface within reach (' +
-            Math.round(r.d) +
-            ' in. away).',
-        });
-    }
+    if (w >= 12) return;
+    sPen += Math.min(20, (12 - w) * 2) * (i === L.mlp ? 1 : 0.3);
+    if (i === L.mlp && careWalk)
+      issues.push({
+        cat: 'space',
+        msg:
+          L.seats[i].label +
+          ' is hard to get to (' +
+          Math.round(w) +
+          ' in. gap).',
+      });
   });
   // window
   const win = op(R, 'windowD');
@@ -1954,14 +1935,7 @@ function evaluate(R, L, opts) {
         Math.round(Math.min(1, wf) * 100) +
         '% of the window wall.',
     });
-  // tables are a cost
-  fPen += 2 * L.tables.length;
   const sc = (pen) => 100 * Math.exp(-Math.max(0, pen) / 45);
-  const sPen =
-    250 * Math.max(0, 0.3 - wk.open) +
-    50 * Math.max(0, wk.detour - 1.1) +
-    25 * wk.cross +
-    1.5 * Math.max(0, 40 - wk.width);
   const cat = {
     view: sc(vPen),
     speakers: sc(aPen),
@@ -1989,7 +1963,6 @@ function evaluate(R, L, opts) {
     seatScores,
     best,
     wk,
-    reach,
     issues,
     hard,
     cat,
@@ -2003,21 +1976,27 @@ function evaluate(R, L, opts) {
     res.bass = opts.bass;
     cat.bass = sc(opts.bass.pen);
   }
-  res.total = total(res);
+  res.total = total(R, res);
   return res;
 }
 function compareLayouts(a, b) {
   return a.hard - b.hard || b.total - a.total;
 }
-function total(res) {
-  const c = res.cat;
-  const b = c.bass == null ? 75 : c.bass;
+export const DEFAULT_WEIGHTS = {
+  view: 27,
+  speakers: 27,
+  bass: 18,
+  fit: 13,
+  space: 15,
+};
+const weightsOf = (R) => ({...DEFAULT_WEIGHTS, ...R.weights});
+// Category weights come from room.json (any scale; they're normalized). Each hard violation costs 15 points.
+function total(R, res) {
+  const w = weightsOf(R),
+    c = {...res.cat, bass: res.cat.bass ?? 75};
+  const sum = Object.keys(DEFAULT_WEIGHTS).reduce((a, k) => a + w[k], 0) || 1;
   return (
-    0.27 * c.view +
-    0.27 * c.speakers +
-    0.18 * b +
-    0.13 * c.fit +
-    0.15 * c.space -
+    Object.keys(DEFAULT_WEIGHTS).reduce((a, k) => a + (w[k] * c[k]) / sum, 0) -
     15 * res.hard
   );
 }
@@ -2037,13 +2016,13 @@ function space(R, disp, opt) {
       ['ottOff', -45, 60],
       ['hW', 20, 75],
       ['legs', 0, disp.kind === 'ust' ? 2 : 1, 1],
-      ['endL', 0, 1, 1],
-      ['endR', 0, 1, 1],
       ['toe', 0, 35],
       ['sAim', 0, 1],
       ['rAim', 0, 1],
       ['shelfC', 0, disp.kind === 'ust' ? 2 : 1, 1],
     ];
+  const seatRange = R.listener.mainSeatRange;
+  if (seatRange) sp.push(['seatAt', seatRange[0], seatRange[1]]);
   const sw = disp.kind === 'tv' ? disp.w : screenSize(disp.diag).w;
   sp.push(['cx', sw / 2 + 3, F.wl - sw / 2 - 3]); // screen anywhere along the front
   const lk = R.locks && R.locks.couch;
@@ -2107,7 +2086,7 @@ function bestSubs(R, L, Q, fov) {
   for (const c of scored.slice(0, 40)) {
     withSubs(R, L, c.subs);
     const r = evaluate(R, L, {bass: c.m, fov});
-    if (r.wk.width < wk0.width - 1) continue;
+    if (weightsOf(R).space > 0 && r.wk.width < wk0.width - 1) continue;
     if (!best || compareLayouts(r, best) < 0)
       best = Object.assign(r, {subs: c.subs});
   }
@@ -2119,7 +2098,7 @@ function bestSubs(R, L, Q, fov) {
     best.subs = [];
     best.hard++;
     best.cat.bass = 0;
-    best.total = total(best);
+    best.total = total(R, best);
     best.issues.push({cat: 'fit', msg: 'No qualifying subwoofer pair found.'});
   }
   return best;
@@ -2233,8 +2212,7 @@ function current(R, opt) {
     lrY: R.speakers.FL.current.y,
     ottGap: o.gap,
     ottOff: o.offset,
-    endL: 0,
-    endR: 0,
+    seatAt: R.listener.mlpFromCouchLeft,
     mount: 'current',
   };
   const L = withSubs(R, build(R, d, p), R.subs.current);
@@ -2248,7 +2226,126 @@ function current(R, opt) {
   return r;
 }
 
+// ---------- Saved results: what results.json keeps for the page ----------
+function summarize(R, r) {
+  const L = r.L,
+    refl = reflections(R, L);
+  return {
+    p: r.p,
+    total: r.total,
+    cat: r.cat,
+    hard: r.hard,
+    issues: r.issues.map((i) => i.msg),
+    notes: L.notes,
+    layout: {
+      F: L.F,
+      panels: L.panelsR || [],
+      screen: L.screen,
+      console: L.console,
+      rug: L.rug || null,
+      spk: L.spk,
+      aim: L.aim,
+      toe: L.toe,
+      seats: L.seats,
+      mlp: L.mlp,
+      couch: {
+        rects: L.couch.rects,
+        backY: L.couch.backY,
+        front: L.couch.front,
+        yaw: L.couch.yaw,
+        back: L.couch.back || null,
+      },
+      ottoman: L.ottoman,
+      subs: L.subs,
+      proj: L.proj || null,
+      stands: L.obstacles.filter((o) => o.kind === 'stand'),
+    },
+    view: r.V,
+    angles: r.A,
+    offAx: r.offAx,
+    seatScores: r.seatScores,
+    best: r.best,
+    heat: heatmap(R, L, 5, R.fovTarget, 6),
+    walk: {
+      width: r.wk.width,
+      path: r.wk.path,
+      bottleneck: bottleneckMarker(R, L, r.wk),
+      open: r.wk.open,
+      detour: r.wk.detour,
+      cross: r.wk.cross,
+    },
+    refl: refl
+      .filter((q) => q.si === L.mlp)
+      .map((q) => ({
+        spk: q.spk,
+        wall: q.wall,
+        x: q.x,
+        y: q.y,
+        z: q.z,
+        surface: q.surface,
+        bad: q.bad,
+      })),
+    reflBad: refl.filter((q) => q.bad).length,
+    reflN: refl.length,
+    panels: r.panels,
+    bass: r.bass && {seatStd: r.bass.seatStd, flat: r.bass.flat},
+  };
+}
+
+// Score a saved layout again under the current settings (weights, screen-size target and so on) without searching.
+function rescore(R, disp, saved, Q = 5) {
+  const p = saved.p,
+    L = build(R, disp, p);
+  treat(R, L);
+  withSubs(R, L, saved.layout.subs || []);
+  const m = L.subs.length
+    ? bassMetrics(R, L.seatsR, L.mlp, L.subs, Q, {})
+    : null;
+  const r = evaluate(R, L, m ? {bass: m} : {});
+  if (!m) {
+    r.cat.bass = 0;
+    r.hard++;
+    r.total = total(R, r);
+  }
+  r.p = p;
+  r.refl = reflections(R, L);
+  r.panels = panelPlan(R, L, r.refl);
+  return summarize(R, r);
+}
+
+// Search every screen orientation for one display (just Wall A while the couch is locked) with several seeds.
+// onProgress(fraction) is optional. Returns the best orientation and the summarized layout for each.
+async function searchDisplay(R, d, onProgress) {
+  const orients = R.locks?.couch ? ['A'] : ['A', 'B', 'C', 'D', 'BC'],
+    seeds = orients.length === 1 ? [7, 11, 31, 47, 59] : [7, 11],
+    runs = orients.length * seeds.length + 1,
+    per = {};
+  let done = 0;
+  const run = async (opt) => {
+    const r = await optimize(R, d, {
+      ...opt,
+      onProgress: (f) => onProgress?.((done + f) / runs),
+    });
+    done++;
+    return r;
+  };
+  for (const orient of orients)
+    for (const seed of seeds) {
+      const r = await run({seed, orient});
+      if (!per[orient] || compareLayouts(r, per[orient]) < 0) per[orient] = r;
+    }
+  const top = orients.slice().sort((a, b) => compareLayouts(per[a], per[b]))[0];
+  const extra = await run({seed: 23, orient: top});
+  if (compareLayouts(extra, per[top]) < 0) per[top] = extra;
+  const layouts = {};
+  for (const o of orients) layouts[o] = summarize(R, per[o]);
+  return {orient: top, layouts};
+}
+
 export {
+  summarize,
+  rescore,
+  searchDisplay,
   bottleneckMarker,
   compareLayouts,
   heatmap,

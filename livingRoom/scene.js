@@ -7,8 +7,7 @@ export const toRoom = (L, x, y) => [
   L.F.O[1] + x * L.F.r[1] + y * L.F.b[1],
 ];
 
-export function createRoomScene(R, selectedLayout) {
-  let mode = 'orbit';
+export function createRoomScene(R) {
   const stage = document.getElementById('stage'),
     renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
@@ -208,7 +207,6 @@ export function createRoomScene(R, selectedLayout) {
       );
     const o = L.ottoman;
     rbox(o, 0, o.h, 0x4d4640);
-    for (const t of L.tables) box(t.x0, t.y0, 0, t.x1, t.y1, t.h, 0x4d4640);
     if (L.rug) {
       const rug = new THREE.Mesh(
         new THREE.CylinderGeometry(L.rug.r, L.rug.r, 0.4, 48),
@@ -411,7 +409,7 @@ export function createRoomScene(R, selectedLayout) {
       GR.add(pl);
     }
     {
-      const e = L.seats[r.best],
+      const e = L.seats[L.mlp],
         ring = new THREE.Mesh(
           new THREE.TorusGeometry(6.5, 0.9, 8, 32),
           new THREE.MeshBasicMaterial({color: 0xffffff}),
@@ -421,28 +419,10 @@ export function createRoomScene(R, selectedLayout) {
       G.add(ring);
     }
   }
-  function setView(m) {
-    mode = m;
-    for (const button of stage.querySelectorAll('[data-view]'))
-      button.setAttribute('aria-pressed', button.dataset.view === mode);
+  {
     const {w: W, d: D} = R.room;
-    if (m === 'orbit') {
-      cam.position.copy(V(W * 1.15, D * 1.55, 170));
-      ctl.target.copy(V(W / 2, D / 2, 25));
-    }
-    if (m === 'top') {
-      cam.position.copy(V(W / 2, D / 2 + 0.1, 380));
-      ctl.target.copy(V(W / 2, D / 2, 0));
-    }
-    if (m === 'seat') {
-      const L = selectedLayout().layout,
-        E = L.seats[selectedLayout().best],
-        s = L.screen,
-        e = toRoom(L, E.x, E.y),
-        t = toRoom(L, s.cx, s.y);
-      cam.position.copy(V(e[0], e[1], E.z));
-      ctl.target.copy(V(t[0], t[1], s.zb + s.h / 2));
-    }
+    cam.position.copy(V(W * 1.15, D * 1.55, 170));
+    ctl.target.copy(V(W / 2, D / 2, 25));
     ctl.update();
   }
   const ro = new ResizeObserver(() => {
@@ -462,24 +442,17 @@ export function createRoomScene(R, selectedLayout) {
         D = R.room.d;
       for (const w of walls) {
         const s = w.userData.side;
-        w.visible =
-          mode === 'seat' ||
-          !(
-            (s === 'A' && p.z < 0) ||
-            (s === 'C' && p.z > D) ||
-            (s === 'D' && p.x < 0) ||
-            (s === 'B' && p.x > W)
-          );
+        w.visible = !(
+          (s === 'A' && p.z < 0) ||
+          (s === 'C' && p.z > D) ||
+          (s === 'D' && p.x < 0) ||
+          (s === 'B' && p.x > W)
+        );
       }
     }
     renderer.render(scene, cam);
   })();
 
   buildWalls();
-  for (const button of stage.querySelectorAll('[data-view]'))
-    button.onclick = () => setView(button.dataset.view);
-  return (r) => {
-    render3D(r);
-    setView(mode);
-  };
+  return render3D;
 }

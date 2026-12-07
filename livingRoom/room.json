@@ -1,6 +1,13 @@
 {
  "walkwayMinimum": 30,
  "fovTarget": 40,
+ "weights": {
+  "view": 27,
+  "speakers": 27,
+  "bass": 18,
+  "fit": 13,
+  "space": 15
+ },
  "fovNote": "SMPTE asks for at least 30° and THX recommends 36° to 40°. Immersion keeps rising past that, but beyond about 45° to 50° your eyes and head have to scan the screen, which tires some viewers during fast motion.",
  "units": "inches",
  "convention": "Wall A = screen wall; B right, C behind, D left (seen from inside facing A). Origin = A/D floor corner. x = distance from Wall D, y = distance from Wall A, z = height. Opening from/to are coordinates along the wall (x for walls A and C, y for walls B and D).",
@@ -46,6 +53,12 @@
   "note": "Measured by Andrew: ears 3.15 ft high, about 14 in. from the couch back, about 9.3 ft from the TV.",
   "seats": 7,
   "mlpFromCouchLeft": 89.3,
+  "mainSeatRange": [
+   45,
+   92
+  ],
+  "mainSeatWeight": 0.4,
+  "mainSeatNote": "Your seat is where you sit and where the A1 Evo AcoustiX mic goes: now just left of the chaise (89.3 in. from the couch's left end). The optimizer may move it anywhere from the middle cushion to the chaise (45 to 92 in.). It carries 40% of the picture and sound score; the 11 spots along the couch share the rest.",
   "samples": 11
  },
  "couch": {
@@ -75,11 +88,6 @@
    "gap": 14,
    "offset": 0
   }
- },
- "endTable": {
-  "w": 20,
-  "d": 20,
-  "h": 24
  },
  "console": {
   "w": 72,
@@ -455,7 +463,7 @@
   "The room is treated as a rigid rectangular box with open doorways; bass is a modal model with damping tuned (Q about 5) to your May 2026 A1 Evo measurements. Rooms beyond the doorways are not modeled.",
   "The screen can go on any of the four walls or across the B/C corner (other corners are not tried). TVs sit on a wall arm 3 to 24 in. off the wall (the C6H at 24 in.); the ALR screen must be on a flat wall.",
   "The couch keeps its shape (102 in. sofa plus a 30 x 68 in. chaise on the right) and can turn up to 45 degrees when unlocked. The active couch lock keeps it facing Wall A. Ears are 37.8 in. high and 14 in. forward of the couch back.",
-  "Movable: couch, console (legs on or off), R2 on top or on an open shelf, all speakers, both subs, ottoman, rug, your three GIK panels, and optional end tables.",
+  "Movable: couch, console (legs on or off), R2 on top or on an open shelf, all speakers, both subs, ottoman, rug, your three GIK panels. Side tables go wherever they are needed and are not modeled.",
   "Speakers: R5s on the floor, toe-in 0 to 35 degrees. Surrounds on a wall 6 in. above ear height (stands only if no wall works). R8s on the wall aligned horizontally with the R5s, tilt fixed at about 16.5 degrees, no ceiling mounts. Prime Elevations on the wall near the ceiling behind the couch.",
   "Subs only against a wall, at least 20 in. from any walking path and 2 ft from a doorway, and they may not narrow the walkway.",
   "A clear walkway must connect the two doorways by any route; openness also scores how much floor is walkable and how much of the walk crosses in front of the screen.",

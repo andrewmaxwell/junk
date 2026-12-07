@@ -28,6 +28,12 @@ h1{font-size:clamp(30px,4.2vw,46px)}h2{font-size:26px;margin-bottom:12px}h3{font
 .opt .sc{font:600 40px/1 "Barlow Semi Condensed";display:block;margin:6px 0}
 .opt .nm{font-weight:600}.opt small{display:block;color:var(--mute);font-size:14px;line-height:1.4}
 .opt.bad .sc{color:var(--mute)}
+.opt .cats{display:grid;grid-template-columns:auto minmax(0,1fr) 1.8em;gap:2px 8px;align-items:center;font-size:13px;color:var(--mute);margin:2px 0 8px}
+.opt .cats b{text-align:right;font-weight:500;color:var(--ink)}
+.t{height:8px;background:#ffffff12;border-radius:6px;overflow:hidden}.t span{display:block;height:100%;border-radius:6px}
+.side{display:grid;gap:14px}
+#status{margin:8px 0 0}#status:empty{display:none}
+#settings .lil-gui{--background-color:var(--card);--widget-color:#2a2d34;--hover-color:#33363e;--focus-color:#3b3f48;--number-color:var(--ok);--string-color:var(--ok);--text-color:var(--ink);--title-background-color:var(--card);--font-family:Barlow,system-ui,sans-serif;--font-size:13px;--input-font-size:13px;--widget-height:24px;--name-width:52%;--padding:6px;width:100%}
 .ori{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;font-size:15px}
 .ori span.lab{color:var(--mute);margin-right:4px}
 .ori button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:40px;font:500 14px Barlow;cursor:pointer}
@@ -37,12 +43,9 @@ h1{font-size:clamp(30px,4.2vw,46px)}h2{font-size:26px;margin-bottom:12px}h3{font
 @media(max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
 .stage{position:relative;height:min(66vh,600px);min-height:360px;border-radius:14px;overflow:hidden;background:radial-gradient(ellipse at 50% 30%,#23262d,#0d0e10)}
 .stage canvas{display:block;width:100%;height:100%}
-.tools{position:absolute;left:10px;top:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
-.tools button{pointer-events:auto;background:#000a;color:var(--ink);border:1px solid #ffffff22;border-radius:8px;padding:8px 12px;min-height:40px;font:500 14px Barlow;cursor:pointer;backdrop-filter:blur(6px)}
-.tools button[aria-pressed=true]{border-color:var(--acc)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
 .seat{display:grid;grid-template-columns:5.2em minmax(0,1fr) 2.2em;gap:8px;align-items:center;font-size:15px;margin:7px 0}
-.seat .t{height:12px;background:#ffffff12;border-radius:6px;overflow:hidden}.seat .t span{display:block;height:100%;border-radius:6px}
+.seat .t{height:12px}
 .seat b{text-align:right}.seat.me{color:var(--acc);font-weight:600}
 .sub{font-size:13px;color:var(--mute);margin:-4px 0 6px 5.6em}
 ul.iss{margin:6px 0 0;padding-left:18px;color:var(--mute);font-size:15px}
@@ -62,13 +65,11 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 <section class="band" style="padding-top:6px;padding-bottom:10px"><div class="opts" id="opts" role="group" aria-label="Display options"></div><div class="ori" id="ori" role="group" aria-label="Where the screen goes"></div></section>
 <section class="band main" style="padding-top:6px">
   <div>
-    <div class="stage" id="stage"><div class="tools" role="group" aria-label="Camera view">
-      <button data-view="orbit">Orbit</button><button data-view="top">Top down</button><button data-view="seat">Best seat</button>
-    </div></div>
-    <div class="legend"><span><i style="width:60px;border-radius:3px;background:linear-gradient(90deg,#ff6b5a,#ffb86b,#7fd1a0)"></i>score at ear height (<span id="ear"></span>), low to high</span><span><i style="background:none;border:2px solid #fff"></i>best spot</span><span><i style="background:#ff6b5a;border-radius:2px"></i>bare-surface bounce from the front speakers to the best spot</span><span><i style="background:#9fb7c9;border-radius:2px;height:3px"></i>walking path between doorways</span><span id="walkway"></span><span><i style="background:#7fa886;border-radius:2px"></i>your GIK panels</span></div>
+    <div class="stage" id="stage"></div>
+    <div class="legend"><span><i style="width:60px;border-radius:3px;background:linear-gradient(90deg,#ff6b5a,#ffb86b,#7fd1a0)"></i>score at ear height (<span id="ear"></span>), low to high</span><span><i style="background:none;border:2px solid #fff"></i>your seat</span><span><i style="background:#ff6b5a;border-radius:2px"></i>bare-surface bounce from the front speakers to your seat</span><span><i style="background:#9fb7c9;border-radius:2px;height:3px"></i>walking path between doorways</span><span id="walkway"></span><span><i style="background:#7fa886;border-radius:2px"></i>your acoustic panels</span></div>
     <p class="small muted" style="margin:6px 2px 0">Drag to orbit, scroll or pinch to zoom, right-drag to pan. The dark face on each speaker is its front, and the thin lines show where each one points.</p>
   </div>
-  <aside class="card" id="seats"></aside>
+  <aside class="side"><div class="card"><div id="settings"></div><p class="small muted" id="status" role="status"></p></div><div class="card" id="seats"></div></aside>
 </section>
 <section class="band"><div class="card"><h2>How to set it up</h2><p class="small muted" style="margin-top:-6px">Measured like you measure: from Walls A (screen), B (right), C (back) and D (left).</p><ol class="steps" id="steps"></ol></div></section>
 <section class="band" style="padding-top:0"><details><summary>How it's scored, and sources</summary><ul id="how"></ul></details></section>

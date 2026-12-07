@@ -111,3 +111,51 @@ test('every saved scenario reports its own bottleneck on its walking route', () 
     );
   }
 });
+
+test('your seat is scored at its measured spot today and inside the allowed range in every saved layout', () => {
+  const today = HT.current(room).L,
+    you = today.seats[today.mlp];
+  assert.equal(you.label, 'Your seat');
+  assert.ok(
+    Math.abs(you.x - (room.couch.current.x + room.listener.mlpFromCouchLeft)) <
+      1e-9,
+  );
+  const results = readJSON('results.json');
+  const [lo, hi] = room.listener.mainSeatRange;
+  for (const scenario of Object.values(results.scenarios)) {
+    assert.equal(scenario.layout.seats[scenario.layout.mlp].label, 'Your seat');
+    assert.ok(scenario.p.seatAt >= lo && scenario.p.seatAt <= hi);
+  }
+});
+
+test('re-scoring a saved layout reproduces its saved score', () => {
+  const results = readJSON('results.json');
+  const display = room.displays[1];
+  const again = HT.rescore(room, display, results.scenarios[display.id]);
+  assert.ok(Math.abs(again.total - results.scenarios[display.id].total) < 0.1);
+});
+
+test('category weights in room.json change the total', () => {
+  const display = room.displays[1],
+    saved = readJSON('results.json').scenarios[display.id];
+  const pictureOnly = HT.rescore(
+    {...room, weights: {view: 1, speakers: 0, bass: 0, fit: 0, space: 0}},
+    display,
+    saved,
+  );
+  assert.ok(
+    Math.abs(
+      pictureOnly.total - (pictureOnly.cat.view - 15 * pictureOnly.hard),
+    ) < 1e-9,
+  );
+});
+
+test('with walkways weighted 0, a narrow doorway path is not a failed requirement', () => {
+  const baseline = HT.current(room);
+  const stricter = {...room, walkwayMinimum: 31};
+  assert.equal(HT.evaluate(stricter, baseline.L).hard, 1);
+  const noWalkways = {...stricter, weights: {...room.weights, space: 0}};
+  const r = HT.evaluate(noWalkways, baseline.L);
+  assert.equal(r.hard, 0);
+  assert.ok(!r.issues.some((issue) => issue.msg.includes('minimum')));
+});
