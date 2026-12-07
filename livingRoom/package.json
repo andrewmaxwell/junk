@@ -1,0 +1,9 @@
+{
+  "name": "living-room-planner",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test model.test.js",
+    "precompute": "node precompute.js"
+  }
+}

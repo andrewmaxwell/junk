@@ -1,0 +1,517 @@
+{
+ "walkwayMinimum": 30,
+ "fovTarget": 40,
+ "fovNote": "SMPTE asks for at least 30° and THX recommends 36° to 40°. Immersion keeps rising past that, but beyond about 45° to 50° your eyes and head have to scan the screen, which tires some viewers during fast motion.",
+ "units": "inches",
+ "convention": "Wall A = screen wall; B right, C behind, D left (seen from inside facing A). Origin = A/D floor corner. x = distance from Wall D, y = distance from Wall A, z = height. Opening from/to are coordinates along the wall (x for walls A and C, y for walls B and D).",
+ "room": {
+  "w": 179.5,
+  "d": 178.2,
+  "h": 95.4
+ },
+ "openings": [
+  {
+   "id": "doorB",
+   "label": "Doorway to hall and dining",
+   "wall": "B",
+   "from": 44.4,
+   "to": 115.8,
+   "z0": 0,
+   "z1": 80.4
+  },
+  {
+   "id": "doorC",
+   "label": "Doorway to entry",
+   "wall": "C",
+   "from": 24,
+   "to": 95,
+   "z0": 0,
+   "z1": 84.1
+  },
+  {
+   "id": "windowD",
+   "label": "Window",
+   "wall": "D",
+   "from": 38.7,
+   "to": 104.7,
+   "z0": 18,
+   "z1": 77
+  }
+ ],
+ "listener": {
+  "earZ": 37.8,
+  "earFromCouchBack": 14,
+  "headTopAboveEar": 8,
+  "mainSeat": "Sofa 3",
+  "note": "Measured by Andrew: ears 3.15 ft high, about 14 in. from the couch back, about 9.3 ft from the TV.",
+  "seats": 7,
+  "mlpFromCouchLeft": 89.3,
+  "samples": 11
+ },
+ "couch": {
+  "main": {
+   "w": 102,
+   "d": 39,
+   "seats": 3
+  },
+  "chaise": {
+   "w": 30,
+   "len": 68
+  },
+  "seatH": 18,
+  "backH": 34,
+  "armW": 0,
+  "current": {
+   "x": 12.7,
+   "backY": 148.2,
+   "chaise": "right"
+  }
+ },
+ "ottoman": {
+  "w": 42,
+  "d": 18,
+  "h": 16,
+  "current": {
+   "gap": 14,
+   "offset": 0
+  }
+ },
+ "endTable": {
+  "w": 20,
+  "d": 20,
+  "h": 24
+ },
+ "console": {
+  "w": 72,
+  "d": 16,
+  "h": 19,
+  "legs": 4,
+  "ustDepth": 24,
+  "lowBenchH": 10,
+  "note": "For a TV on an arm the console is pulled out so its front (and the R2 Meta) is even with the TV face, as Andrew has it now.",
+  "shelfCenterNote": "R2 Meta can sit on an open shelf inside the console instead of on top.",
+  "lowBenchNote": "Low media bench about 10 in. tall (would need to be bought) so a 132 in. image clears the ceiling."
+ },
+ "rug": {
+  "dia": 60,
+  "note": "Centered on the screen, between the console and the ottoman."
+ },
+ "displays": [
+  {
+   "id": "c1_65",
+   "label": "65\" LG C1 (now)",
+   "short": "65\" C1",
+   "kind": "tv",
+   "diag": 65,
+   "w": 56.9,
+   "h": 32.7,
+   "offAxis": 60,
+   "glossy": true,
+   "tyRange": [
+    3,
+    24
+   ],
+   "current": {
+    "cx": 102.05,
+    "y": 23.2,
+    "zb": 27.6
+   },
+   "source": "LG spec; OLED keeps contrast and color to wide angles."
+  },
+  {
+   "id": "c6h_83",
+   "label": "83\" LG C6H, wall arm pulled out 2 ft",
+   "short": "83\" C6H",
+   "kind": "tv",
+   "diag": 83,
+   "w": 72.6,
+   "h": 41.7,
+   "offAxis": 60,
+   "glossy": true,
+   "tyRange": [
+    24,
+    24
+   ],
+   "source": "Size assumed equal to LG's 83\" C5 (72.6 x 41.7 in. without stand); LG has not published C6H dimensions in text form."
+  },
+  {
+   "id": "aeth120",
+   "label": "AWOL Aetherion Max + 120\" ALR screen",
+   "short": "Aetherion Max 120\"",
+   "kind": "ust",
+   "diag": 120,
+   "offAxis": 40,
+   "glossy": false,
+   "backGap": 9.4,
+   "offset": 11.7,
+   "body": {
+    "w": 22.1,
+    "d": 12.7,
+    "h": 5.5
+   },
+   "source": "Throw ratio 0.2:1, 80 to 200 in. image (AWOL). Back of the unit sits about 9.4 in. from the wall at 120 in. (Techaeris: 6.2 in. at 100 in., 14.3 in. at 150 in.). Bottom of the image sits about 17.2 in. above the base of the unit at 120 in. (SpykeVision: 43.6 cm). Body 22.1 x 12.7 x 5.5 in. ALR screens hold brightness to roughly +/-40 deg."
+  },
+  {
+   "id": "aeth132",
+   "label": "AWOL Aetherion Max + 132\" ALR screen",
+   "short": "Aetherion Max 132\"",
+   "kind": "ust",
+   "diag": 132,
+   "offAxis": 40,
+   "glossy": false,
+   "backGap": 11.4,
+   "offset": 13.05,
+   "body": {
+    "w": 22.1,
+    "d": 12.7,
+    "h": 5.5
+   },
+   "source": "Same projector. Interpolated from the same reviews: back of the unit about 11.4 in. from the wall and image bottom about 18.6 in. above the base of the unit at 132 in. A 132 in. 16:9 image is 115 x 64.7 in."
+  }
+ ],
+ "projector": {
+  "ust": {
+   "backGapRatio": 0.13,
+   "offsetFrac": 0.2,
+   "body": {
+    "w": 22,
+    "d": 14,
+    "h": 6
+   },
+   "note": "Generic UST: back of unit sits about 0.13 x image width from the screen; image bottom starts about 20% of image height above the unit's top. Center speaker fits behind it, under the beam."
+  },
+  "standard": {
+   "trMin": 1.38,
+   "trMax": 2.2,
+   "shiftV": 0.7,
+   "body": {
+    "w": 18,
+    "d": 18,
+    "h": 8
+   },
+   "note": "Generic zoom projector, 1.6x zoom and +/-70% vertical lens shift (Epson 5050, Sony XW5000 and JVC NZ class)."
+  }
+ },
+ "speakers": {
+  "FL": {
+   "model": "KEF R5 Meta",
+   "role": "front",
+   "w": 7.9,
+   "d": 13.2,
+   "h": 42,
+   "tz": 37.8,
+   "floor": true,
+   "current": {
+    "x": 50.4,
+    "y": 26.4,
+    "z": 37.8,
+    "aim": {
+     "toeIn": 12.5
+    }
+   },
+   "posIs": "tweeter",
+   "directivity": "KEF Uni-Q coaxial: smooth off-axis; reviewers suggest listening 10-20 deg off the tweeter axis.",
+   "goodAngle": 30
+  },
+  "FR": {
+   "model": "KEF R5 Meta",
+   "role": "front",
+   "w": 7.9,
+   "d": 13.2,
+   "h": 42,
+   "tz": 37.8,
+   "floor": true,
+   "current": {
+    "x": 154.1,
+    "y": 26.4,
+    "z": 37.8,
+    "aim": {
+     "toeIn": 12.5
+    }
+   },
+   "posIs": "tweeter",
+   "directivity": "same as FL",
+   "goodAngle": 30
+  },
+  "C": {
+   "model": "KEF R2 Meta",
+   "role": "center",
+   "w": 21.3,
+   "d": 11.7,
+   "h": 7.9,
+   "tz": 3.9,
+   "current": {
+    "x": 102,
+    "y": 21.6,
+    "z": 22.8
+   },
+   "posIs": "tweeter",
+   "directivity": "KEF Uni-Q coaxial center: wide, even horizontal coverage (no lobing like two-woofer centers).",
+   "goodAngle": 30
+  },
+  "TFL": {
+   "model": "KEF R8 Meta",
+   "role": "topFront",
+   "w": 7.9,
+   "d": 6,
+   "h": 7.1,
+   "current": {
+    "x": 51.6,
+    "y": 5.1,
+    "z": 88.8,
+    "aim": {
+     "point": [
+      null,
+      178.2,
+      36
+     ],
+     "note": "Back flat on Wall A, tilted down; tweeter axis hits Wall C about 3 ft up."
+    }
+   },
+   "posIs": "tweeter",
+   "fixedTilt": 16.5,
+   "directivity": "KEF Uni-Q; tilt fixed (no swivel) about 16.5 deg down.",
+   "goodAngle": 30
+  },
+  "TFR": {
+   "model": "KEF R8 Meta",
+   "role": "topFront",
+   "w": 7.9,
+   "d": 6,
+   "h": 7.1,
+   "current": {
+    "x": 148.3,
+    "y": 5.1,
+    "z": 88.8,
+    "aim": {
+     "point": [
+      null,
+      178.2,
+      36
+     ],
+     "note": "Back flat on Wall A, tilted down; tweeter axis hits Wall C about 3 ft up."
+    }
+   },
+   "posIs": "tweeter",
+   "fixedTilt": 16.5,
+   "directivity": "same",
+   "goodAngle": 30
+  },
+  "SL": {
+   "model": "Elac Unifi UB5",
+   "role": "surround",
+   "w": 7.9,
+   "d": 10.4,
+   "h": 13.4,
+   "current": {
+    "x": 22.2,
+    "y": 168.6,
+    "z": 45.6,
+    "aim": {
+     "target": "MLP"
+    }
+   },
+   "posIs": "tweeter",
+   "directivity": "Elac concentric: good coverage to about +/-30 deg.",
+   "goodAngle": 30
+  },
+  "SR": {
+   "model": "Elac Unifi UB5",
+   "role": "surround",
+   "w": 7.9,
+   "d": 10.4,
+   "h": 13.4,
+   "current": {
+    "x": 169.3,
+    "y": 167.6,
+    "z": 43.2,
+    "aim": {
+     "target": "MLP"
+    }
+   },
+   "posIs": "tweeter",
+   "directivity": "same",
+   "goodAngle": 30
+  },
+  "TRL": {
+   "model": "SVS Prime Elevation",
+   "role": "topRear",
+   "w": 6.4,
+   "d": 6.3,
+   "h": 9.3,
+   "current": {
+    "x": 4,
+    "y": 172.2,
+    "z": 85.8,
+    "aim": {
+     "point": [
+      126,
+      172.2,
+      0
+     ],
+     "note": "Flat on Wall D, aimed 10.5 ft out from D, 6 in. from C, at floor level."
+    }
+   },
+   "posIs": "tweeter",
+   "directivity": "SVS Prime Elevation: conventional 2-way, multi-angle bracket; good to about +/-30 deg.",
+   "goodAngle": 30
+  },
+  "TRR": {
+   "model": "SVS Prime Elevation",
+   "role": "topRear",
+   "w": 6.4,
+   "d": 6.3,
+   "h": 9.3,
+   "current": {
+    "x": 175.5,
+    "y": 172.2,
+    "z": 85.8,
+    "aim": {
+     "point": [
+      53.5,
+      172.2,
+      0
+     ],
+     "note": "Flat on Wall B, aimed 10.5 ft out from B, 6 in. from C, at floor level."
+    }
+   },
+   "posIs": "tweeter",
+   "directivity": "same",
+   "goodAngle": 30
+  }
+ },
+ "subs": {
+  "model": "SVS PB-1000 Pro",
+  "w": 14,
+  "d": 16,
+  "h": 15,
+  "driverZ": 8,
+  "current": [
+   {
+    "x": 8.4,
+    "y": 10,
+    "ay": 20.4
+   },
+   {
+    "x": 171.1,
+    "y": 10,
+    "ay": 20.4
+   }
+  ],
+  "note": "x,y = cabinet center; ay = driver distance from Wall A (front-firing).",
+  "map": {
+   "SW1": "left (A/D corner)",
+   "SW2": "right (A/B corner)"
+  }
+ },
+ "panels": {
+  "current": [
+   {
+    "id": "A1",
+    "wall": "A",
+    "w": 23.5,
+    "h": 45.5,
+    "c": 50.4,
+    "zc": 45,
+    "model": "GIK SlatFusor 2S",
+    "thick": 2,
+    "type": "wood slat diffuser over absorber"
+   },
+   {
+    "id": "A2",
+    "wall": "A",
+    "w": 23.5,
+    "h": 45.5,
+    "c": 154.1,
+    "zc": 45,
+    "model": "GIK SlatFusor 2S",
+    "thick": 2,
+    "type": "wood slat diffuser over absorber"
+   },
+   {
+    "id": "C1",
+    "wall": "C",
+    "w": 47,
+    "h": 47,
+    "c": 121,
+    "zc": 50,
+    "model": "4x GIK SlatFusor 1S (23.5in squares, joined 2x2)",
+    "thick": 1,
+    "type": "wood slat diffuser over absorber"
+   }
+  ]
+ },
+ "otherGear": [
+  "Denon AVR-X3800H",
+  "Nvidia Shield Pro",
+  "Sony UBP-X700M",
+  "PS5",
+  "Nintendo Switch",
+  "Philips Hue + Sync Box",
+  "4x Dayton Audio bass shakers (one per couch section)"
+ ],
+ "assumptions": [
+  "Fixed: the room (179.5 x 178.2 in., 7 ft 11 in. flat ceiling), both open doorways, the window, and your gear list. Nothing is built, removed or bought except what an option names.",
+  "The room is treated as a rigid rectangular box with open doorways; bass is a modal model with damping tuned (Q about 5) to your May 2026 A1 Evo measurements. Rooms beyond the doorways are not modeled.",
+  "The screen can go on any of the four walls or across the B/C corner (other corners are not tried). TVs sit on a wall arm 3 to 24 in. off the wall (the C6H at 24 in.); the ALR screen must be on a flat wall.",
+  "The couch keeps its shape (102 in. sofa plus a 30 x 68 in. chaise on the right) and can turn up to 45 degrees when unlocked. The active couch lock keeps it facing Wall A. Ears are 37.8 in. high and 14 in. forward of the couch back.",
+  "Movable: couch, console (legs on or off), R2 on top or on an open shelf, all speakers, both subs, ottoman, rug, your three GIK panels, and optional end tables.",
+  "Speakers: R5s on the floor, toe-in 0 to 35 degrees. Surrounds on a wall 6 in. above ear height (stands only if no wall works). R8s on the wall aligned horizontally with the R5s, tilt fixed at about 16.5 degrees, no ceiling mounts. Prime Elevations on the wall near the ceiling behind the couch.",
+  "Subs only against a wall, at least 20 in. from any walking path and 2 ft from a doorway, and they may not narrow the walkway.",
+  "A clear walkway must connect the two doorways by any route; openness also scores how much floor is walkable and how much of the walk crosses in front of the screen.",
+  "Listeners look at the screen. Speaker angles follow Dolby 5.x.4 guidance; off-axis behavior is simplified from published reviews. Panels and the rug only count where they catch a first bounce from the front three speakers.",
+  "Window glare counts little because of the dark curtains and evening viewing. The C6H size is taken from the C5; the Aetherion image offset (about 10 in.) and ALR viewing cone (about 40 degrees) are estimates."
+ ],
+ "window": {
+  "curtains": true,
+  "note": "Southeast window; dark curtains; viewing mostly in the evening."
+ },
+ "calibration": {
+  "file": "calib_summary.json",
+  "date": "2026-05-15",
+  "mlpDistancesCm": {
+   "FL": 299,
+   "C": 291,
+   "FR": 305,
+   "SL": 240,
+   "SR": 196,
+   "TFL": 368,
+   "TFR": 362,
+   "TRL": 307,
+   "TRR": 242
+  },
+  "trilateratedMLP": {
+   "x": 104.7,
+   "y": 131.7,
+   "z": 37.6,
+   "rmsIn": 2.6,
+   "note": "Least-squares fit of the measured distances to the measured tweeter positions (no latency offset). Lands within about 3.5 in. of the seat Andrew measured (102, 134.2, 37.8)."
+  },
+  "subs": "Both inverted; delays SW1 4.02 ms, SW2 4.35 ms; levels +5.0 and +7.5 dB; fronts Large with MIMO; C/surrounds 80 Hz, heights 120 Hz."
+ },
+ "materials": {
+  "couch": "fabric",
+  "rug": "fabric",
+  "curtains": "fabric, dark (cover the window)",
+  "panels": "GIK acoustic panels",
+  "floor": "luxury vinyl plank",
+  "walls": "drywall",
+  "ceiling": "drywall, flat white"
+ },
+ "heightsMount": "wall",
+ "heightsNote": "R8 Meta tilt is fixed (no swivel); Andrew prefers not to ceiling-mount heights, so the optimizer keeps all four heights wall-mounted near the ceiling (fronts on Wall A, rears kept in their measured positions on Walls D and B).",
+ "locks": {
+  "couch": {
+   "x": 12.7,
+   "backY": 148.2,
+   "tol": 6
+  },
+  "speakers": [
+   "SL",
+   "SR",
+   "TRL",
+   "TRR"
+  ],
+  "note": "Andrew is happy with the couch (may move up to 6 in.), surrounds and rear heights where they are now (2026-12-07)."
+ }
+}

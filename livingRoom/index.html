@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Living room theater planner</title>
+<meta name="claude:search" content="A home theater layout planner for one living room. It compares display options (a 65-inch OLED, an 83-inch OLED and an ultra-short-throw projector with 120- and 132-inch screens), finds the best placement and aim for the couch, screen and every speaker, and scores sampled positions along the couch for picture and sound. Dark, cinema-like page with an orbitable 3D room, seat score bars and a plain setup list.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm installer's verdict, after dark; only what you act on.
+   IDEA: the room lit like a theater before the film; the model is the page.
+   PICTURE: the orbitable 3D room with speakers drawn at their real aim.
+   COLOUR and TYPE: charcoal room, screen-white, coral house-light accent, cyan speakers; Barlow Semi Condensed + Barlow.
+   LAYOUT: verdict, four option cards, room + seat scores, setup list, one folded "how it's scored". */
+:root{color-scheme:dark;--bg:#121316;--card:#1b1d22;--line:#2c2f36;--ink:#ece8e0;--mute:#a19d95;--acc:#ff6b5a;--ok:#7fd1a0;--warn:#ffb86b}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Semi Condensed",Barlow,sans-serif;font-weight:600;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(30px,4.2vw,46px)}h2{font-size:26px;margin-bottom:12px}h3{font-size:18px}
+.band{padding:clamp(18px,3vw,36px) max(4vw,16px);max-width:1320px;margin:0 auto}
+.lede{color:var(--mute);max-width:70ch;margin:10px 0 0}.lede b{color:var(--ink)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+@media(max-width:900px){.opts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.opt{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:14px;text-align:left;font:inherit;cursor:pointer;min-height:44px}
+.opt[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.opt .sc{font:600 40px/1 "Barlow Semi Condensed";display:block;margin:6px 0}
+.opt .nm{font-weight:600}.opt small{display:block;color:var(--mute);font-size:14px;line-height:1.4}
+.opt.bad .sc{color:var(--mute)}
+.ori{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;font-size:15px}
+.ori span.lab{color:var(--mute);margin-right:4px}
+.ori button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:40px;font:500 14px Barlow;cursor:pointer}
+.ori button[aria-pressed=true]{border-color:var(--acc)}.ori button.no{color:var(--mute);text-decoration:line-through}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mute);margin:8px 2px 0}.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:20px;align-items:start}
+@media(max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
+.stage{position:relative;height:min(66vh,600px);min-height:360px;border-radius:14px;overflow:hidden;background:radial-gradient(ellipse at 50% 30%,#23262d,#0d0e10)}
+.stage canvas{display:block;width:100%;height:100%}
+.tools{position:absolute;left:10px;top:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
+.tools button{pointer-events:auto;background:#000a;color:var(--ink);border:1px solid #ffffff22;border-radius:8px;padding:8px 12px;min-height:40px;font:500 14px Barlow;cursor:pointer;backdrop-filter:blur(6px)}
+.tools button[aria-pressed=true]{border-color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.seat{display:grid;grid-template-columns:5.2em minmax(0,1fr) 2.2em;gap:8px;align-items:center;font-size:15px;margin:7px 0}
+.seat .t{height:12px;background:#ffffff12;border-radius:6px;overflow:hidden}.seat .t span{display:block;height:100%;border-radius:6px}
+.seat b{text-align:right}.seat.me{color:var(--acc);font-weight:600}
+.sub{font-size:13px;color:var(--mute);margin:-4px 0 6px 5.6em}
+ul.iss{margin:6px 0 0;padding-left:18px;color:var(--mute);font-size:15px}
+ol.steps{padding-left:22px;margin:0}ol.steps li{margin:8px 0;max-width:80ch}ol.steps b{font-weight:600}
+.muted{color:var(--mute)}.small{font-size:14px}
+details summary{cursor:pointer;color:var(--mute);min-height:44px;display:flex;align-items:center}
+details ul{color:var(--mute);font-size:14px}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#walkway::before{content:"";display:inline-block;border:2px solid #f7d74e;border-radius:50%;width:10px;height:10px;margin-right:5px;vertical-align:-2px}
+</style>
+</head>
+<body>
+<header class="band" style="padding-bottom:10px">
+  <h1 id="title">Living room theater planner</h1>
+  <p class="lede" id="lede">Loading…</p>
+</header>
+<section class="band" style="padding-top:6px;padding-bottom:10px"><div class="opts" id="opts" role="group" aria-label="Display options"></div><div class="ori" id="ori" role="group" aria-label="Where the screen goes"></div></section>
+<section class="band main" style="padding-top:6px">
+  <div>
+    <div class="stage" id="stage"><div class="tools" role="group" aria-label="Camera view">
+      <button data-view="orbit">Orbit</button><button data-view="top">Top down</button><button data-view="seat">Best seat</button>
+    </div></div>
+    <div class="legend"><span><i style="width:60px;border-radius:3px;background:linear-gradient(90deg,#ff6b5a,#ffb86b,#7fd1a0)"></i>score at ear height (<span id="ear"></span>), low to high</span><span><i style="background:none;border:2px solid #fff"></i>best spot</span><span><i style="background:#ff6b5a;border-radius:2px"></i>bare-surface bounce from the front speakers to the best spot</span><span><i style="background:#9fb7c9;border-radius:2px;height:3px"></i>walking path between doorways</span><span id="walkway"></span><span><i style="background:#7fa886;border-radius:2px"></i>your GIK panels</span></div>
+    <p class="small muted" style="margin:6px 2px 0">Drag to orbit, scroll or pinch to zoom, right-drag to pan. The dark face on each speaker is its front, and the thin lines show where each one points.</p>
+  </div>
+  <aside class="card" id="seats"></aside>
+</section>
+<section class="band"><div class="card"><h2>How to set it up</h2><p class="small muted" style="margin-top:-6px">Measured like you measure: from Walls A (screen), B (right), C (back) and D (left).</p><ol class="steps" id="steps"></ol></div></section>
+<section class="band" style="padding-top:0"><details><summary>How it's scored, and sources</summary><ul id="how"></ul></details></section>
+
+<script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.147.0/examples/jsm/"}}</script>
+<script type="module" src="planner.js"></script>
+</body>
+</html>
