@@ -1,1 +1,1 @@
-SoundViz - 2026 - Record or load sound and see it
+SoundViz - Record or load sound and see it

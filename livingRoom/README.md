@@ -1,4 +1,4 @@
-Living room theater planner - 2026 - Finds the best layout for each TV or projector option in one living room and scores every seat
+Living room theater planner - Finds the best layout for each TV or projector option in one living room and scores every seat
 
 Run `npm run dev` from the repo root and open http://localhost:3000/livingRoom/. The page opens with the measured layout. Use a display card or a fragment such as `#aeth132` to inspect a candidate. The 3D view loads Three.js from a CDN. Scores and setup instructions also work without WebGL.
 

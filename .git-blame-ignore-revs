@@ -1,0 +1,3 @@
+# Formatting-only commits, skipped by git blame (generateHome.js uses blame to date projects)
+# 2026-10-20 langViz: prettier format (no code changes)
+e3b80eed335c564fb81ab87b523f715d5be4c5ee

@@ -1,4 +1,4 @@
-St. Louis Relief - 2026 - 3D-printed true-scale model of St. Louis from USGS lidar
+St. Louis Relief - 3D-printed true-scale model of St. Louis from USGS lidar
 
 Tiles of St. Louis for a Bambu Lab A1 (0.4 mm nozzle), built straight from the USGS 3DEP lidar point cloud
 (`USGS_LPC_MO_StLouis_2017_LAS_2018`, about 2.3 points/m²). Everything is at true scale, ground and buildings

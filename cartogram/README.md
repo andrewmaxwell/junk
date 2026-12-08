@@ -1,4 +1,4 @@
-Stretchy Maps - 2026 - The world by country and the US by county, stretched so each area is proportional to a statistic
+Stretchy Maps - The world by country and the US by county, stretched so each area is proportional to a statistic
 
 # Stretchy Maps
 

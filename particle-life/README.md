@@ -1,4 +1,4 @@
-Particle Life - 2026 - 200,000 particles in several colors, each attracted to or repelled by the others by a random rule. They gather into swimmers, comets and cells, and new rules are tested for life before you see them. Runs on WebGPU.
+Particle Life - 200,000 particles in several colors, each attracted to or repelled by the others by a random rule. They gather into swimmers, comets and cells, and new rules are tested for life before you see them. Runs on WebGPU.
 
 Every pair of particles closer than `core` (a fraction of the interaction radius) pushes apart, whatever their colors, and the push grows the closer they get (like 1/distance, capped). Past the core, out to the pair's reach, each pair of colors pulls together or pushes apart by its own random attraction (-1 to 1), strongest halfway out and fading to zero at both ends. The rules aren't symmetric, so red can chase blue while blue runs from red, and that's where the moving creatures come from. Reaches run from `minReach` to 1 times the radius, so red might feel blue from far away but only notice other reds up close, which makes layered things like cells with insides.
 

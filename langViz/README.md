@@ -1,4 +1,4 @@
-Language Model Visualizer - 2026 - Watch the inner workings of a tiny GPT doing inference
+Language Model Visualizer - Watch the inner workings of a tiny GPT doing inference
 
 # langViz
 

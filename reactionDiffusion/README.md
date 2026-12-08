@@ -1,4 +1,4 @@
-Reaction Diffusion - 2023 - Two simulated chemicals feed on and spread through each other, forming spots that divide, coral, mazes and worms. Drag to paint; explore the whole feed/kill map.
+Reaction Diffusion - Two simulated chemicals feed on and spread through each other, forming spots that divide, coral, mazes and worms. Drag to paint; explore the whole feed/kill map.
 
 This is the Gray-Scott model. Chemical A is fed in everywhere at rate F. Where it meets B, two B's turn an A into a third B, and B is removed at rate F + k. Both chemicals spread out, B half as fast as A. Depending on F and k, the result is spots that keep dividing, labyrinths, worms, holes, or restless crescents and waves.
 

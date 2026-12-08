@@ -1,4 +1,4 @@
-Lambdagator - 2026 - Watch lambda calculus run, drawn as hungry alligators eating each other.
+Lambdagator - Watch lambda calculus run, drawn as hungry alligators eating each other.
 
 It's organized as 23 short lessons in four chapters, shown as a path across the top, each with a sentence on what to notice. Finished lessons get checked off, and when one ends, Next goes on to the next. To try your own expression, open "Write your own" (`\` or `λ` for lambda, single-letter variables, `λab.x` is short for `λa.λb.x`).
 

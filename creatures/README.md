@@ -1,4 +1,4 @@
-Creatures - 2026 - Strange creatures evolve their bodies and tiny brains from scratch and learn to crawl, roll, slither or walk after a wandering ball
+Creatures - Strange creatures evolve their bodies and tiny brains from scratch and learn to crawl, roll, slither or walk after a wandering ball
 
 A glowing ball wanders across a hilly field, and creatures chase it. Every visit starts from random bodies and brains: piles of boxes, balls, capsules and cylinders hinged together any which way, mostly flopping and toppling. Over the next minutes and hours each island finds its own way to keep up, and since each starts from a different random body, they get there differently: inchworms, lurching ball clusters, tumbling stick bundles that learn to turn.
 

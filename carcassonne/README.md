@@ -1,1 +1,1 @@
-Carcassonne Simulator - 2020 - Builds a valid Carcassonne map.
+Carcassonne Simulator - Builds a valid Carcassonne map.

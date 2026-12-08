@@ -1,4 +1,4 @@
-Packing Explorer - 2026 - How efficiently can copies of a shape be packed into a container?
+Packing Explorer - How efficiently can copies of a shape be packed into a container?
 
 # Packing explorer
 

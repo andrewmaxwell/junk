@@ -1,1 +1,1 @@
-Total Compute Estimator - 2026 - Measures your machine's power.
+Total Compute Estimator - Measures your machine's power.

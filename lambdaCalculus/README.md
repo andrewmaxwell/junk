@@ -1,1 +1,1 @@
-Lambda Calculus - 2022 - An educational lambda calculus interpreter.
+Lambda Calculus - An educational lambda calculus interpreter.

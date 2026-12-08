@@ -1,4 +1,4 @@
-People Network 3D - 2023 - A 3D network showing how similarly people answered a survey.
+People Network 3D - A 3D network showing how similarly people answered a survey.
 
 Everyone who took the [survey](https://forms.gle/jV1qtBsuJdsmL1AF9) rated themselves 1 to 10 on 36 traits. Each person is a dot, placed so that the distances between dots match the distances between their answers as well as 3D allows. Tap someone to see who they answered most and least like, and color everyone by any trait to see how it runs through the crowd.
 

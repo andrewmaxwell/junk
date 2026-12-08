@@ -1,4 +1,4 @@
-SSX 3 Mountain - 2026 - Fly around the whole mountain from SSX 3, reverse engineered from the GameCube disc.
+SSX 3 Mountain - Fly around the whole mountain from SSX 3, reverse engineered from the GameCube disc.
 
 All three peaks of the game's world in one place, with its terrain, objects, textures, baked lighting and skies. The levels stream in as you get close, and you can jump to any course from the list of places.
 

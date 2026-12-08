@@ -1,4 +1,4 @@
-Another Raytracer - 2026 - A WebGPU path tracer with fog, rainbow glass, teapots, fractals, and depth of field.
+Another Raytracer - A WebGPU path tracer with fog, rainbow glass, teapots, fractals, and depth of field.
 
 A progressive path tracer in a WebGPU compute shader: balls, flat panels, Utah teapots, brilliant cut diamonds, Menger sponges and Mandelbulbs, in paint, varnished paint, metal, glass and light.
 

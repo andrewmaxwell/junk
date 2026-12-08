@@ -1,4 +1,4 @@
-Oscillating Reaction - 2023 - Spiral waves of the Belousov-Zhabotinsky reaction. Drag to break a wave and watch its ends curl into spirals.
+Oscillating Reaction - Spiral waves of the Belousov-Zhabotinsky reaction. Drag to break a wave and watch its ends curl into spirals.
 
 The Belousov-Zhabotinsky reaction is a chemical mixture that keeps switching between two states instead of settling down. Spread thinly in a dish, it carries waves that look like these.
 

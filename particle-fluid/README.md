@@ -1,1 +1,1 @@
-Fluid Particle Simulator - 2019 - Cohesive particles that interact as particles of a fluid.
+Fluid Particle Simulator - Cohesive particles that interact as particles of a fluid.

@@ -1,1 +1,1 @@
-Tree Game - 2026 - Build a tree and grow fruit.
+Tree Game - Build a tree and grow fruit.

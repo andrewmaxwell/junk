@@ -72,6 +72,13 @@ const snippet = (p, words) => {
   return `<div class="snippet">${start ? '…' : ''}${highlight(text, words)}${end < 0 ? '' : '…'}</div>`;
 };
 
+// "May 2025", or just the year for a project dated only by its README
+const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+const made = (date) =>
+  date.length < 7
+    ? date
+    : `${months[date.slice(5, 7) - 1]} ${date.slice(0, 4)}`;
+
 let animate = true;
 const card = (p, words, index) =>
   `<a href="${esc(p.filePath)}/" class="item${animate ? ' entering' : ''}" style="animation-delay: ${Math.min(index, 12) * 0.04}s"${p.preview ? ` data-preview="home/previews/${esc(p.filePath)}.mp4"` : ''}>
@@ -79,12 +86,10 @@ const card = (p, words, index) =>
       <img src="home/thumbs/${esc(p.filePath)}.webp" loading="${index < 8 ? 'eager' : 'lazy'}" alt="" onload="this.classList.add('loaded')"/>
     </div>
     <div class="item-content">
-      <div class="title-row">
-        <strong>${highlight(p.title, words)}</strong>
-        ${words.length ? `<span class="year-badge">${p.year}</span>` : ''}
-      </div>
+      <strong>${highlight(p.title, words)}</strong>
       <div class="desc">${highlight(p.desc, words)}</div>
       ${words.length ? snippet(p, words) : ''}
+      <div class="made">${made(p.date)}</div>
     </div>
   </a>`;
 
@@ -96,21 +101,14 @@ function render() {
     results = data
       .map((p) => ({p, s: score(p, words)}))
       .filter((r) => r.s)
-      .sort((a, b) => b.s - a.s || b.p.year - a.p.year)
+      .sort((a, b) => b.s - a.s || b.p.date.localeCompare(a.p.date))
       .map((r) => r.p);
     container.innerHTML = results.length
       ? `<section><h2>${results.length} match${results.length === 1 ? '' : 'es'}</h2><div class="grid">${results.map((p, i) => card(p, words, i)).join('')}</div></section>`
       : `<p class="message">Nothing matched “${esc(searchInput.value.trim())}”.</p>`;
   } else {
     results = data;
-    const years = [...new Set(data.map((p) => p.year))];
-    let index = 0;
-    container.innerHTML = years
-      .map((year) => {
-        const projects = data.filter((p) => p.year === year);
-        return `<section><h2>${year}</h2><div class="grid">${projects.map((p) => card(p, words, index++)).join('')}</div></section>`;
-      })
-      .join('');
+    container.innerHTML = `<section><div class="grid">${data.map((p, i) => card(p, words, i)).join('')}</div></section>`;
   }
   animate = false;
   watchPreviews();

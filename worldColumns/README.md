@@ -1,4 +1,4 @@
-World Columns - 2026 - The world as a path-traced field of columns: city lights glowing under the moon, open-window weather, elevation, population, travel time, rain and household size.
+World Columns - The world as a path-traced field of columns: city lights glowing under the moon, open-window weather, elevation, population, travel time, rain and household size.
 
 The world's land in columns on an Equal Earth map, each as tall as one number for that place, path traced with soft shadows and light bouncing between them. The tabs at the top right (or keys 1–7) pick the map:
 

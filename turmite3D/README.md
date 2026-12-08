@@ -1,4 +1,4 @@
-3D Turmites - 2026 - Langton's ant on a cubic grid: type a rule of turns and pitches, and watch up to 48 ants build cages, stars, coral and highways out of voxels.
+3D Turmites - Langton's ant on a cubic grid: type a rule of turns and pitches, and watch up to 48 ants build cages, stars, coral and highways out of voxels.
 
 # 3D Turmites
 

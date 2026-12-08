@@ -1,1 +1,1 @@
-Fourier Drawing - 2024 - Draw a shape and see what happens.
+Fourier Drawing - Draw a shape and see what happens.

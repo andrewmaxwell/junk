@@ -1,1 +1,1 @@
-Another Ray Tracer - 2021 - Based on smallpt by Kevin Beason
+Another Ray Tracer - Based on smallpt by Kevin Beason

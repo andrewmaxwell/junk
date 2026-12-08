@@ -1,4 +1,4 @@
-Health - 2026 - Joining sleep, CPAP, air quality, weather, and journal data to explain how I feel
+Health - Joining sleep, CPAP, air quality, weather, and journal data to explain how I feel
 
 Questions like "why did I wake up at 5am?", "why did I get a headache?", and "why am I so tired?", answered by joining data from several sources on one timeline.
 

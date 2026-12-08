@@ -1,1 +1,1 @@
-Temperature Fluid - 2024 - A fluid solver with temperatures
+Temperature Fluid - A fluid solver with temperatures

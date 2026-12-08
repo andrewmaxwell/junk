@@ -1,1 +1,1 @@
-Simple Verlet Physics - 2022 - A quick proof of concept for a simple physics engine.
+Simple Verlet Physics - A quick proof of concept for a simple physics engine.

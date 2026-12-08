@@ -1,4 +1,4 @@
-Weather Station - 2026 - Always-on living room display of the time, outdoor weather, forecast and indoor air.
+Weather Station - Always-on living room display of the time, outdoor weather, forecast and indoor air.
 
 The page on the living room tablet, viewed from a couch about 10 ft away. [weather-station-android](https://github.com/andrewmaxwell/weather-station-android) (private) shows it full-screen and passes in the Aranet4 and Sensi readings; that repo covers the app and the tablet.
 

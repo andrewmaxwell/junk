@@ -1,207 +1,305 @@
 [
   {
+    "filePath": "creatures",
+    "title": "Creatures",
+    "date": "2026-11-28",
+    "year": 2026,
+    "desc": "Strange creatures evolve their bodies and tiny brains from scratch and learn to crawl, roll, slither or walk after a wandering ball",
+    "preview": true,
+    "text": "A glowing ball wanders across a hilly field, and creatures chase it. Every visit starts from random bodies and brains: piles of boxes, balls, capsules and cylinders hinged together any which way, mostly flopping and toppling. Over the next minutes and hours each island finds its own way to keep up, and since each starts from a different random body, they get there differently: inchworms, lurching ball clusters, tumbling stick bundles that learn to turn. Drag the ball to lead them around. Tap a creature (or its row) to follow it and watch its brain think, and press Ancestors to race it against its own island's earlier champions and see what it learned. Drag a creature to shove it and see whether it recovers. Drag empty space to look around; scroll or pinch to zoom. Share in the brain panel makes a link that brings that exact creature back as a grey runner, for anyone. Progress is saved in your browser, so a reload carries on where it left off, unless the simulation itself has changed since, which starts over on its own; Start over clears it. How it works A creature's genes are a tree of parts ( genome.js ). Each part is a box, capsule, ball or cylinder with its own length, width and depth, from 2 to 70 cm, spread evenly on a log scale as sizes are in nature. It grows out of some spot on its parent's surface, pointing away from the parent's center and then turned a little, and swings on a hinge whose axis can point any way, within limits that also evolve. Or it's fused solid to its parent. A part can repeat up to 5 times, each copy growing from the tip of the last and turned the same way again, so chains curl into spines, tails and tentacles, and copies can taper. It can be mirrored, which copies it and everything below it to the other side of its parent. Any part can have up to 4 children, and a creature has at most 20 parts in all and fits in a 2 m box. Mutations nudge a handful of numbers (usually a few, now and then a few dozen), and now and then add, remove, copy or reshape a part, change its repeats, or switch its mirror or fusing on or off. A newly grown part starts out silent, sensing nothing and holding still, so it doesn't scramble a brain that works; evolution can then put it to use. Children whose bodies can't be built (parts overlapping, too big, or a joint between parts that weigh more than 10 times as much as each other) are bred again. Parts weigh what their size says at 1000 kg/m³, about what animals weigh. Each joint has a muscle as strong as muscle as thick as the joint could be: 300 kPa, about vertebrate muscle's peak, across its cross-section, so a joint 4 cm thick manages about 60 N·m. A muscle is a damped spring toward the angle the brain picks, too soft to swing what it moves faster than 5 times a second, and like a real muscle it takes time to switch on and off: its pull follows the brain's command with a 30 ms lag. Without that lag, brains flipped their commands 30 times a second and creatures got around by shaking, which only worked at the simulator's 60 Hz step. Parts collide with each other and with the ground, except the two parts at each joint. Its brain has 16 hidden neurons. Every step it senses each joint's angle, whether each part touches the ground, which way is down for its first part (the root), how fast it's moving and spinning, which way the ball is from the root and how far, and a clock, and picks a target angle for each joint. The hidden neurons also hear what they were all doing a step earlier, which gives the brain a short memory. Every copy of every part carries its own wiring to and from the hidden neurons, so mirrored limbs can learn to move out of step, and when a part is copied the copy starts out moving like the original. In the brain view, a line's color is its weight's sign (orange excites, blue inhibits) and its brightness is how much signal is flowing along it at that moment. Arcs beside the hidden neurons are memory. A neuron's fill is its current activity. Point at or tap a"
+  },
+  {
+    "filePath": "snowflake",
+    "title": "Snowflake",
+    "date": "2026-11-25",
+    "year": 2026,
+    "desc": "Draw the weather a snow crystal falls through and watch it grow in 3D: plates, columns, ferny stars, and everything in between.",
+    "preview": false,
+    "text": "Growth follows Gravner and Griffeath's mesoscopic model of snow crystals (\"Modeling snow-crystal growth: a three-dimensional mesoscopic approach\", 2009) on a lattice of hexagonal prisms, run on WebGPU. Vapor diffuses toward the crystal, condenses on its surface, and cells join the crystal once they've gathered enough, more easily the more crystal they touch. Branching, faceting, ridges and hollows all come out of that. One change from the paper: at column temperatures its rule that fills in inside corners starved of vapor is replaced by inside corners joining more easily (concave ice grows faster), more so the wetter the air. The paper's rule sealed the hollows off with a floor every few layers and left the long faces ribbed; now columns have flat, clear faces and a stepped cone-shaped hollow at each end, like real hollow columns. The six-fold symmetry comes from the lattice, as it comes from ice's molecules in real snow, and only 1/24 of the crystal is simulated. The chart in the corner is temperature across and supersaturation over ice up: how much more water vapor the air holds than ice is in balance with. Its colors show what grows where, warm for plates and cool for columns, brighter the wetter the air, and pointing at it names the crystal that grows there. The dashed line is water saturation. Inside a cloud, droplets keep the air near that line, which is why ferny stars, which need air near water saturation at about -15°C, are common, while the far top of the chart is only reached in a lab. Drag on the chart to draw a path, or click to hold one spot; the dot moves along the path as the crystal grows. Random weather draws a smooth wandering path, so every crystal comes out different. Temperature sets how much harder a new layer is to start on the top face than on the sides (real crystals flip between plates and columns twice between 0 and -22°C), and how close the air is to water saturation sets how much vapor the model has. Near water saturation at plate temperatures the model also shifts toward settings found by a search for open, branched crystals (every attachment threshold about doubled, with ten times the melting), so plates give way to sectored plates and then to fernlike stellar dendrites, thin arms with side branches and open gaps between them, as in real snow. The region labels follow Libbrecht's morphology diagram, but the mapping from the chart to the model's parameters is hand tuned, so the model's crystals only roughly match where real ones grow. The URL keeps the path, grid size and lighting, so a link grows the same crystal. Speed is how long a crystal takes to grow: about 5 seconds at Normal (a few weathers that need tens of thousands of steps take up to about 7), 15 at Slow, and as fast as the GPU allows at Fast. While it grows the preview follows light through only two surfaces, and the full picture builds once it stops. The preview is path traced: rays march through the cells, and at each surface of the ice they either reflect or bend through it, picked at random by Fresnel's odds, until they get out to the light (up to 32 bounces once the crystal is still). Averaging the frames adds up every way light gets through the crystal, including light bouncing between branches. A thin lens adds a macro photo's shallow focus (Focus blur, in Look; just a hint by default, since real micrographs are sharp across the crystal), and AgX filmic tone mapping keeps the background dark and fades the brightest glints toward white, as film does. Lighting copies how real snowflakes are photographed: dark field (a ring of light behind the crystal, so flat ice looks dark and edges and ridges glow), a colored Rheinberg backlight like Libbrecht's photos, outdoors on a dark mitten under an overcast sky, a rainbow ring (a segmented color filter, so each edge takes the color of the way it bends the light), or standing on a pale floor with a small, low lamp behind it, shining through the ice toward the camera, where a second pass t"
+  },
+  {
+    "filePath": "reactionDiffusion",
+    "title": "Reaction Diffusion",
+    "date": "2026-11-18",
+    "year": 2026,
+    "desc": "Two simulated chemicals feed on and spread through each other, forming spots that divide, coral, mazes and worms. Drag to paint; explore the whole feed/kill map.",
+    "preview": true,
+    "text": "This is the Gray-Scott model. Chemical A is fed in everywhere at rate F. Where it meets B, two B's turn an A into a third B, and B is removed at rate F + k. Both chemicals spread out, B half as fast as A. Depending on F and k, the result is spots that keep dividing, labyrinths, worms, holes, or restless crescents and waves. Pattern jumps to a named spot in F/k space. F and k glide there, and fresh seeds are scattered over what's already on screen, so you can watch one pattern turn into the next. Drift F and k (on by default) lets each part of the screen sit at slightly different, slowly wandering settings: F slides along the dashed line, where the patterns are, and k keeps its distance from it. Borders between regimes keep moving, so even patterns that would freeze keep reorganizing. The card plots the spread of settings on screen and gives their range. Stir carries everything along a slow, swirling flow, the curl of a wandering stream function, so it neither piles chemicals up nor thins them out. This isn't part of Gray-Scott; it's stirring added on top, and it turns mazes into flowing fingerprints. On by default at 0.4; set it to 0 for pure Gray-Scott. Trails & growth : newborn B glows in each palette's accent color and fades over a few seconds, so you can see where things are growing, and B that has just left a spot leaves a fading trail. Tour when idle : after 20 seconds with no input it moves through the presets and palettes, one every 25 seconds. Touching it takes back control; after that it waits 90 seconds before touring again. The card's map shows F (up) against k (right). Drag on it to change them live. The dots are the presets. The dashed line is k = √F/2 − F: to its left, A and B can settle into a smooth uniform blend; to its right, pure A is the only uniform state, and B survives only as patterns, if at all. Map of every F, k runs every point of that square at once, F rising up the screen and k across it, the way Pearson's 1993 figure catalogued them. Tap a spot to use its F and k everywhere. Drag to paint seeds of B. Right-drag, shift-drag or Brush erases wipes back to pure A. Space pauses, M toggles the map. If B dies out everywhere, it says so and scatters new seeds; if those die too, nothing survives at that F and k. The URL keeps the pattern (or F and k), the colors, drift, stir, trails, and whether the map is showing, so a link reproduces the settings. Patterns grow from random seeds, so they won't come out exactly the same. It runs on the GPU in WebGL2, at about one cell per 2.5 CSS pixels, so patterns are the same size on a phone and a monitor. It uses Pearson's diffusion rates, grid spacing and time step (Da = 2×10⁻⁵, Db = 10⁻⁵, 256 cells per 2.5 units, dt = 1), so F and k mean the same here as in his paper and Robert Munafo's Xmorphia catalog. The Laplacian is the isotropic 9-point stencil, so spots come out round."
+  },
+  {
     "filePath": "turmite3D",
     "title": "3D Turmites",
+    "date": "2026-11-13",
     "year": 2026,
     "desc": "Langton's ant on a cubic grid: type a rule of turns and pitches, and watch up to 48 ants build cages, stars, coral and highways out of voxels.",
     "preview": true,
     "text": "3D Turmites An ant walks a 3D grid of cells. Each cell has a state, and the rule gives one letter per state: L / R turn left or right U / D pitch up or down N carry straight on B turn back Each step the ant reads its cell's state, turns by that state's letter, advances the cell to the next state (wrapping to 0), and steps forward. The ant keeps track of which way is up, so \"left\" is always its own left. A rule of only L and R never leaves the plane, so RL is exactly Langton's ant, highway and all. Type a rule (2–12 letters), pick a preset, or roll a random one. Random only offers rules that build a real sculpture with one ant for at least 30,000 steps, though plenty turn into a highway after that. Drag to orbit and scroll or pinch to zoom. Space pauses and . takes one step. Copy link puts the rule, the number of ants and the step count in the URL, so a shared link reopens the same sculpture, paused. Several ants Ants starts 2, 4, 8, 24 or 48 ants as mirror images or rotations of the first, a few cells from the origin. Each step they all read their cells before any of them writes, so the result doesn't depend on their order, and the sculpture keeps the symmetry of the formation forever: 48 ants have the full symmetry of the cube. A mirrored ant is left-handed, so its L is a right turn. The same rule usually builds something quite different with more ants: LRRL never leaves the plane with one ant, and builds an octahedral cage with 48. Time Drag Time to scrub back and forth through the sculpture's history. The simulation is deterministic, so going back just replays it from step 0, which takes a few frames for a few hundred thousand steps. Color Color by Age shades each voxel by when an ant last left it, from indigo for the oldest through magenta and orange to pale yellow for the newest (on a squared scale, so the palest colors are kept for the last moments). It shows the order in which the sculpture grew. State gives each cell state its own color instead, which shows the rule at work. Notes Every rule is deterministic: a single ant starts at the origin facing +x with +y up. Many rules wander chaotically for a while and then lock into a highway , a pattern that repeats while moving in a straight line forever, like 2D Langton's ant does after about 10,000 steps. LRUD does it after about 94,000 steps, and even the default LRULL does it after about 400,000. Turn on Follow the ant to stay close once it does. It pauses when it would draw more faces than the device's budget (3M on desktop, 1M on touch devices), store more than 2,000 chunks (600 on touch devices; each is 160 KB), or reach ±32,000 cells. Corners hemmed in by neighbors are darkened with per-vertex ambient occlusion, and one light, up and to the left of the viewer, casts soft shadows. The ants glow through the sculpture so you can always find them. Code turmite.js : the ants and an unbounded grid of 32³ chunks holding each cell's state and the step it was last visited. One ant runs about 20M steps/s in Node. mesher.js : builds one mesh per chunk, with only the faces that touch empty cells. Each vertex carries its cell's state, age and ambient occlusion, about 0.7 ms per chunk. main.js : three.js scene, the shader that turns state and age into color, camera framing, time scrubbing, lil-gui controls and URL state. node test turmite3D/turmite.test.js checks the ants, states and ages cell for cell against a slow, independent version that turns with rotation matrices, for every formation. It also checks that 48 ants keep the cube's symmetry, that RL reaches Langton's highway (period 104, moving 2 cells diagonally) and that the mesher emits exactly one outward-facing quad per exposed face."
   },
   {
-    "filePath": "anotherRaytracer",
-    "title": "Another Raytracer",
-    "year": 2026,
-    "desc": "A WebGPU path tracer with fog, rainbow glass, teapots, fractals, and depth of field.",
-    "preview": false,
-    "text": "A progressive path tracer in a WebGPU compute shader: balls, flat panels, Utah teapots, brilliant cut diamonds, Menger sponges and Mandelbulbs, in paint, varnished paint, metal, glass and light. Drag to orbit, shift-drag or right-drag to pan, scroll to zoom; on a phone, pinch to zoom and drag two fingers to pan. Click or tap anything to select it and focus on it. Each scene opens with a line saying what it is, with arrows to the next; ← and → do the same. The URL keeps the scene, the view, any edits and any changed settings, so the address bar is a shareable link. Keys: space pauses, r resets the view, d toggles the denoiser, t cycles tone curves, h toggles HDR, n shows refining tiles, Esc deselects. Scenes: cornell : a Cornell-box hallway lit by a ceiling panel, with mirror, glass, amber glass, gold and glossy balls veach : the multiple importance sampling test scene from Eric Veach's thesis shafts (the default): a foggy room lit through window blinds caustics : glass balls focusing light into their shadows teapots : a glass teapot the color of tea, glazed china and gold, lit like a product photo: a softbox, a dim fill, and strip lights behind that outline the glass fractals : a glass Menger sponge casting a lattice of caustics, a gold Mandelbulb, and a white sponge lit down its tunnels lasers : a ball lens: seven parallel green laser beams through a slightly cloudy glass ball in a hazy room, crossing behind it, the outer ones closer (spherical aberration). Each beam lies on the path Snell's law gives, which was worked out separately and projected onto a render to check: beams 8.5 off the axis cross 11.5 past the ball's center, 3 off cross 14.6 diamond : a big round brilliant in a jeweler's light tent: a ring of softboxes that light whole facets, 40 small lights for sparkle and fire, and one small bright light behind it whose light the stone scatters into its shadow. Little gets through: a brilliant sends most light back out the top mirrors : two facing mirrors reflecting glowing orbs into the distance bokeh : balls on a walnut table, with fairy lights blurred into discs sunset : a low sun, a physically based sky, and hazy air glowing around the sun neon : a dark gallery lit by colored tubes, after Dan Flavin rgb : red, green and blue lights casting cyan, magenta and yellow shadows window : a dusty attic lit only by late sun through a round stained glass window set deep in the wall, ruby, amber, green and cobalt in four quarters, which casts four colored beams through the haze onto the floorboards, rippled by the old wavy glass, in a whitewashed room lit only by that light and what it bounces Editing : the Objects folder changes whatever is selected (outlined in gold): its material, color, gloss, roughness, brightness, size, a teapot's, diamond's or fractal's turn, a sponge's levels of holes or a Mandelbulb's power, and glass's frost, index of refraction and haze. Drag a selected ball or teapot to move it. add a ball , add a teapot and add a fractal drop one on the floor in view, clear of what's there; Backspace deletes; undo all edits restores the scene. Walls and floors can be lights too: make Cornell's ceiling one for the classic soft-shadowed box. How it renders: Light : each bounce aims a shadow ray at one light, picked by how bright it looks from there, within the cone a ball covers or the solid angle a panel covers (Ureña's spherical rectangles), and also bounces at random. Multiple importance sampling weighs the two. Paths end at random once they carry little light. Materials : rough reflections are GGX microfacets, sampled by visible normals, with the light lost between facets added back (Turquin). Reflections follow Fresnel: varnish reflects 4% head on and nearly all at grazing angles, metal whitens toward grazing, and glass uses the exact formula. Colored glass absorbs with distance. Glass panels are thin panes, like a window's: light goes straight through, tinted by their color, and the two faces reflect 2R / (1 +"
-  },
-  {
-    "filePath": "drinks",
-    "title": "Barista Bot",
-    "year": 2026,
-    "desc": "A web app that helps you figure out what to drink at my house.",
-    "preview": false,
-    "text": ""
-  },
-  {
-    "filePath": "creatures",
-    "title": "Creatures",
-    "year": 2026,
-    "desc": "Strange creatures evolve their bodies and tiny brains from scratch and learn to crawl, roll, slither or walk after a wandering ball",
-    "preview": true,
-    "text": "A glowing ball wanders across a hilly field, and creatures chase it. Every visit starts from random bodies and brains: piles of boxes, balls, capsules and cylinders hinged together any which way, mostly flopping and toppling. Over the next minutes and hours each island finds its own way to keep up, and since each starts from a different random body, they get there differently: inchworms, lurching ball clusters, tumbling stick bundles that learn to turn. Drag the ball to lead them around. Tap a creature (or its row) to follow it and watch its brain think. Drag a creature to shove it and see whether it recovers. Drag empty space to look around; scroll or pinch to zoom. Share in the brain panel makes a link that brings that exact creature back as a grey runner, for anyone. Progress is saved in your browser, so a reload carries on where it left off, unless the simulation itself has changed since, which starts over on its own; Start over clears it. How it works A creature's genes are a tree of parts ( genome.js ). Each part is a box, capsule, ball or cylinder with its own length, width and depth, from 2 to 70 cm, spread evenly on a log scale as sizes are in nature. It grows out of some spot on its parent's surface, pointing away from the parent's center and then turned a little, and swings on a hinge whose axis can point any way, within limits that also evolve. Or it's fused solid to its parent. A part can repeat up to 5 times, each copy growing from the tip of the last and turned the same way again, so chains curl into spines, tails and tentacles, and copies can taper. It can be mirrored, which copies it and everything below it to the other side of its parent. Any part can have up to 4 children, and a creature has at most 20 parts in all and fits in a 2 m box. Mutations nudge a handful of numbers (usually a few, now and then a few dozen), and now and then add, remove, copy or reshape a part, change its repeats, or switch its mirror or fusing on or off. A newly grown part starts out silent, sensing nothing and holding still, so it doesn't scramble a brain that works; evolution can then put it to use. Children whose bodies can't be built (parts overlapping, too big, or a joint between parts that weigh more than 10 times as much as each other) are bred again. Parts weigh what their size says at 1000 kg/m³, about what animals weigh. Each joint has a muscle as strong as muscle as thick as the joint could be: 300 kPa, about vertebrate muscle's peak, across its cross-section, so a joint 4 cm thick manages about 60 N·m. A muscle is a damped spring toward the angle the brain picks, too soft to swing what it moves faster than 5 times a second, and like a real muscle it takes time to switch on and off: its pull follows the brain's command with a 30 ms lag. Without that lag, brains flipped their commands 30 times a second and creatures got around by shaking, which only worked at the simulator's 60 Hz step. Parts collide with each other and with the ground, except the two parts at each joint. Its brain has 16 hidden neurons. Every step it senses each joint's angle, whether each part touches the ground, which way is down for its first part (the root), how fast it's moving and spinning, which way the ball is from the root and how far, and a clock, and picks a target angle for each joint. The hidden neurons also hear what they were all doing a step earlier, which gives the brain a short memory. Every copy of every part carries its own wiring to and from the hidden neurons, so mirrored limbs can learn to move out of step, and when a part is copied the copy starts out moving like the original. In the brain view, a line's color is its weight's sign (orange excites, blue inhibits) and its brightness is how much signal is flowing along it at that moment. Arcs beside the hidden neurons are memory. A neuron's fill is its current activity. Point at or tap a neuron to read its name and value. Evolution runs in Web Workers, one island per worker (up to 8, "
-  },
-  {
-    "filePath": "lambdagator",
-    "title": "Lambdagator",
-    "year": 2026,
-    "desc": "Watch lambda calculus run, drawn as hungry alligators eating each other.",
-    "preview": true,
-    "text": "It's organized as 23 short lessons in four chapters, shown as a path across the top, each with a sentence on what to notice. Finished lessons get checked off, and when one ends, Next goes on to the next. To try your own expression, open \"Write your own\" ( \\ or λ for lambda, single-letter variables, λab.x is short for λa.λb.x ). It's drawn as Bret Victor's Alligator Eggs: each lambda is a hungry alligator guarding its family, each variable is an egg the color of the alligator it belongs to, and old gray alligators group things like parentheses. An alligator eats whatever is to its right, then dies, and each of its eggs hatches into a copy of what it ate. Nothing moves until you press Next. Before each step, the hungry alligator opens its mouth and the caption says what will happen; Next plays it: the meal shrinks into the mouth, then flies out to each of its eggs, growing back to full size as the eggs crack open and the alligator dies. \"⏩ Fast forward\" plays the rest quickly (or all of it again, if it's finished), speeding up through the middle of long runs and slowing down at the end. Underneath, the expression is written in the usual notation, colored to match the alligators, with the part about to change underlined. Reduction is normal order (leftmost, outermost first), so it finds a normal form whenever one exists. Between steps, click any hungry alligator with something to its right to have it eat next instead. Variables get renamed to avoid capture, but that isn't animated, since the colors already tell the alligators apart. Uppercase names like TRUE , ADD , and Y are built in, numbers are Church numerals, and you can define your own on separate lines ( TWICE = λfx.f(fx) ). Nothing is hidden behind the names: under each lesson's goal is every definition it depends on, built up from plain lambdas (factorial lists Y, TRUE, FALSE, ISZERO, MUL, PRED, the numbers, and FACT itself). Names show up as chips with a faint drawing of their alligators inside, and unfold only when they're applied, with a caption explaining what they mean. When part of the expression turns back into exactly something with a name, like the recursion in the factorial example becoming FACT again, it's folded back into a chip so big expressions stay readable. The final result is recognized if it matches a name or number. To see why names like TRUE = λab.a and MUL = λmnf.m(nf) are defined the way they are, each one has a \"Why?\" that works backward from what it needs to do to the lambda that does it, with a \"Try it\" button. The \"What the names do\" examples show each one in action on eggs with no alligator, which stand in for anything, like x and y in algebra: 3 f x hatches into f(f(f x)) . The \"What is this?\" dialog explains what lambda calculus is and why it matters, illustrates the rules, and says how the alligators map to the usual notation. Files: lambda.js : parsing, reduction steps, and writing terms out gatorLayout.js : where each alligator and egg goes stage.js : draws layouts and animates between them animate.js : the animation for each kind of step captions.js : what the captions say names.js : what each built-in name means and why it's built that way examples.js : the lessons help.js : the \"What is this?\" and \"Why?\" dialogs, and the list of built-in names main.js : the controls and stepping through test/lambda.test.js : tests for lambda.js . Run them with node test lambdagator/test/ .test.js The older text-based interpreter is in ../lambdaCalculus ."
-  },
-  {
-    "filePath": "langViz",
-    "title": "Language Model Visualizer",
-    "year": 2026,
-    "desc": "Watch the inner workings of a tiny GPT doing inference",
-    "preview": true,
-    "text": "langViz A tiny GPT (4 layers, d_model 96, 4 heads, 8.1k-token vocab, 1.2M params) trained on the KJV bible, running inference entirely in the browser in vanilla JS. The page is a near-chrome-free ambient piece: it auto-generates KJV-flavored text one token at a time from a fixed prompt (looping every 96 generated tokens) and renders a pannable/zoomable visualization of the whole network lighting up as it infers. On-screen controls are a prompt box and transport at the top and a stage rail along the bottom; the sampling constants are fixed in js/main.js . The tokenizer is word-level with a character fallback : the 8k most common words/punctuation are whole tokens (99.3% of the corpus), and any rarer word is spelled out as a first character plus -continuation pieces. So every word is representable and there is effectively no — the model can even invent plausible proper nouns letter by letter. Ask it questions Two interactions turn it from a thing you watch into a thing you experiment on: Knock parts out. Click any attention or MLP branch in the network, a single head's row in an attention panel, or a row of the attribution panel, and that component stops responding to the text. It still computes, so you still see its activations, but what it writes to the residual stream is replaced by its average output over real KJV text (mean-ablation; a knocked-out head has its slice replaced by its average before W_O ). The current step is recomputed at once on the same window with the same produced token, even while paused, and generation carries on with the broken model. A panel at the top of the right rail shows what the intact model would say on that exact window next to what the knocked-out one gives the same token and what it now says instead. Attribution says what wrote toward the token ; this is the experiment that says whether the model needed it. Knockouts are kept in the URL ( ?off=m0,a1h2 ), as is a custom prompt ( ?p=… ). Why the mean, not zero. Zeroing a part hands the later layers a value they never saw in training, so a big effect might be the model reacting to garbage rather than missing what the part knew. Mean-ablation removes only the information. The means live in ablation_means.json (11KB, from node tools/means.mjs : 600 seeded random 64-token windows of the corpus, 38,400 positions). It carries a fingerprint of the weights; a stale or missing file makes the page fall back to zero-ablation with a console warning. What you find. Measured on 40 windows from the held-out tail (2,520 next-word predictions), as the extra bits per token the knocked-out model needs to predict the real text (intact: 6.04 bits, top-1 right 25.8% of the time): knock out mean-ablation zero-ablation top-1 right (mean) : : : block 0 MLP +1.87 +1.86 10.0% block 0 attn +0.23 +0.26 22.3% blocks 1-3 MLP +0.14 to +0.16 +0.18 to +0.23 23.7-24.3% blocks 1-3 attn +0.06 to +0.10 +0.11 to +0.16 24.1-24.8% one head +0.02 or less (b0 head 0: +0.07) +0.06 or less 25% Block 0's MLP is the one that matters , and that survives the switch to mean-ablation unchanged, so it is not an artifact of zeros. Without it the model stutters: Thus saith the LORD; that I will will will put my my my Israel . Zero-ablation overstated everything else by roughly 20-100%: the later blocks refine the guess more gently than zeros suggested. Single heads barely matter (differences under 0.01 bits, including the small negative ones, are noise at this sample size): the four heads overlap enough that expect head knockouts to look like they do nothing. That is the result, not a bug. Inspect any word. Every word in the strip is tinted by how much it surprised the model ( -log2 p , red from 5 bits, full at 17). Hover or tap one to see the probability the model gave it, its rank, and the eight words it expected instead; click to pin the popover (this pauses generation), then pick an alternative to rewrite the text from that word on . Words you chose get a dotted underline. Type Thus saith the"
-  },
-  {
-    "filePath": "mowFast",
-    "title": "MowFast",
-    "year": 2026,
-    "desc": "A game where you have to mow every patch in as few moves as you can.",
-    "preview": false,
-    "text": ""
-  },
-  {
-    "filePath": "murmuration",
-    "title": "Murmuration",
-    "year": 2026,
-    "desc": "250,000 birds flocking over a roost at dusk, running on WebGPU",
-    "preview": true,
-    "text": ""
-  },
-  {
-    "filePath": "neuralNetwork",
-    "title": "Neural Network",
-    "year": 2026,
-    "desc": "A visualization of a network learning to separate two spirals of colored dots.",
-    "preview": true,
-    "text": ""
-  },
-  {
-    "filePath": "optics",
-    "title": "Optics Simulator",
-    "year": 2026,
-    "desc": "Drag lenses, prisms and droplets around and watch light bend, focus, and split into rainbows.",
-    "preview": true,
-    "text": ""
-  },
-  {
-    "filePath": "packing",
-    "title": "Packing Explorer",
-    "year": 2026,
-    "desc": "How efficiently can copies of a shape be packed into a container?",
-    "preview": true,
-    "text": "Packing explorer A browser-only packing experiment, mostly 2D: how tightly do N copies of a shape fit inside a container? The live view shows the current search; the smaller view always keeps the best feasible packing found so far. No replay or server-side solving is required. One container is curved. \"Sphere (surface)\" packs pieces onto a sphere's surface rather than into an outline: spherical caps for the circle the Tammes problem and regular spherical polygons for the rest. It has to be served over HTTP, since module workers cannot reliably run from file URLs. From the repo root: Open . The search starts as soon as the page loads and restarts whenever a control changes. Pause/Resume controls the worker; Reset restarts with a new random seed, as does Run again once a search has finished. The actual seed is shown below the attempt log and can be passed to PackingSolver to reproduce a run. The search uses several CPU cores: one module worker per core, less one left for the page, up to eight. Restarts are already independent no attempt hands the next anything but the global best so the workers never talk to each other; each runs the full restart budget from its own seed, and the page keeps the best layout any of them finds. Worker i runs seed seed + i , and only worker 0 opens from the aligned lattice ( latticeStart ), because that opening is the same whatever the seed. One worker at a time streams its live layout to the current-search view; the others report progress a few times a second, and the view hands over when the watched one finishes. As soon as any worker reaches the area lower bound, the rest are stopped. \"s CPU\" below the log sums compute time over all workers. The controls are mirrored into the query string ( ?container=&item=&n=&aspect= ), so a refresh keeps the current problem and a URL can be shared or bookmarked. Search and contact handling The outer loop shrinks the container, then attempts to repair overlaps at that fixed size. Failed repairs are inconclusive; they reduce the next shrink step and increase exploration. A feasible result updates the global best immediately. Efficiency is based exclusively on that saved feasible result. The aligned first start initially settles by translation only. This prevents unnecessary torque from disrupting a grid that can already tile its container. If sliding stalls, the solver retains the best result and retries the aligned start with rotation enabled. That work remains inside the same attempt budget. Scattered restarts use translation and rotation from the beginning. A result matching the area lower bound terminates the search early. Both the ordinary feasibility tolerance and the limits of floating-point arithmetic still apply. Plateaux are escaped by basin hopping : displace/rotate nearby groups at several scales, run bounded local settling, accept a reduction in normalized overlap energy (or a feasible layout), otherwise restore every coordinate and rotation. Independent restarts provide further exploration. This is an approximate local-search heuristic, not a guarantee of reaching an exact local or global minimum. An annealed-repair baseline (Metropolis acceptance over randomly perturbed pieces) was measured alongside it and removed: once a failed probe re-seeds (below), basin hopping was better on every case, because its group moves are what turn one arrangement into a differently-shaped one. A failed probe means the incumbent arrangement could not absorb the compression. Compressing it again only re-poses the same question, so by default the next probe scatters a fresh layout instead ( reseedAfterFailures ). The incumbent is still held, so an exploration that goes nowhere costs one probe and no ground. When the restarts are done, one last fine-grained shrink runs from the global best ( polishIterations ), which no restart would otherwise revisit. Those two matter most together. On eleven unit squares in a square where the 4x4-grid-minus-one at side 4 is a very de"
-  },
-  {
-    "filePath": "particle-life",
-    "title": "Particle Life",
-    "year": 2026,
-    "desc": "200,000 particles in several colors, each attracted to or repelled by the others by a random rule. They gather into swimmers, comets and cells, and new rules are tested for life before you see them. Runs on WebGPU.",
-    "preview": true,
-    "text": "Every pair of particles closer than core (a fraction of the interaction radius) pushes apart, whatever their colors, and the push grows the closer they get (like 1/distance, capped). Past the core, out to the pair's reach, each pair of colors pulls together or pushes apart by its own random attraction (-1 to 1), strongest halfway out and fading to zero at both ends. The rules aren't symmetric, so red can chase blue while blue runs from red, and that's where the moving creatures come from. Reaches run from minReach to 1 times the radius, so red might feel blue from far away but only notice other reds up close, which makes layered things like cells with insides. The core is what keeps blobs from collapsing. With a push that stays bounded, a blob of thousands of particles pulling inward always wins, and they pile into a single point; with one that grows as they get closer, packing them tighter always costs more than the pull can pay. repulsion and force (under world › physics) are tuned together: weaker repulsion lets dense blobs come back, and too much of either, or too high a density , makes the steps overshoot and the whole world boil. If it boils, lower force or density . The world The world is a square that wraps around at its edges, so nothing piles up against a wall and creatures can keep swimming. Its size comes from the particle count and density (particles per radius × radius square), not from the window, so a phone and a desktop show the same world at the same density. It used to be exactly the window: a phone packed 200k particles into a quarter of a desktop's area and boiled, and resizing the window squashed the world. The camera starts zoomed in about 400 world units across the screen's short side, where creatures are big enough to see. Zoom out to see everything. Density 12 is the default. At 6 most worlds were a thin gas with few creatures, and at around 30 (what a 1280×720 window used to give) most were a fine froth. Finding life Most random rules give a froth or a frozen crystal. new rules tries rule sets until it finds a world with creatures in it. Each candidate runs for 300 steps as fast as the GPU can (about 0.4 s on an M-series Mac) while the camera shows the whole world. Then one workgroup on the GPU measures it, cell by cell (cells are one radius wide): speed : the particles' average speed, as a fraction of the radius per step. together : how much of that is whole cells moving together (Σ over cells of Σ velocity ÷ Σ velocity ). Particles jiggling in place cancel out, and a swimming clump doesn't. clumping : Σ count² ÷ particles, divided by what particles scattered at random would give (cell mean + 1), so 1 is evenly random and more means gathered into clumps. The score is speed × together × min(clumping, 6) . It was calibrated by eye against screenshots of about 130 random worlds: the dullest froth scores under 0.005, and worlds full of swimmers score over 0.015. A world counts as alive above 0.012, which about one 8-color random world in seven reaches, so a search usually takes 1–3 s (0.5–5.4 s over five tries). After 20 failures it shows the best one and says so. The camera then glides to the cell moving together the fastest. The preset menu has five worlds picked from the finder's best for being different from each other, and a first visit opens on a random one. new rules keeps the current number of colors, so new rules from a 4-color preset stay 4 colors. Using it The attractions grid shows the rules: each row is a color, each column is the color it reacts to, green pulls and red pushes, and the size of the square is how far it reaches. Click or tap a square to make it pull more. Right-click, shift-click or long-press to make it push more. Scroll over it to change its reach. Changing the particle count or density scatters the particles again, changing the number of colors finds new rules, and the rest change the world live. Scroll or pinch to zoom in where the pointer is. Drag with two fingers, the r"
-  },
-  {
-    "filePath": "primordial",
-    "title": "Primordial",
-    "year": 2026,
-    "desc": "Matter that gathers into bodies, forages for food, carries its own rules, and evolves: 3D Flow-Lenia on WebGPU",
-    "preview": true,
-    "text": "A world of matter that only ever moves around, never appears or disappears. Every step, each of about ten kernels looks at the neighborhood of every cell (a few soft rings, out to some radius) and turns what it sees into \"growth\": a bump that's high when the neighborhood is just right. Matter then flows uphill on the summed growth, and away from crowding. That's the whole rule. Starting from an even haze, it gathers into bodies that wriggle, merge, split, stripe, and drift. There can be one, two, or three kinds of matter ( kinds of matter ). Each kernel looks at one kind and pushes another kind (or the same one) around, so one kind can wrap itself around another, push it along, or keep its distance. Crowding counts every kind, so they can't pile into the same place. The world is also covered in food. Dense matter eats it, matter is drawn toward where there's more ( hunger ), and it slowly grows back ( food regrows ). A body that drifts a little has fresh food ahead and eaten ground behind, so it keeps going: without food, many rules settle into bodies that sit still forever; with it, they keep swimming, turning, and changing shape. Too much hunger tears bodies apart, and how much is right depends on the rule. Eaten food shows as a faint blue glow, so bodies leave trails that fade as the food grows back. Shift-drag (or set drag to to stir) pushes matter along under the pointer, through the whole depth of the world. Matter also carries a genome: its own growth curve for each kernel (how strong it is, which neighborhood is just right, and how picky it is about that), its own hunger (how hard it's drawn to food, times hunger ), plus a lineage color. The rings each kernel looks through are shared by everyone, since they're what the FFTs use, but the growth curve is applied cell by cell afterward, so it costs nothing extra to let it differ. Each step, a cell takes on the genome from where its matter came from: it traces back along its flow, jittered by about as far as matter spreads, and copies the genome there. So the same matter can follow different rules in different places, and bodies carry their rules with them. With lineages above 1, the world starts split into regions, each with its own growth curves scattered around the rule's, colored by lineage: some gather into bodies, some stay a haze, and when bodies meet they mix cell by cell. Left alone, one lineage usually ends up owning nearly everything. mutations keeps it going: every so often a small ball of matter gets a new color and every kernel's growth curve nudged (stronger or weaker, centered higher or lower, pickier or more tolerant) and its hunger raised or lowered, and the new lineage either spreads or fades away. Since that changes what a good neighborhood is, a takeover can change the bodies' shape, not just their color: lumps can give way to one big body, then to a hollow tube. This is Flow-Lenia (Plantec et al. 2023), a mass-conserving version of Lenia, in 3D. Plain 3D Lenia mostly makes balls: its creatures live in narrow niches of rule space, and the stable ones are spheres. Because Flow-Lenia can't lose or make matter, nothing dies out or floods the world, and most random rules make something worth watching. sim.js runs it on the GPU. The neighborhoods are convolutions done with 3D FFTs ( fft.js ), two kernels per inverse FFT. Moving the matter uses reintegration tracking: each cell's matter lands as a small box wherever its flow sends it, and each cell sums the parts of its neighbors' boxes that overlap it, so nothing is lost. rule.js makes random rules (the ranges are from the paper; with several kinds of matter, each kind gets kernels pushing it from itself and from each other kind), nudges them, and packs them into the link. render.js raymarches the result: a lit surface where matter is dense, with soft shadows, ambient occlusion, and a glow from thinner matter. With lineages or mutations, matter shows its lineage color. Otherwise, with several kinds of matte"
-  },
-  {
-    "filePath": "ssx3",
-    "title": "SSX 3 Mountain",
-    "year": 2026,
-    "desc": "Fly around the whole mountain from SSX 3, reverse engineered from the GameCube disc.",
-    "preview": false,
-    "text": "All three peaks of the game's world in one place, with its terrain, objects, textures, baked lighting and skies. The levels stream in as you get close, and you can jump to any course from the list of places. Drag to move, right-drag or shift-drag to look around, scroll to zoom, and W A S D to fly. On a phone, drag with one finger, and pinch, twist or slide with two. Option-click or long-press on anything to see what it's made of. scripts/ is pure Python: it reads the disc image, decodes the world format, and writes the re-encoded data/ files the page loads. CLAUDE.md has the notes on the file format."
-  },
-  {
-    "filePath": "snowflake",
-    "title": "Snowflake",
-    "year": 2026,
-    "desc": "Draw the weather a snow crystal falls through and watch it grow in 3D: plates, columns, ferny stars, and everything in between.",
-    "preview": false,
-    "text": "Growth follows Gravner and Griffeath's mesoscopic model of snow crystals (\"Modeling snow-crystal growth: a three-dimensional mesoscopic approach\", 2009) on a lattice of hexagonal prisms, run on WebGPU. Vapor diffuses toward the crystal, condenses on its surface, and cells join the crystal once they've gathered enough, more easily the more crystal they touch. Branching, faceting, ridges and hollows all come out of that. The six-fold symmetry comes from the lattice, as it comes from ice's molecules in real snow, and only 1/24 of the crystal is simulated. The chart in the corner is temperature across and supersaturation over ice up: how much more water vapor the air holds than ice is in balance with. The dashed line is water saturation. Inside a cloud, droplets keep the air near that line, which is why ferny stars, which need air near water saturation at about -15°C, are common, while the far top of the chart is only reached in a lab. Drag on the chart to draw a path, or click to hold one spot; the dot moves along the path as the crystal grows. Random weather draws a smooth wandering path, so every crystal comes out different. Temperature sets how much harder a new layer is to start on the top face than on the sides (real crystals flip between plates and columns twice between 0 and -22°C), and how close the air is to water saturation sets how much vapor the model has. Near water saturation at plate temperatures the model also shifts toward settings found by a search for open, branched crystals (every attachment threshold about doubled, with ten times the melting), so plates give way to sectored plates and then to fernlike stellar dendrites, thin arms with side branches and open gaps between them, as in real snow. The region labels follow Libbrecht's morphology diagram, but the mapping from the chart to the model's parameters is hand tuned, so the model's crystals only roughly match where real ones grow. The URL keeps the path, grid size and lighting, so a link grows the same crystal. Speed is how long a crystal takes to grow: about 5 seconds at Normal (a few weathers that need tens of thousands of steps take up to about 7), 15 at Slow, and as fast as the GPU allows at Fast. While it grows the preview follows light through only two surfaces, and the full picture builds once it stops. The preview is path traced: rays march through the cells, and at each surface of the ice they either reflect or bend through it, picked at random by Fresnel's odds, until they get out to the light (up to 32 bounces once the crystal is still). Averaging the frames adds up every way light gets through the crystal, including light bouncing between branches. A thin lens adds a macro photo's shallow focus (Focus blur, in Look; just a hint by default, since real micrographs are sharp across the crystal), and AgX filmic tone mapping keeps the background dark and fades the brightest glints toward white, as film does. Lighting copies how real snowflakes are photographed: dark field (a ring of light behind the crystal, so flat ice looks dark and edges and ridges glow), a colored Rheinberg backlight like Libbrecht's photos, outdoors on a dark mitten under an overcast sky, a rainbow ring (a segmented color filter, so each edge takes the color of the way it bends the light), or standing on a pale floor under a small, low lamp, where a second pass traces light from the lamp through the crystal to draw its long shadow, with the bright lines and spots (caustics) where the ice focuses light, and the ice sparkles where its ridges catch the lamp. Drag to orbit, scroll or pinch to zoom."
-  },
-  {
-    "filePath": "soundViz",
-    "title": "SoundViz",
-    "year": 2026,
-    "desc": "Record or load sound and see it",
-    "preview": true,
-    "text": ""
-  },
-  {
-    "filePath": "cartogram",
-    "title": "Stretchy Maps",
-    "year": 2026,
-    "desc": "The world by country and the US by county, stretched so each area is proportional to a statistic",
-    "preview": true,
-    "text": "Stretchy Maps Contiguous cartograms of the world by country and the US by county: every region is resized so its area is proportional to a chosen metric, like median income or child mortality, while still touching the same neighbors. Alaska and Hawaii sit in insets off the lower left. Pick a map and a metric; the map stretches into shape as it's computed, and switching metrics glides from one shape to the next. Since area reads as an amount, the metric is multiplied by population by default (median income × population is roughly total income); untick \"× population\" to size by the rate itself. Color can show a second metric, so you can size countries by population and color them by income. How it works cartogram.js implements the flow-based cartogram of Gastner, Seguy & More (2018). The map's density (target area over current area, with the sea at the average) is rasterized onto a grid. Let the density slide linearly from that to perfectly even as t goes from 0 to 1. Mass is conserved if ρv = -∇Φ with ∇²Φ = ρ̄ - ρ0 , which doesn't depend on t, so one Poisson solve (by cosine transform) gives the whole flow, v = -∇Φ / ρ(t) . Every border point rides it from t = 0 to 1, so crowded regions spread out and sparse ones shrink. The flow itself never folds, but borders are straight segments between moving points, so where it's extreme (the Great Plains in US population) a few segments can cross. One run gets most of the way, and it repeats on its own output (with less initial blur each time) until under 0.5% of the area is in the wrong place. It runs in a worker. geometry.js turns TopoJSON into shared points, so neighboring regions share border points and stay stitched together. Long edges are split so they can bend, and the rings that cross the antimeridian (Chukotka, Fiji) are unwrapped. Positive values keep their exact ratios; a true zero gets a sliver, since a region can't vanish. Regions with no data keep their projected size relative to everything else (Albers USA draws Alaska at about a third of its true scale). Regions smaller than a grid cell, like Singapore or Manhattan, still get their full share, since their target is spread over the fine samples they cover. Shapes that share an ID, like Australia and its Ashmore and Cartier Islands, count as one region, and rings the simplified atlas collapsed to lines (Falls Church, VA) are dropped. Data data/ .json are built by node cartogram/buildData.js : Countries: Our World in Data grapher CSVs, latest year per country since 2000 US counties: County Health Rankings & Roadmaps 2025 Geometry comes from world-atlas and us-atlas on jsdelivr at runtime."
-  },
-  {
-    "filePath": "perf",
-    "title": "Total Compute Estimator",
-    "year": 2026,
-    "desc": "Measures your machine's power.",
-    "preview": false,
-    "text": ""
-  },
-  {
-    "filePath": "truckGame",
-    "title": "Trash Dash",
-    "year": 2026,
-    "desc": "Drive a garbage truck, haul stinky bags to the dump, and dodge the Soap Men",
-    "preview": false,
-    "text": "Arrows or WASD to drive. Bags lose value the longer they sit, gold bags are worth triple, and a full load of 6 doubles your haul. Soap Men chase you, scrub bags out of your truck, and leave slippery puddles behind. Ram them at full speed to send them flying. Two minutes on the clock. Press 2 on the title screen for Truck vs Soap: one player drives the truck with the arrow keys, the other is a Soap Man on WASD who drops soap puddles with Q, E or Shift. Soap scores double the value of every bag it scrubs, plus points while the truck slides on its soap."
-  },
-  {
-    "filePath": "treeGame",
-    "title": "Tree Game",
-    "year": 2026,
-    "desc": "Build a tree and grow fruit.",
-    "preview": false,
-    "text": ""
-  },
-  {
-    "filePath": "island",
-    "title": "Volcanic Island Simulator",
-    "year": 2026,
-    "desc": "A hotspot keeps building a volcanic island: lava flows raise new volcanoes, rivers carve them, and the old ones sink into lagoons as coral rings them with reefs.",
-    "preview": true,
-    "text": "The island begins as a chain of two or three basalt shield volcanoes, like the islands a hotspot builds as the plate slides over it: the oldest already worn, the youngest still growing, stretched along its rift zones and topped by a caldera. The volcanoes grow, rivers cut down into them and drop part of what they carry, and soil creeps downhill, following the landscape evolution equation dh/dt = U − K Q^m · S + G Qs / A + D ∇²h where U is uplift, Q is the river's discharge (all the rain falling upstream of a point), S is the slope to the next point downstream, Qs is the sediment the river carries, A the area draining through it, and D is how fast soil creeps. Cutting and deposition are solved implicitly down the drainage tree (Braun & Willett 2013, the method behind FastScape, with Yuan et al.'s 2019 deposition term), so they are stable with 2,000-year steps. Rivers drop sediment where they slow, so valleys fill with gravel and coastal plains build up where they leave the mountains. The hotspot keeps building. Seen from the plate, which carries Hawaii's islands away from their hotspot, the islands stay put and the hotspot creeps across the plate, 2 mm a year, so that's how it works here: nothing slides across the screen. Its track bends in wide arcs, as the Hawaiian–Emperor chain's does, staying well inside the grid and heading for wherever it was longest ago. A volcano grows only while the hotspot is near it, about a million years, and every million and a half years or so a new one starts just ahead of it on the sea floor, rises as a seamount, breaks the surface and builds onto the island, while the older ones wear down and sink behind it. Part of each volcano's growth swells it from inside, as magma fills its dikes and chambers, and part comes as lava flows: about a third while the hotspot is right under it, falling off faster than the growth as the hotspot moves on, so an aging volcano goes quiet and rivers get time to cut deep valleys and canyons into it before the next volcano's flows reach them. (When flows were a fixed half of the growth, fresh lava covered 6% of the land every 2,000 years, most of it in the valleys, so the whole island was repaved every 30,000 years and stayed smooth.) As its eruptions wane, the summit falls into a caldera over its emptied magma chamber, and the last eruptions break out along the rift zones outside it, so the caldera holds a crater lake until its walls slide in and fill it. Each flow starts from a vent at the summit or along a rift zone and always covers the lowest ground next to what it has covered so far, counting ground as higher the further it has run, since lava cools as it goes. So flows fill valleys and pool in hollows, run down steep slopes in narrow tongues, stall on gentle ones (about 9°, which gives the shield its slopes of a few degrees), and pile into deltas and pillow mounds where they meet the sea. A fresh flow is bare black rock that soaks up the rain, weathers brown and is grown over within a few tens of thousands of years, and the newest glow. Three things sink the old volcanoes out of the new ones' way: the plate cools and sinks 0.03 mm a year (Detrick and Crough 1978); hot rock rising under the hotspot lifts a swell up to 600 m high around it, which the plate sinks back from as the hotspot moves on; and the plate bends down under each new volcano's weight, most around it, as Maui sinks under the Big Island's. Reefs ring the old volcanoes, and drown 6 to 10 million years after the hotspot has left, as Hawaii's do past Kure Atoll (the Darwin point), where the plate has carried them into cooler water. The status line shows how fast the most active volcano is growing, or the island sinking. (Before, a single volcano grew forever, and after five or six million years its debris had filled the sea around it and land covered 93% of the grid. With one volcano that faded instead, the island just got flatter until only an atoll was left. Sliding the land across the grid with t"
-  },
-  {
-    "filePath": "comfort",
-    "title": "Walk Comfort",
-    "year": 2026,
-    "desc": "How nice it is outside for a walk or a sit, right now and over the next week.",
-    "preview": false,
-    "text": "A single number for whether it's worth going outside, worked out from a proper thermal comfort model (UTCI, with sun and shade) plus rain, wind, UV, air quality and daylight. Switch between a 30 minute walk and an hour sitting in the shade, tap Why this score? to see what's costing it, and check the chart for the best window over the next seven days. Uses your location, or search for anywhere. Weather from Open-Meteo. Tests: node test comfort/test/ .test.js"
-  },
-  {
-    "filePath": "slime",
-    "title": "WebGPU Slime Mold",
-    "year": 2026,
-    "desc": "A million agents following each other's scent trails, in three species that chase or avoid each other. Paint food and walls.",
-    "preview": true,
-    "text": "Runs on the GPU with WebGPU compute shaders, spawned in a disc in the middle. At startup it times a few steps and picks the grid resolution (up to full device resolution) and agent count (0.2 per cell, so about 1M on a laptop screen) to suit the GPU; the chosen size is logged to the console. Three species each lay their own trail channel and have their own color and behavior. follow1 – follow3 set how much a species follows (+) or avoids (-) each species' trail, including its own, so species can chase, flee, or ignore each other. Drag (or touch) the canvas to paint with the brush tool : food (gold) attracts every species and is slowly eaten ( appetite ); walls (gray) block agents, who also steer away from them. The eraser tool, right-drag, or shift-drag erases. reset restarts the colony but keeps the drawing, with eaten food restored, so you can draw a maze and replay it; clear drawing wipes it. Resizing the window also clears it. Performance: the trail is stored as f16 where supported, deposits are packed per-species counts in one u32 per cell, the blur goes through workgroup shared memory, and agents are periodically sorted by screen tile so their trail reads are cache-friendly. About 2.6 ms per step for 1M agents on a 3024×1656 grid (Apple Silicon). The number of steps per frame adapts to the GPU and the display's refresh rate ( pacer.js ), so the frame rate stays smooth and fast machines evolve quicker. Rendering draws the trails plus a faint dot per agent to an HDR texture, then tone maps and dithers it to the screen. Pick a look from the preset menu or hit randomize . The URL hash always holds the current settings (only the ones that differ from the defaults), so the address bar is always a shareable link. main.js – wiring and the frame loop simulation.js – buffers, agent/diffuse passes, reset sorter.js – periodically sorts agents by screen tile, for cache-friendly memory reads ( 4x faster) renderer.js – scene and tone-mapping render passes ( shaders/render.wgsl , shaders/post.wgsl ) pacer.js – adaptive steps per frame params.js – tunable parameters, defaults and ranges gui.js – the lil-gui controls presets.js – named presets and randomize share.js – syncs params with the URL hash uniforms.js – packs params into the uniform buffer (mirrors shaders/params.wgsl ) gpu.js – WebGPU setup and small helpers input.js – pointer tracking shaders/ – WGSL"
-  },
-  {
     "filePath": "worldColumns",
     "title": "World Columns",
+    "date": "2026-11-13",
     "year": 2026,
     "desc": "The world as a path-traced field of columns: city lights glowing under the moon, open-window weather, elevation, population, travel time, rain and household size.",
     "preview": true,
     "text": "The world's land in columns on an Equal Earth map, each as tall as one number for that place, path traced with soft shadows and light bouncing between them. The tabs at the top right (or keys 1–7) pick the map: Night lights (the default): how much light each place sent up on cloud-free nights in 2023, measured by satellite, with height on a log scale (a city centre can be 1,000 times a village). Zoomed out, each column is the root mean square of the cells it covers, so a lone city isn't averaged away by its dark neighbours. The page goes dark, and the columns glow by their own brightness and light the pale land around them, under a faint moon whose broad glint shows on the dark, glossy sea. Open windows : the share of all hours, day and night, from Nov 1, 2025 to Oct 31, 2026, when the windows could have been open. Pick a month in Settings to watch the seasons move. Elevation : the highest ground in each column, exaggerated about 85 times. Population : people per square mile in 2025. Zoomed out, each column is the root mean square of its cells, as for night lights, so cities aren't averaged away. Travel time to the nearest city of 50,000 people. Rain over the same year as the open-window map. Its top is 12 m (470 in), about the most any place gets in a year, because ERA5-Land goes past that only where it's wrong: up to 25 m on steep slopes like the Andes near Manizales (about 2 m in fact) and the Rwenzori. It errs the other way at the real wettest spots, which its 9 km cells smooth over (Mawsynram 3.9 m against about 11.9 m measured; Mount Waiʻaleʻale 1.3 m against about 9.5 m). Hovering over one of the overshooting columns says so. Household size : people in the average household within 15 km, from each country's finest recent census or survey: census tracts in the US and Puerto Rico, dissemination areas in Canada, localities in Mexico, districts in India, provinces or states elsewhere. Heights are on a log scale from 1 (living alone) to 8, the same at every zoom, so going from 2 to 3 people is as big a step as from 4 to 6. Colors run from cool (small households) through a pale middle at 3 to warm (big ones), on the same log scale from 1.5 to 6, a narrower range than the heights' so the US's 2.1 to 3.1 spans a quarter of the ramp; the legend's bar is the colors', with the heights' range in a line above it. The scale is fixed, so a place keeps its color as you zoom. Colors fitted to the view (the middle color at the view's median) were tried and dropped: they made the US readable at a glance but shifted as you moved, so the same city changed color. It's a ratio, so wherever cells are merged (zoomed out) the result is their people over their households, with people from the population map. Hovering says where the value ranks among the homes in view (\"bigger than 62% of the homes in view\") and where the figure comes from and how old it is (\"2011 census districts, scaled to the 2019–21 DHS\"); the build stores the source per cell in the PNG's blue channel, as an index into sources in layers.json . Shown only where at least one person per km² lives; the rest of the land is a plain grey stub, as is the little no source covers (Saudi Arabia, Taiwan, the UAE). The tallest are West Africa's (Gambia, Senegal, Mali, up to 12.9) and Afghanistan's and Pakistan's (6–9); the lowest are northern Europe's (Berlin 1.8). Each map's tallest column is its highest value (except rain's), so nothing is cut off flat; the curve from floor to top (gamma in Settings › Columns) keeps ordinary values from being dwarfed by the extremes. Drag to turn, scroll to zoom toward the pointer, WASD or the arrow keys to slide across, and double-click to glide in; Reset view or Escape goes back. On a phone, one finger turns, two zoom and slide, and a tap shows the value under it. A tall screen starts looking from the west, so the map's long side runs up the screen (north to the left) and the world fills it instead of a thin strip; the tabs scroll sideways, and the cap"
   },
   {
+    "filePath": "island",
+    "title": "Volcanic Island Simulator",
+    "date": "2026-10-28",
+    "year": 2026,
+    "desc": "A hotspot keeps building a volcanic island: lava flows raise new volcanoes, rivers carve them, and the old ones sink into lagoons as coral rings them with reefs.",
+    "preview": true,
+    "text": "The island begins as a chain of two or three basalt shield volcanoes, like the islands a hotspot builds as the plate slides over it: the oldest already worn, the youngest still growing, stretched along its rift zones and topped by a caldera. The volcanoes grow, rivers cut down into them and drop part of what they carry, and soil creeps downhill, following the landscape evolution equation dh/dt = U − K Q^m · S + G Qs / A + D ∇²h where U is uplift, Q is the river's discharge (all the rain falling upstream of a point), S is the slope to the next point downstream, Qs is the sediment the river carries, A the area draining through it, and D is how fast soil creeps. Cutting and deposition are solved implicitly down the drainage tree (Braun & Willett 2013, the method behind FastScape, with Yuan et al.'s 2019 deposition term), so they are stable with 2,000-year steps. Rivers drop sediment where they slow, so valleys fill with gravel and coastal plains build up where they leave the mountains. The hotspot keeps building. Seen from the plate, which carries Hawaii's islands away from their hotspot, the islands stay put and the hotspot creeps across the plate, 2 mm a year, so that's how it works here: nothing slides across the screen. Its track bends in wide arcs, as the Hawaiian–Emperor chain's does, staying well inside the grid and heading for wherever it was longest ago. A volcano grows only while the hotspot is near it, about a million years, and every million and a half years or so a new one starts just ahead of it on the sea floor, rises as a seamount, breaks the surface and builds onto the island, while the older ones wear down and sink behind it. Part of each volcano's growth swells it from inside, as magma fills its dikes and chambers, and part comes as lava flows: about a third while the hotspot is right under it, falling off faster than the growth as the hotspot moves on, so an aging volcano goes quiet and rivers get time to cut deep valleys and canyons into it before the next volcano's flows reach them. (When flows were a fixed half of the growth, fresh lava covered 6% of the land every 2,000 years, most of it in the valleys, so the whole island was repaved every 30,000 years and stayed smooth.) As its eruptions wane, the summit falls into a caldera over its emptied magma chamber, and the last eruptions break out along the rift zones outside it, so the caldera holds a crater lake until its walls slide in and fill it. Each flow starts from a vent at the summit or along a rift zone and always covers the lowest ground next to what it has covered so far, counting ground as higher the further it has run, since lava cools as it goes. So flows fill valleys and pool in hollows, run down steep slopes in narrow tongues, stall on gentle ones (about 9°, which gives the shield its slopes of a few degrees), and pile into deltas and pillow mounds where they meet the sea. A fresh flow is bare black rock that soaks up the rain, weathers brown and is grown over within a few tens of thousands of years, and the newest glow. Three things sink the old volcanoes out of the new ones' way: the plate cools and sinks 0.03 mm a year (Detrick and Crough 1978); hot rock rising under the hotspot lifts a swell up to 600 m high around it, which the plate sinks back from as the hotspot moves on; and the plate bends down under each new volcano's weight, most around it, as Maui sinks under the Big Island's. Reefs ring the old volcanoes, and drown 6 to 10 million years after the hotspot has left, as Hawaii's do past Kure Atoll (the Darwin point), where the plate has carried them into cooler water. The status line shows how fast the most active volcano is growing, or the island sinking. (Before, a single volcano grew forever, and after five or six million years its debris had filled the sea around it and land covered 93% of the grid. With one volcano that faded instead, the island just got flatter until only an atoll was left. Sliding the land across the grid with t"
+  },
+  {
+    "filePath": "anotherRaytracer",
+    "title": "Another Raytracer",
+    "date": "2026-10-23",
+    "year": 2026,
+    "desc": "A WebGPU path tracer with fog, rainbow glass, teapots, fractals, and depth of field.",
+    "preview": false,
+    "text": "A progressive path tracer in a WebGPU compute shader: balls, flat panels, Utah teapots, brilliant cut diamonds, Menger sponges and Mandelbulbs, in paint, varnished paint, metal, glass and light. Drag to orbit, shift-drag or right-drag to pan, scroll to zoom; on a phone, pinch to zoom and drag two fingers to pan. Click or tap anything to select it and focus on it. Each scene opens with a line saying what it is, with arrows to the next; ← and → do the same. The URL keeps the scene, the view, any edits and any changed settings, so the address bar is a shareable link. Keys: space pauses, r resets the view, d toggles the denoiser, t cycles tone curves, h toggles HDR, n shows refining tiles, Esc deselects. Scenes: cornell : a Cornell-box hallway lit by a ceiling panel, with mirror, glass, amber glass, gold and glossy balls veach : the multiple importance sampling test scene from Eric Veach's thesis shafts (the default): a foggy room lit through window blinds caustics : glass balls focusing light into their shadows teapots : a glass teapot the color of tea, glazed china and gold, lit like a product photo: a softbox, a dim fill, and strip lights behind that outline the glass fractals : a glass Menger sponge casting a lattice of caustics, a gold Mandelbulb, and a white sponge lit down its tunnels lasers : a ball lens: seven parallel green laser beams through a slightly cloudy glass ball in a hazy room, crossing behind it, the outer ones closer (spherical aberration). Each beam lies on the path Snell's law gives, which was worked out separately and projected onto a render to check: beams 8.5 off the axis cross 11.5 past the ball's center, 3 off cross 14.6 diamond : a big round brilliant in a jeweler's light tent: a ring of softboxes that light whole facets, 40 small lights for sparkle and fire, and one small bright light behind it whose light the stone scatters into its shadow. Little gets through: a brilliant sends most light back out the top mirrors : two facing mirrors reflecting glowing orbs into the distance bokeh : balls on a walnut table, with fairy lights blurred into discs sunset : a low sun, a physically based sky, and hazy air glowing around the sun neon : a dark gallery lit by colored tubes, after Dan Flavin rgb : red, green and blue lights casting cyan, magenta and yellow shadows window : a dusty attic lit only by late sun through a round stained glass window set deep in the wall, ruby, amber, green and cobalt in four quarters, which casts four colored beams through the haze onto the floorboards, rippled by the old wavy glass, in a whitewashed room lit only by that light and what it bounces Editing : the Objects folder changes whatever is selected (outlined in gold): its material, color, gloss, roughness, brightness, size, a teapot's, diamond's or fractal's turn, a sponge's levels of holes or a Mandelbulb's power, and glass's frost, index of refraction and haze. Drag a selected ball or teapot to move it. add a ball , add a teapot and add a fractal drop one on the floor in view, clear of what's there; Backspace deletes; undo all edits restores the scene. Walls and floors can be lights too: make Cornell's ceiling one for the classic soft-shadowed box. How it renders: Light : each bounce aims a shadow ray at one light, picked by how bright it looks from there, within the cone a ball covers or the solid angle a panel covers (Ureña's spherical rectangles), and also bounces at random. Multiple importance sampling weighs the two. Paths end at random once they carry little light. Materials : rough reflections are GGX microfacets, sampled by visible normals, with the light lost between facets added back (Turquin). Reflections follow Fresnel: varnish reflects 4% head on and nearly all at grazing angles, metal whitens toward grazing, and glass uses the exact formula. Colored glass absorbs with distance. Glass panels are thin panes, like a window's: light goes straight through, tinted by their color, and the two faces reflect 2R / (1 +"
+  },
+  {
+    "filePath": "truckGame",
+    "title": "Trash Dash",
+    "date": "2026-10-23",
+    "year": 2026,
+    "desc": "Drive a garbage truck, haul stinky bags to the dump, and dodge the Soap Men",
+    "preview": false,
+    "text": "Arrows or WASD to drive. Bags lose value the longer they sit, gold bags are worth triple, and a full load of 6 doubles your haul. Soap Men chase you, scrub bags out of your truck, and leave slippery puddles behind. Ram them at full speed to send them flying. Two minutes on the clock. Press 2 on the title screen for Truck vs Soap: one player drives the truck with the arrow keys, the other is a Soap Man on WASD who drops soap puddles with Q, E or Shift. Soap scores double the value of every bag it scrubs, plus points while the truck slides on its soap."
+  },
+  {
+    "filePath": "bz",
+    "title": "Oscillating Reaction",
+    "date": "2026-10-21",
+    "year": 2026,
+    "desc": "Spiral waves of the Belousov-Zhabotinsky reaction. Drag to break a wave and watch its ends curl into spirals.",
+    "preview": true,
+    "text": "The Belousov-Zhabotinsky reaction is a chemical mixture that keeps switching between two states instead of settling down. Spread thinly in a dish, it carries waves that look like these. Spirals and Target rings run the Oregonator, the standard model of the real chemistry, in its two-variable Tyson-Fife form. The colors follow the ferroin indicator a real dish uses: red-orange where the catalyst is reduced, blue where it's oxidized. Each wave's leading edge is drawn lighter. In a real dish, spirals form when a wave breaks. Drag across one to break it (the stroke resets the chemistry to rest), and its two free ends curl up into a pair of spirals turning opposite ways. Tap to set off a new wave. Target rings start at pacemakers, specks where the mixture oscillates on its own. In a real dish they're dust or bubbles. f sets how much bromide (the inhibitor) each reaction cycle makes. Above about 2.4 the mixture rests until a neighbor sets it off (an excitable medium). Below that it oscillates by itself, so the gaps between waves start flashing too. Nutshell is Alasdair Turner's 2009 \"BZ reaction in a nutshell\": three species eat each other rock-paper-scissors style, averaged over each 3×3 neighborhood every generation. It's a toy, not chemistry, but it makes a dense tangle of similar spirals. Everything runs on the GPU in WebGL2. The edges of the screen are walls, like the edge of a dish. The link records the preset, settings and random seed, so sharing it reproduces the starting pattern, but not anything drawn afterward."
+  },
+  {
+    "filePath": "peopleNetwork3D",
+    "title": "People Network 3D",
+    "date": "2026-10-21",
+    "year": 2026,
+    "desc": "A 3D network showing how similarly people answered a survey.",
+    "preview": true,
+    "text": "Everyone who took the survey rated themselves 1 to 10 on 36 traits. Each person is a dot, placed so that the distances between dots match the distances between their answers as well as 3D allows. Tap someone to see who they answered most and least like, and color everyone by any trait to see how it runs through the crowd. The layout is classical MDS refined by SMACOF stress majorization (embed.js). The page reports how far off the 3D distances are (Kruskal's stress-1, about 21% for raw answers), since 36 dimensions can't fit in 3 exactly. Lines are drawn from the real distances over all 36 answers, not from the 3D positions, so a long line is a pair the layout had to pull apart. \"Compare by\" uses the same two measures as People Stats: raw answer distance, or 1 minus the correlation of the answers. The URL keeps who is selected and the settings, so a link shows what you saw. If you picked yourself in People Stats, you get a yellow ring. Test the layout math with node peopleNetwork3D/embed.test.js ."
+  },
+  {
+    "filePath": "cartogram",
+    "title": "Stretchy Maps",
+    "date": "2026-10-19",
+    "year": 2026,
+    "desc": "The world by country and the US by county, stretched so each area is proportional to a statistic",
+    "preview": true,
+    "text": "Stretchy Maps Contiguous cartograms of the world by country and the US by county: every region is resized so its area is proportional to a chosen metric, like median income or child mortality, while still touching the same neighbors. Alaska and Hawaii sit in insets off the lower left. Pick a map and a metric; the map stretches into shape as it's computed, and switching metrics glides from one shape to the next. Since area reads as an amount, the metric is multiplied by population by default (median income × population is roughly total income); untick \"× population\" to size by the rate itself. Color can show a second metric, so you can size countries by population and color them by income. How it works cartogram.js implements the flow-based cartogram of Gastner, Seguy & More (2018). The map's density (target area over current area, with the sea at the average) is rasterized onto a grid. Let the density slide linearly from that to perfectly even as t goes from 0 to 1. Mass is conserved if ρv = -∇Φ with ∇²Φ = ρ̄ - ρ0 , which doesn't depend on t, so one Poisson solve (by cosine transform) gives the whole flow, v = -∇Φ / ρ(t) . Every border point rides it from t = 0 to 1, so crowded regions spread out and sparse ones shrink. The flow itself never folds, but borders are straight segments between moving points, so where it's extreme (the Great Plains in US population) a few segments can cross. One run gets most of the way, and it repeats on its own output (with less initial blur each time) until under 0.5% of the area is in the wrong place. It runs in a worker. geometry.js turns TopoJSON into shared points, so neighboring regions share border points and stay stitched together. Long edges are split so they can bend, and the rings that cross the antimeridian (Chukotka, Fiji) are unwrapped. Positive values keep their exact ratios; a true zero gets a sliver, since a region can't vanish. Regions with no data keep their projected size relative to everything else (Albers USA draws Alaska at about a third of its true scale). Regions smaller than a grid cell, like Singapore or Manhattan, still get their full share, since their target is spread over the fine samples they cover. Shapes that share an ID, like Australia and its Ashmore and Cartier Islands, count as one region, and rings the simplified atlas collapsed to lines (Falls Church, VA) are dropped. Data data/ .json are built by node cartogram/buildData.js : Countries: Our World in Data grapher CSVs, latest year per country since 2000 US counties: County Health Rankings & Roadmaps 2025 Geometry comes from world-atlas and us-atlas on jsdelivr at runtime."
+  },
+  {
+    "filePath": "particle-life",
+    "title": "Particle Life",
+    "date": "2026-10-17",
+    "year": 2026,
+    "desc": "200,000 particles in several colors, each attracted to or repelled by the others by a random rule. They gather into swimmers, comets and cells, and new rules are tested for life before you see them. Runs on WebGPU.",
+    "preview": true,
+    "text": "Every pair of particles closer than core (a fraction of the interaction radius) pushes apart, whatever their colors, and the push grows the closer they get (like 1/distance, capped). Past the core, out to the pair's reach, each pair of colors pulls together or pushes apart by its own random attraction (-1 to 1), strongest halfway out and fading to zero at both ends. The rules aren't symmetric, so red can chase blue while blue runs from red, and that's where the moving creatures come from. Reaches run from minReach to 1 times the radius, so red might feel blue from far away but only notice other reds up close, which makes layered things like cells with insides. The core is what keeps blobs from collapsing. With a push that stays bounded, a blob of thousands of particles pulling inward always wins, and they pile into a single point; with one that grows as they get closer, packing them tighter always costs more than the pull can pay. repulsion and force (under world › physics) are tuned together: weaker repulsion lets dense blobs come back, and too much of either, or too high a density , makes the steps overshoot and the whole world boil. If it boils, lower force or density . The world The world is a square that wraps around at its edges, so nothing piles up against a wall and creatures can keep swimming. Its size comes from the particle count and density (particles per radius × radius square), not from the window, so a phone and a desktop show the same world at the same density. It used to be exactly the window: a phone packed 200k particles into a quarter of a desktop's area and boiled, and resizing the window squashed the world. The camera starts zoomed in about 400 world units across the screen's short side, where creatures are big enough to see. Zoom out to see everything. Density 12 is the default. At 6 most worlds were a thin gas with few creatures, and at around 30 (what a 1280×720 window used to give) most were a fine froth. Finding life Most random rules give a froth or a frozen crystal. new rules tries rule sets until it finds a world with creatures in it. Each candidate runs for 300 steps as fast as the GPU can (about 0.4 s on an M-series Mac) while the camera shows the whole world. Then one workgroup on the GPU measures it, cell by cell (cells are one radius wide): speed : the particles' average speed, as a fraction of the radius per step. together : how much of that is whole cells moving together (Σ over cells of Σ velocity ÷ Σ velocity ). Particles jiggling in place cancel out, and a swimming clump doesn't. clumping : Σ count² ÷ particles, divided by what particles scattered at random would give (cell mean + 1), so 1 is evenly random and more means gathered into clumps. The score is speed × together × min(clumping, 6) . It was calibrated by eye against screenshots of about 130 random worlds: the dullest froth scores under 0.005, and worlds full of swimmers score over 0.015. A world counts as alive above 0.012, which about one 8-color random world in seven reaches, so a search usually takes 1–3 s (0.5–5.4 s over five tries). After 20 failures it shows the best one and says so. The camera then glides to the cell moving together the fastest. The preset menu has five worlds picked from the finder's best for being different from each other, and a first visit opens on a random one. new rules keeps the current number of colors, so new rules from a 4-color preset stay 4 colors. Using it The attractions grid shows the rules: each row is a color, each column is the color it reacts to, green pulls and red pushes, and the size of the square is how far it reaches. Click or tap a square to make it pull more. Right-click, shift-click or long-press to make it push more. Scroll over it to change its reach. Changing the particle count or density scatters the particles again, changing the number of colors finds new rules, and the rest change the world live. Scroll or pinch to zoom in where the pointer is. Drag with two fingers, the r"
+  },
+  {
+    "filePath": "peopleStats",
+    "title": "People Stats",
+    "date": "2026-10-17",
+    "year": 2026,
+    "desc": "Who do I know is most similar and most different?",
+    "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "optics",
+    "title": "Optics Simulator",
+    "date": "2026-10-13",
+    "year": 2026,
+    "desc": "Drag lenses, prisms and droplets around and watch light bend, focus, and split into rainbows.",
+    "preview": true,
+    "text": ""
+  },
+  {
+    "filePath": "drinks",
+    "title": "Barista Bot",
+    "date": "2026-10-09",
+    "year": 2026,
+    "desc": "A web app that helps you figure out what to drink at my house.",
+    "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "primordial",
+    "title": "Primordial",
+    "date": "2026-10-09",
+    "year": 2026,
+    "desc": "Matter that gathers into bodies, forages for food, carries its own rules, and evolves: 3D Flow-Lenia on WebGPU",
+    "preview": true,
+    "text": "A world of matter that only ever moves around, never appears or disappears. Every step, each of about ten kernels looks at the neighborhood of every cell (a few soft rings, out to some radius) and turns what it sees into \"growth\": a bump that's high when the neighborhood is just right. Matter then flows uphill on the summed growth, and away from crowding. That's the whole rule. Starting from an even haze, it gathers into bodies that wriggle, merge, split, stripe, and drift. There can be one, two, or three kinds of matter ( kinds of matter ). Each kernel looks at one kind and pushes another kind (or the same one) around, so one kind can wrap itself around another, push it along, or keep its distance. Crowding counts every kind, so they can't pile into the same place. The world is also covered in food. Dense matter eats it, matter is drawn toward where there's more ( hunger ), and it slowly grows back ( food regrows ). A body that drifts a little has fresh food ahead and eaten ground behind, so it keeps going: without food, many rules settle into bodies that sit still forever; with it, they keep swimming, turning, and changing shape. Too much hunger tears bodies apart, and how much is right depends on the rule. Eaten food shows as a faint blue glow, so bodies leave trails that fade as the food grows back. Shift-drag (or set drag to to stir) pushes matter along under the pointer, through the whole depth of the world. Matter also carries a genome: its own growth curve for each kernel (how strong it is, which neighborhood is just right, and how picky it is about that), its own hunger (how hard it's drawn to food, times hunger ), plus a lineage color. The rings each kernel looks through are shared by everyone, since they're what the FFTs use, but the growth curve is applied cell by cell afterward, so it costs nothing extra to let it differ. Each step, a cell takes on the genome from where its matter came from: it traces back along its flow, jittered by about as far as matter spreads, and copies the genome there. So the same matter can follow different rules in different places, and bodies carry their rules with them. With lineages above 1, the world starts split into regions, each with its own growth curves scattered around the rule's, colored by lineage: some gather into bodies, some stay a haze, and when bodies meet they mix cell by cell. Left alone, one lineage usually ends up owning nearly everything. mutations keeps it going: every so often a small ball of matter gets a new color and every kernel's growth curve nudged (stronger or weaker, centered higher or lower, pickier or more tolerant) and its hunger raised or lowered, and the new lineage either spreads or fades away. Since that changes what a good neighborhood is, a takeover can change the bodies' shape, not just their color: lumps can give way to one big body, then to a hollow tube. This is Flow-Lenia (Plantec et al. 2023), a mass-conserving version of Lenia, in 3D. Plain 3D Lenia mostly makes balls: its creatures live in narrow niches of rule space, and the stable ones are spheres. Because Flow-Lenia can't lose or make matter, nothing dies out or floods the world, and most random rules make something worth watching. sim.js runs it on the GPU. The neighborhoods are convolutions done with 3D FFTs ( fft.js ), two kernels per inverse FFT. Moving the matter uses reintegration tracking: each cell's matter lands as a small box wherever its flow sends it, and each cell sums the parts of its neighbors' boxes that overlap it, so nothing is lost. rule.js makes random rules (the ranges are from the paper; with several kinds of matter, each kind gets kernels pushing it from itself and from each other kind), nudges them, and packs them into the link. render.js raymarches the result: a lit surface where matter is dense, with soft shadows, ambient occlusion, and a glow from thinner matter. With lineages or mutations, matter shows its lineage color. Otherwise, with several kinds of matte"
+  },
+  {
+    "filePath": "lambdagator",
+    "title": "Lambdagator",
+    "date": "2026-10-02",
+    "year": 2026,
+    "desc": "Watch lambda calculus run, drawn as hungry alligators eating each other.",
+    "preview": true,
+    "text": "It's organized as 23 short lessons in four chapters, shown as a path across the top, each with a sentence on what to notice. Finished lessons get checked off, and when one ends, Next goes on to the next. To try your own expression, open \"Write your own\" ( \\ or λ for lambda, single-letter variables, λab.x is short for λa.λb.x ). It's drawn as Bret Victor's Alligator Eggs: each lambda is a hungry alligator guarding its family, each variable is an egg the color of the alligator it belongs to, and old gray alligators group things like parentheses. An alligator eats whatever is to its right, then dies, and each of its eggs hatches into a copy of what it ate. Nothing moves until you press Next. Before each step, the hungry alligator opens its mouth and the caption says what will happen; Next plays it: the meal shrinks into the mouth, then flies out to each of its eggs, growing back to full size as the eggs crack open and the alligator dies. \"⏩ Fast forward\" plays the rest quickly (or all of it again, if it's finished), speeding up through the middle of long runs and slowing down at the end. Underneath, the expression is written in the usual notation, colored to match the alligators, with the part about to change underlined. Reduction is normal order (leftmost, outermost first), so it finds a normal form whenever one exists. Between steps, click any hungry alligator with something to its right to have it eat next instead. Variables get renamed to avoid capture, but that isn't animated, since the colors already tell the alligators apart. Uppercase names like TRUE , ADD , and Y are built in, numbers are Church numerals, and you can define your own on separate lines ( TWICE = λfx.f(fx) ). Nothing is hidden behind the names: under each lesson's goal is every definition it depends on, built up from plain lambdas (factorial lists Y, TRUE, FALSE, ISZERO, MUL, PRED, the numbers, and FACT itself). Names show up as chips with a faint drawing of their alligators inside, and unfold only when they're applied, with a caption explaining what they mean. When part of the expression turns back into exactly something with a name, like the recursion in the factorial example becoming FACT again, it's folded back into a chip so big expressions stay readable. The final result is recognized if it matches a name or number. To see why names like TRUE = λab.a and MUL = λmnf.m(nf) are defined the way they are, each one has a \"Why?\" that works backward from what it needs to do to the lambda that does it, with a \"Try it\" button. The \"What the names do\" examples show each one in action on eggs with no alligator, which stand in for anything, like x and y in algebra: 3 f x hatches into f(f(f x)) . The \"What is this?\" dialog explains what lambda calculus is and why it matters, illustrates the rules, and says how the alligators map to the usual notation. Files: lambda.js : parsing, reduction steps, and writing terms out gatorLayout.js : where each alligator and egg goes stage.js : draws layouts and animates between them animate.js : the animation for each kind of step captions.js : what the captions say names.js : what each built-in name means and why it's built that way examples.js : the lessons help.js : the \"What is this?\" and \"Why?\" dialogs, and the list of built-in names main.js : the controls and stepping through test/lambda.test.js : tests for lambda.js . Run them with node test lambdagator/test/ .test.js The older text-based interpreter is in ../lambdaCalculus ."
+  },
+  {
+    "filePath": "neuralNetwork",
+    "title": "Neural Network",
+    "date": "2026-10-02",
+    "year": 2026,
+    "desc": "A visualization of a network learning to separate two spirals of colored dots.",
+    "preview": true,
+    "text": ""
+  },
+  {
+    "filePath": "murmuration",
+    "title": "Murmuration",
+    "date": "2026-10-01",
+    "year": 2026,
+    "desc": "250,000 birds flocking over a roost at dusk, running on WebGPU",
+    "preview": true,
+    "text": ""
+  },
+  {
+    "filePath": "ssx3",
+    "title": "SSX 3 Mountain",
+    "date": "2026-10-01",
+    "year": 2026,
+    "desc": "Fly around the whole mountain from SSX 3, reverse engineered from the GameCube disc.",
+    "preview": false,
+    "text": "All three peaks of the game's world in one place, with its terrain, objects, textures, baked lighting and skies. The levels stream in as you get close, and you can jump to any course from the list of places. Drag to move, right-drag or shift-drag to look around, scroll to zoom, and W A S D to fly. On a phone, drag with one finger, and pinch, twist or slide with two. Option-click or long-press on anything to see what it's made of. scripts/ is pure Python: it reads the disc image, decodes the world format, and writes the re-encoded data/ files the page loads. CLAUDE.md has the notes on the file format."
+  },
+  {
+    "filePath": "particle-fluid",
+    "title": "Fluid Particle Simulator",
+    "date": "2026-09-30",
+    "year": 2026,
+    "desc": "Cohesive particles that interact as particles of a fluid.",
+    "preview": true,
+    "text": ""
+  },
+  {
+    "filePath": "fluid-maze",
+    "title": "Particle Fluid Maze",
+    "date": "2026-09-30",
+    "year": 2026,
+    "desc": "Watch the particles slowly flow through the maze. Drag to push them around, space to pause, C to clear.",
+    "preview": true,
+    "text": ""
+  },
+  {
+    "filePath": "slime",
+    "title": "WebGPU Slime Mold",
+    "date": "2026-09-22",
+    "year": 2026,
+    "desc": "A million agents following each other's scent trails, in three species that chase or avoid each other. Paint food and walls.",
+    "preview": true,
+    "text": "Runs on the GPU with WebGPU compute shaders, spawned in a disc in the middle. At startup it times a few steps and picks the grid resolution (up to full device resolution) and agent count (0.2 per cell, so about 1M on a laptop screen) to suit the GPU; the chosen size is logged to the console. Three species each lay their own trail channel and have their own color and behavior. follow1 – follow3 set how much a species follows (+) or avoids (-) each species' trail, including its own, so species can chase, flee, or ignore each other. Drag (or touch) the canvas to paint with the brush tool : food (gold) attracts every species and is slowly eaten ( appetite ); walls (gray) block agents, who also steer away from them. The eraser tool, right-drag, or shift-drag erases. reset restarts the colony but keeps the drawing, with eaten food restored, so you can draw a maze and replay it; clear drawing wipes it. Resizing the window also clears it. Performance: the trail is stored as f16 where supported, deposits are packed per-species counts in one u32 per cell, the blur goes through workgroup shared memory, and agents are periodically sorted by screen tile so their trail reads are cache-friendly. About 2.6 ms per step for 1M agents on a 3024×1656 grid (Apple Silicon). The number of steps per frame adapts to the GPU and the display's refresh rate ( pacer.js ), so the frame rate stays smooth and fast machines evolve quicker. Rendering draws the trails plus a faint dot per agent to an HDR texture, then tone maps and dithers it to the screen. Pick a look from the preset menu or hit randomize . The URL hash always holds the current settings (only the ones that differ from the defaults), so the address bar is always a shareable link. main.js – wiring and the frame loop simulation.js – buffers, agent/diffuse passes, reset sorter.js – periodically sorts agents by screen tile, for cache-friendly memory reads ( 4x faster) renderer.js – scene and tone-mapping render passes ( shaders/render.wgsl , shaders/post.wgsl ) pacer.js – adaptive steps per frame params.js – tunable parameters, defaults and ranges gui.js – the lil-gui controls presets.js – named presets and randomize share.js – syncs params with the URL hash uniforms.js – packs params into the uniform buffer (mirrors shaders/params.wgsl ) gpu.js – WebGPU setup and small helpers input.js – pointer tracking shaders/ – WGSL"
+  },
+  {
+    "filePath": "langViz",
+    "title": "Language Model Visualizer",
+    "date": "2026-09-20",
+    "year": 2026,
+    "desc": "Watch the inner workings of a tiny GPT doing inference",
+    "preview": true,
+    "text": "langViz A tiny GPT (4 layers, d_model 96, 4 heads, 8.1k-token vocab, 1.2M params) trained on the KJV bible, running inference entirely in the browser in vanilla JS. The page is a near-chrome-free ambient piece: it auto-generates KJV-flavored text one token at a time from a fixed prompt (looping every 96 generated tokens) and renders a pannable/zoomable visualization of the whole network lighting up as it infers. On-screen controls are a prompt box and transport at the top and a stage rail along the bottom; the sampling constants are fixed in js/main.js . The tokenizer is word-level with a character fallback : the 8k most common words/punctuation are whole tokens (99.3% of the corpus), and any rarer word is spelled out as a first character plus -continuation pieces. So every word is representable and there is effectively no — the model can even invent plausible proper nouns letter by letter. Ask it questions Two interactions turn it from a thing you watch into a thing you experiment on: Knock parts out. Click any attention or MLP branch in the network, a single head's row in an attention panel, or a row of the attribution panel, and that component stops responding to the text. It still computes, so you still see its activations, but what it writes to the residual stream is replaced by its average output over real KJV text (mean-ablation; a knocked-out head has its slice replaced by its average before W_O ). The current step is recomputed at once on the same window with the same produced token, even while paused, and generation carries on with the broken model. A panel at the top of the right rail shows what the intact model would say on that exact window next to what the knocked-out one gives the same token and what it now says instead. Attribution says what wrote toward the token ; this is the experiment that says whether the model needed it. Knockouts are kept in the URL ( ?off=m0,a1h2 ), as is a custom prompt ( ?p=… ). Why the mean, not zero. Zeroing a part hands the later layers a value they never saw in training, so a big effect might be the model reacting to garbage rather than missing what the part knew. Mean-ablation removes only the information. The means live in ablation_means.json (11KB, from node tools/means.mjs : 600 seeded random 64-token windows of the corpus, 38,400 positions). It carries a fingerprint of the weights; a stale or missing file makes the page fall back to zero-ablation with a console warning. What you find. Measured on 40 windows from the held-out tail (2,520 next-word predictions), as the extra bits per token the knocked-out model needs to predict the real text (intact: 6.04 bits, top-1 right 25.8% of the time): knock out mean-ablation zero-ablation top-1 right (mean) : : : block 0 MLP +1.87 +1.86 10.0% block 0 attn +0.23 +0.26 22.3% blocks 1-3 MLP +0.14 to +0.16 +0.18 to +0.23 23.7-24.3% blocks 1-3 attn +0.06 to +0.10 +0.11 to +0.16 24.1-24.8% one head +0.02 or less (b0 head 0: +0.07) +0.06 or less 25% Block 0's MLP is the one that matters , and that survives the switch to mean-ablation unchanged, so it is not an artifact of zeros. Without it the model stutters: Thus saith the LORD; that I will will will put my my my Israel . Zero-ablation overstated everything else by roughly 20-100%: the later blocks refine the guess more gently than zeros suggested. Single heads barely matter (differences under 0.01 bits, including the small negative ones, are noise at this sample size): the four heads overlap enough that expect head knockouts to look like they do nothing. That is the result, not a bug. Inspect any word. Every word in the strip is tinted by how much it surprised the model ( -log2 p , red from 5 bits, full at 17). Hover or tap one to see the probability the model gave it, its rank, and the eight words it expected instead; click to pin the popover (this pauses generation), then pick an alternative to rewrite the text from that word on . Words you chose get a dotted underline. Type Thus saith the"
+  },
+  {
+    "filePath": "temperatureFluid",
+    "title": "Temperature Fluid",
+    "date": "2026-09-17",
+    "year": 2026,
+    "desc": "A fluid solver with temperatures",
+    "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "mowFast",
+    "title": "MowFast",
+    "date": "2026-09-16",
+    "year": 2026,
+    "desc": "A game where you have to mow every patch in as few moves as you can.",
+    "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "treeGame",
+    "title": "Tree Game",
+    "date": "2026-09-16",
+    "year": 2026,
+    "desc": "Build a tree and grow fruit.",
+    "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "packing",
+    "title": "Packing Explorer",
+    "date": "2026-09-14",
+    "year": 2026,
+    "desc": "How efficiently can copies of a shape be packed into a container?",
+    "preview": true,
+    "text": "Packing explorer A browser-only packing experiment, mostly 2D: how tightly do N copies of a shape fit inside a container? The live view shows the current search; the smaller view always keeps the best feasible packing found so far. No replay or server-side solving is required. One container is curved. \"Sphere (surface)\" packs pieces onto a sphere's surface rather than into an outline: spherical caps for the circle the Tammes problem and regular spherical polygons for the rest. It has to be served over HTTP, since module workers cannot reliably run from file URLs. From the repo root: Open . The search starts as soon as the page loads and restarts whenever a control changes. Pause/Resume controls the worker; Reset restarts with a new random seed, as does Run again once a search has finished. The actual seed is shown below the attempt log and can be passed to PackingSolver to reproduce a run. The search uses several CPU cores: one module worker per core, less one left for the page, up to eight. Restarts are already independent no attempt hands the next anything but the global best so the workers never talk to each other; each runs the full restart budget from its own seed, and the page keeps the best layout any of them finds. Worker i runs seed seed + i , and only worker 0 opens from the aligned lattice ( latticeStart ), because that opening is the same whatever the seed. One worker at a time streams its live layout to the current-search view; the others report progress a few times a second, and the view hands over when the watched one finishes. As soon as any worker reaches the area lower bound, the rest are stopped. \"s CPU\" below the log sums compute time over all workers. The controls are mirrored into the query string ( ?container=&item=&n=&aspect= ), so a refresh keeps the current problem and a URL can be shared or bookmarked. Search and contact handling The outer loop shrinks the container, then attempts to repair overlaps at that fixed size. Failed repairs are inconclusive; they reduce the next shrink step and increase exploration. A feasible result updates the global best immediately. Efficiency is based exclusively on that saved feasible result. The aligned first start initially settles by translation only. This prevents unnecessary torque from disrupting a grid that can already tile its container. If sliding stalls, the solver retains the best result and retries the aligned start with rotation enabled. That work remains inside the same attempt budget. Scattered restarts use translation and rotation from the beginning. A result matching the area lower bound terminates the search early. Both the ordinary feasibility tolerance and the limits of floating-point arithmetic still apply. Plateaux are escaped by basin hopping : displace/rotate nearby groups at several scales, run bounded local settling, accept a reduction in normalized overlap energy (or a feasible layout), otherwise restore every coordinate and rotation. Independent restarts provide further exploration. This is an approximate local-search heuristic, not a guarantee of reaching an exact local or global minimum. An annealed-repair baseline (Metropolis acceptance over randomly perturbed pieces) was measured alongside it and removed: once a failed probe re-seeds (below), basin hopping was better on every case, because its group moves are what turn one arrangement into a differently-shaped one. A failed probe means the incumbent arrangement could not absorb the compression. Compressing it again only re-poses the same question, so by default the next probe scatters a fresh layout instead ( reseedAfterFailures ). The incumbent is still held, so an exploration that goes nowhere costs one probe and no ground. When the restarts are done, one last fine-grained shrink runs from the global best ( polishIterations ), which no restart would otherwise revisit. Those two matter most together. On eleven unit squares in a square where the 4x4-grid-minus-one at side 4 is a very de"
+  },
+  {
+    "filePath": "comfort",
+    "title": "Walk Comfort",
+    "date": "2026-08-26",
+    "year": 2026,
+    "desc": "How nice it is outside for a walk or a sit, right now and over the next week.",
+    "preview": false,
+    "text": "A single number for whether it's worth going outside, worked out from a proper thermal comfort model (UTCI, with sun and shade) plus rain, wind, UV, air quality and daylight. Switch between a 30 minute walk and an hour sitting in the shade, tap Why this score? to see what's costing it, and check the chart for the best window over the next seven days. Uses your location, or search for anywhere. Weather from Open-Meteo. Tests: node test comfort/test/ .test.js"
+  },
+  {
+    "filePath": "soundViz",
+    "title": "SoundViz",
+    "date": "2026-08-24",
+    "year": 2026,
+    "desc": "Record or load sound and see it",
+    "preview": true,
+    "text": ""
+  },
+  {
+    "filePath": "perf",
+    "title": "Total Compute Estimator",
+    "date": "2026-03-24",
+    "year": 2026,
+    "desc": "Measures your machine's power.",
+    "preview": false,
+    "text": ""
+  },
+  {
     "filePath": "polygonPhysics",
     "title": "Polygon Physics",
+    "date": "2025-06-13",
     "year": 2025,
     "desc": "2D physics with convex polygon collisions, gravity, friction, restitution, and spatial hash optimization",
     "preview": true,
     "text": ""
   },
   {
+    "filePath": "smallpt",
+    "title": "Another Ray Tracer",
+    "date": "2025-04-14",
+    "year": 2025,
+    "desc": "Based on smallpt by Kevin Beason",
+    "preview": false,
+    "text": ""
+  },
+  {
     "filePath": "survival",
     "title": "Survival of the Fittest",
+    "date": "2025-01-23",
     "year": 2025,
     "desc": "Each agent has a neural network which decides how to move using info about its surroundings. The ones that find food survive and reproduce.",
     "preview": true,
@@ -210,6 +308,7 @@
   {
     "filePath": "birds",
     "title": "Birds",
+    "date": "2024-05-08",
     "year": 2024,
     "desc": "10,000 birds following each other in 3D",
     "preview": true,
@@ -218,63 +317,17 @@
   {
     "filePath": "fourierDrawing",
     "title": "Fourier Drawing",
+    "date": "2024-05-02",
     "year": 2024,
     "desc": "Draw a shape and see what happens.",
     "preview": true,
     "text": ""
   },
   {
-    "filePath": "fluid-maze",
-    "title": "Particle Fluid Maze",
-    "year": 2024,
-    "desc": "Watch the particles slowly flow through the maze. Drag to push them around, space to pause, C to clear.",
-    "preview": true,
-    "text": ""
-  },
-  {
-    "filePath": "temperatureFluid",
-    "title": "Temperature Fluid",
-    "year": 2024,
-    "desc": "A fluid solver with temperatures",
-    "preview": false,
-    "text": ""
-  },
-  {
-    "filePath": "bz",
-    "title": "Oscillating Reaction",
-    "year": 2023,
-    "desc": "Spiral waves of the Belousov-Zhabotinsky reaction. Drag to break a wave and watch its ends curl into spirals.",
-    "preview": true,
-    "text": "The Belousov-Zhabotinsky reaction is a chemical mixture that keeps switching between two states instead of settling down. Spread thinly in a dish, it carries waves that look like these. Spirals and Target rings run the Oregonator, the standard model of the real chemistry, in its two-variable Tyson-Fife form. The colors follow the ferroin indicator a real dish uses: red-orange where the catalyst is reduced, blue where it's oxidized. Each wave's leading edge is drawn lighter. In a real dish, spirals form when a wave breaks. Drag across one to break it (the stroke resets the chemistry to rest), and its two free ends curl up into a pair of spirals turning opposite ways. Tap to set off a new wave. Target rings start at pacemakers, specks where the mixture oscillates on its own. In a real dish they're dust or bubbles. f sets how much bromide (the inhibitor) each reaction cycle makes. Above about 2.4 the mixture rests until a neighbor sets it off (an excitable medium). Below that it oscillates by itself, so the gaps between waves start flashing too. Nutshell is Alasdair Turner's 2009 \"BZ reaction in a nutshell\": three species eat each other rock-paper-scissors style, averaged over each 3×3 neighborhood every generation. It's a toy, not chemistry, but it makes a dense tangle of similar spirals. Everything runs on the GPU in WebGL2. The edges of the screen are walls, like the edge of a dish. The link records the preset, settings and random seed, so sharing it reproduces the starting pattern, but not anything drawn afterward."
-  },
-  {
-    "filePath": "peopleNetwork3D",
-    "title": "People Network 3D",
-    "year": 2023,
-    "desc": "A 3D network showing how similarly people answered a survey.",
-    "preview": true,
-    "text": "Everyone who took the survey rated themselves 1 to 10 on 36 traits. Each person is a dot, placed so that the distances between dots match the distances between their answers as well as 3D allows. Tap someone to see who they answered most and least like, and color everyone by any trait to see how it runs through the crowd. The layout is classical MDS refined by SMACOF stress majorization (embed.js). The page reports how far off the 3D distances are (Kruskal's stress-1, about 21% for raw answers), since 36 dimensions can't fit in 3 exactly. Lines are drawn from the real distances over all 36 answers, not from the 3D positions, so a long line is a pair the layout had to pull apart. \"Compare by\" uses the same two measures as People Stats: raw answer distance, or 1 minus the correlation of the answers. The URL keeps who is selected and the settings, so a link shows what you saw. If you picked yourself in People Stats, you get a yellow ring. Test the layout math with node peopleNetwork3D/embed.test.js ."
-  },
-  {
-    "filePath": "peopleStats",
-    "title": "People Stats",
-    "year": 2023,
-    "desc": "Who do I know is most similar and most different?",
-    "preview": false,
-    "text": ""
-  },
-  {
-    "filePath": "reactionDiffusion",
-    "title": "Reaction Diffusion",
-    "year": 2023,
-    "desc": "Two simulated chemicals feed on and spread through each other, forming spots that divide, coral, mazes and worms. Drag to paint; explore the whole feed/kill map.",
-    "preview": true,
-    "text": "This is the Gray-Scott model. Chemical A is fed in everywhere at rate F. Where it meets B, two B's turn an A into a third B, and B is removed at rate F + k. Both chemicals spread out, B half as fast as A. Depending on F and k, the result is spots that keep dividing, labyrinths, worms, holes, or restless crescents and waves. Pattern jumps to a named spot in F/k space. F and k glide there, and fresh seeds are scattered over what's already on screen, so you can watch one pattern turn into the next. Drift F and k (on by default) lets each part of the screen sit at slightly different, slowly wandering settings: F slides along the dashed line, where the patterns are, and k keeps its distance from it. Borders between regimes keep moving, so even patterns that would freeze keep reorganizing. The card plots the spread of settings on screen and gives their range. Stir carries everything along a slow, swirling flow, the curl of a wandering stream function, so it neither piles chemicals up nor thins them out. This isn't part of Gray-Scott; it's stirring added on top, and it turns mazes into flowing fingerprints. Off by default. Trails & growth : newborn B glows in each palette's accent color and fades over a few seconds, so you can see where things are growing, and B that has just left a spot leaves a fading trail. Tour when idle : after 20 seconds with no input it moves through the presets and palettes, one every 25 seconds. Touching it takes back control; after that it waits 90 seconds before touring again. The card's map shows F (up) against k (right). Drag on it to change them live. The dots are the presets. The dashed line is k = √F/2 − F: to its left, A and B can settle into a smooth uniform blend; to its right, pure A is the only uniform state, and B survives only as patterns, if at all. Map of every F, k runs every point of that square at once, F rising up the screen and k across it, the way Pearson's 1993 figure catalogued them. Tap a spot to use its F and k everywhere. Drag to paint seeds of B. Right-drag, shift-drag or Brush erases wipes back to pure A. Space pauses, M toggles the map. If B dies out everywhere, it says so and scatters new seeds; if those die too, nothing survives at that F and k. The URL keeps the pattern (or F and k), the colors, drift, stir, trails, and whether the map is showing, so a link reproduces the settings. Patterns grow from random seeds, so they won't come out exactly the same. It runs on the GPU in WebGL2, at about one cell per 2.5 CSS pixels, so patterns are the same size on a phone and a monitor. It uses Pearson's diffusion rates, grid spacing and time step (Da = 2×10⁻⁵, Db = 10⁻⁵, 256 cells per 2.5 units, dt = 1), so F and k mean the same here as in his paper and Robert Munafo's Xmorphia catalog. The Laplacian is the isotropic 9-point stencil, so spots come out round."
-  },
-  {
     "filePath": "tinyc",
     "title": "Tiny Compiler",
-    "year": 2023,
+    "date": "2024-04-02",
+    "year": 2024,
     "desc": "A compiler for a tiny C, showing every stage: tokens, syntax tree, assembly, and the program running. Based on tinyc.c.",
     "preview": false,
     "text": ""
@@ -282,78 +335,115 @@
   {
     "filePath": "triangularGameOfLife",
     "title": "Triangular Game of Life",
+    "date": "2023-05-27",
     "year": 2023,
     "desc": "a variant of Conway's Game of Life on a triangular grid",
     "preview": true,
     "text": ""
   },
   {
+    "filePath": "sudoku-solver",
+    "title": "Sudoku Solver",
+    "date": "2023-02-02",
+    "year": 2023,
+    "desc": "A simple brute-force sudoku solver. Does a depth-first search to find a solution.",
+    "preview": false,
+    "text": ""
+  },
+  {
     "filePath": "wave",
     "title": "3D Function Visualizer",
+    "date": "2022-12-12",
     "year": 2022,
     "desc": "Visualize functions in 3D",
     "preview": true,
     "text": ""
   },
   {
-    "filePath": "lambdaCalculus",
-    "title": "Lambda Calculus",
-    "year": 2022,
-    "desc": "An educational lambda calculus interpreter.",
-    "preview": false,
-    "text": ""
-  },
-  {
-    "filePath": "looptap",
-    "title": "Looptap",
-    "year": 2022,
-    "desc": "My version of CoogyLoop. Click when the ball is in the arc.",
-    "preview": true,
-    "text": ""
-  },
-  {
-    "filePath": "multicolor-fluid",
-    "title": "Multicolor Particle Fluid",
-    "year": 2022,
-    "desc": "A particle fluid simulator with more options.",
-    "preview": false,
-    "text": ""
-  },
-  {
     "filePath": "parser",
     "title": "Parser",
+    "date": "2022-11-29",
     "year": 2022,
     "desc": "A general purpose parser that takes a grammar and input.",
     "preview": false,
     "text": ""
   },
   {
-    "filePath": "verlet",
-    "title": "Simple Verlet Physics",
-    "year": 2022,
-    "desc": "A quick proof of concept for a simple physics engine.",
-    "preview": false,
-    "text": ""
-  },
-  {
     "filePath": "webgl-particles",
     "title": "WebGL Particles",
+    "date": "2022-11-24",
     "year": 2022,
     "desc": "360,000 particles and three moving gravity wells. Simulated and rendered on the GPU.",
     "preview": true,
     "text": ""
   },
   {
-    "filePath": "smallpt",
-    "title": "Another Ray Tracer",
-    "year": 2021,
-    "desc": "Based on smallpt by Kevin Beason",
+    "filePath": "multicolor-fluid",
+    "title": "Multicolor Particle Fluid",
+    "date": "2022-11-15",
+    "year": 2022,
+    "desc": "A particle fluid simulator with more options.",
     "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "verlet",
+    "title": "Simple Verlet Physics",
+    "date": "2022-07-30",
+    "year": 2022,
+    "desc": "A quick proof of concept for a simple physics engine.",
+    "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "lambdaCalculus",
+    "title": "Lambda Calculus",
+    "date": "2022-03-24",
+    "year": 2022,
+    "desc": "An educational lambda calculus interpreter.",
+    "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "lisp",
+    "title": "Lisp Interpreter",
+    "date": "2022-01-20",
+    "year": 2022,
+    "desc": "A very basic implementation of Lisp",
+    "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "looptap",
+    "title": "Looptap",
+    "date": "2022-01-18",
+    "year": 2022,
+    "desc": "My version of CoogyLoop. Click when the ball is in the arc.",
+    "preview": true,
+    "text": ""
+  },
+  {
+    "filePath": "weather",
+    "title": "Weather Graphs",
+    "date": "2021-11-01",
+    "year": 2021,
+    "desc": "Uses location API and a weather API to create graphs from the forecast",
+    "preview": false,
+    "text": ""
+  },
+  {
+    "filePath": "trebuchet",
+    "title": "Trebuchet Evolution",
+    "date": "2021-08-21",
+    "year": 2021,
+    "desc": "Slowly improving trebuchets using genetic algorithm and matter.js.",
+    "preview": true,
     "text": ""
   },
   {
     "filePath": "bezier",
     "title": "Bezier Screensaver",
+    "date": "2021-07-19",
     "year": 2021,
     "desc": "Kinda fun to watch, took about an hour to make.",
     "preview": true,
@@ -362,102 +452,70 @@
   {
     "filePath": "dither",
     "title": "Dithering",
+    "date": "2021-03-16",
     "year": 2021,
     "desc": "Convert images to pixel art using just a few colors.",
     "preview": false,
     "text": ""
   },
   {
-    "filePath": "trebuchet",
-    "title": "Trebuchet Evolution",
-    "year": 2021,
-    "desc": "Slowly improving trebuchets using genetic algorithm and matter.js.",
-    "preview": true,
-    "text": ""
-  },
-  {
-    "filePath": "weather",
-    "title": "Weather Graphs",
-    "year": 2021,
-    "desc": "Uses location API and a weather API to create graphs from the forecast",
-    "preview": false,
-    "text": ""
-  },
-  {
     "filePath": "carcassonne",
     "title": "Carcassonne Simulator",
+    "date": "2020-09-08",
     "year": 2020,
     "desc": "Builds a valid Carcassonne map.",
     "preview": false,
     "text": ""
   },
   {
-    "filePath": "isometric",
-    "title": "Isometric",
-    "year": 2020,
-    "desc": "Experiment in making an isometric renderer.",
-    "preview": true,
-    "text": ""
-  },
-  {
     "filePath": "lasertank",
     "title": "LaserTank",
+    "date": "2020-09-08",
     "year": 2020,
     "desc": "A clone of a game I played when I was a kid.",
     "preview": false,
     "text": ""
   },
   {
-    "filePath": "lisp",
-    "title": "Lisp Interpreter",
-    "year": 2020,
-    "desc": "A very basic implementation of Lisp",
-    "preview": false,
-    "text": ""
-  },
-  {
     "filePath": "program-in-html",
     "title": "Program in HTML",
+    "date": "2020-07-19",
     "year": 2020,
     "desc": "A programming language written in HTML tags, translated to JavaScript as you type. BUT WHY?!",
     "preview": false,
     "text": ""
   },
   {
-    "filePath": "cutting-corners",
-    "title": "Cutting Corners",
-    "year": 2019,
-    "desc": "An illustration of what happens when you slowly start to cut corners. Originally described and requested by Kieran Brown.",
-    "preview": false,
+    "filePath": "isometric",
+    "title": "Isometric",
+    "date": "2020-04-19",
+    "year": 2020,
+    "desc": "Experiment in making an isometric renderer.",
+    "preview": true,
     "text": ""
   },
   {
     "filePath": "raycast",
     "title": "First-Person Raycaster",
+    "date": "2019-10-15",
     "year": 2019,
     "desc": "A very simple render that looks 3D but is actually just thin rectangles with different heights and shades drawn across the screen. Use arrows to move.",
     "preview": false,
     "text": ""
   },
   {
-    "filePath": "particle-fluid",
-    "title": "Fluid Particle Simulator",
+    "filePath": "cutting-corners",
+    "title": "Cutting Corners",
+    "date": "2019-09-24",
     "year": 2019,
-    "desc": "Cohesive particles that interact as particles of a fluid.",
-    "preview": true,
-    "text": ""
-  },
-  {
-    "filePath": "klisp",
-    "title": "Klisp Transpiler",
-    "year": 2019,
-    "desc": "A transpiler written primarily in Ramda to translate Klisp (written by Kieran Brown) into JavaScript.",
+    "desc": "An illustration of what happens when you slowly start to cut corners. Originally described and requested by Kieran Brown.",
     "preview": false,
     "text": ""
   },
   {
     "filePath": "path-finder",
     "title": "Path Finder",
+    "date": "2019-08-23",
     "year": 2019,
     "desc": "An interactive illustration of a variant of Dijkstra's algorithm. The arrows point toward the shortest path to get the gold.",
     "preview": false,
@@ -466,30 +524,34 @@
   {
     "filePath": "ramda-compiler",
     "title": "Ramda Transpiler",
+    "date": "2019-04-20",
     "year": 2019,
     "desc": "A work still in progress to transpile Ramda (and a subset of JS) into plain JavaScript.",
     "preview": false,
     "text": ""
   },
   {
-    "filePath": "sudoku-solver",
-    "title": "Sudoku Solver",
-    "year": 2019,
-    "desc": "A simple brute-force sudoku solver. Does a depth-first search to find a solution.",
-    "preview": false,
-    "text": ""
-  },
-  {
     "filePath": "waveform",
     "title": "Waveform Visualizer",
+    "date": "2019-03-19",
     "year": 2019,
     "desc": "A simple visualizer for sound coming through your microphone.",
     "preview": false,
     "text": ""
   },
   {
+    "filePath": "klisp",
+    "title": "Klisp Transpiler",
+    "date": "2019-01-21",
+    "year": 2019,
+    "desc": "A transpiler written primarily in Ramda to translate Klisp (written by Kieran Brown) into JavaScript.",
+    "preview": false,
+    "text": ""
+  },
+  {
     "filePath": "space-filler",
     "title": "Artsy Space Filler",
+    "date": "2018",
     "year": 2018,
     "desc": "A curve fills the space and back-tracks when it hits a dead end.",
     "preview": true,
@@ -498,6 +560,7 @@
   {
     "filePath": "react-clone",
     "title": "Functional UI Micro Framework",
+    "date": "2018",
     "year": 2018,
     "desc": "A micro framework for defining a UI using simple JavaScript objects and maintaining state in a state-box.",
     "preview": false,
@@ -506,6 +569,7 @@
   {
     "filePath": "mandelbrot-webgl",
     "title": "Mandelbrot WebGL",
+    "date": "2018",
     "year": 2018,
     "desc": "Interactive Mandelbrot explorer rendered using WebGL.",
     "preview": false,
@@ -514,6 +578,7 @@
   {
     "filePath": "pumpkin-slasher",
     "title": "Pumpkin Slasher Game",
+    "date": "2018",
     "year": 2018,
     "desc": "A game written for a code challenge. A Fruit Ninja knock-off.",
     "preview": true,
@@ -522,6 +587,7 @@
   {
     "filePath": "pixel-editor",
     "title": "React Pixel Graphic Editor",
+    "date": "2018",
     "year": 2018,
     "desc": "A simple editor for creating pixel-graphics using React and a canvas for the UI, state maintained in the URL.",
     "preview": false,
@@ -530,6 +596,7 @@
   {
     "filePath": "raymarch-2d",
     "title": "2D Raymarcher",
+    "date": "2017",
     "year": 2017,
     "desc": "A simple raymarcher in a dynamic scene.",
     "preview": true,
@@ -538,6 +605,7 @@
   {
     "filePath": "raytracer",
     "title": "3D Raytracer with Workers",
+    "date": "2017",
     "year": 2017,
     "desc": "Four webworkers render frames in parallel and the master thread buffers and shows them in order. No WebGL, just ImageData (makes computer very hot!)",
     "preview": true,
@@ -546,6 +614,7 @@
   {
     "filePath": "double-pendulum",
     "title": "Double Pendulum Visualization",
+    "date": "2017",
     "year": 2017,
     "desc": "Each pixel represents a different double-pendulum, each starting a similar position to its neighbors. Redness indicates how far the end is from the anchor, green is y coordinate, and blue is the x coordinate.",
     "preview": false,
@@ -554,6 +623,7 @@
   {
     "filePath": "expression-builder",
     "title": "Expression Builder",
+    "date": "2017",
     "year": 2017,
     "desc": "an Angular.js component for creating SQL expressions.",
     "preview": false,
@@ -562,6 +632,7 @@
   {
     "filePath": "fluid",
     "title": "Navier-Stokes Fluid Simulator",
+    "date": "2017",
     "year": 2017,
     "desc": "A grid-based fluid simulator.",
     "preview": false,
@@ -570,6 +641,7 @@
   {
     "filePath": "sheep",
     "title": "Sheep Simulator",
+    "date": "2017",
     "year": 2017,
     "desc": "A sheep simulator. After 100 sheep are born, a Velociraptor is set loose.",
     "preview": false,
@@ -578,6 +650,7 @@
   {
     "filePath": "cellular-automata",
     "title": "Three Color Cellular Automata Generator",
+    "date": "2017",
     "year": 2017,
     "desc": "Each pattern is generated by a random \"rule\". Each cell is determined using the rule given the three cells above it.",
     "preview": true,
@@ -586,6 +659,7 @@
   {
     "filePath": "wireworld",
     "title": "Wireworld Prime Calculator",
+    "date": "2017",
     "year": 2017,
     "desc": "I didn't invent this, I just implemented it.",
     "preview": true,
@@ -594,6 +668,7 @@
   {
     "filePath": "office-optimizer",
     "title": "Workspace Optimizer",
+    "date": "2017",
     "year": 2017,
     "desc": "Uses simulated annealing to try to find optimal seating arrangements for multiple teams in an office by minimizing walking distance between each pair of teammates.",
     "preview": false,
@@ -602,6 +677,7 @@
   {
     "filePath": "tsp-simulated-annealing",
     "title": "TSP Simulated Annealing",
+    "date": "2016",
     "year": 2016,
     "desc": "Solves the traveling salesman problem for sets of points.",
     "preview": true,
@@ -610,6 +686,7 @@
   {
     "filePath": "stl-tsp",
     "title": "Traveling Salesman",
+    "date": "2016",
     "year": 2016,
     "desc": "Finds the shortest path to visit all points and return to the start. On a real map of St. Louis.",
     "preview": false,
@@ -618,6 +695,7 @@
   {
     "filePath": "builder",
     "title": "Physics Builder",
+    "date": "2015",
     "year": 2015,
     "desc": "Create and simulate contraptions using the JS port of Box2d.",
     "preview": false,
@@ -626,6 +704,7 @@
   {
     "filePath": "particle-sim",
     "title": "Cohesive Particle Simulator",
+    "date": "2014",
     "year": 2014,
     "desc": "My earliest cohesive particle simulator. Double-click to make a black hole, shift+drag it to change its strength.",
     "preview": false,
@@ -634,6 +713,7 @@
   {
     "filePath": "mandelbrot",
     "title": "Mandelbrot",
+    "date": "2014",
     "year": 2014,
     "desc": "Mandelbrot explorer without WebGL.",
     "preview": false,
@@ -642,6 +722,7 @@
   {
     "filePath": "raytracer-2d",
     "title": "2D Raytracer",
+    "date": "2013",
     "year": 2013,
     "desc": "Drag to draw mirrors, click to calculate lighting.",
     "preview": false,
@@ -650,6 +731,7 @@
   {
     "filePath": "jibberjabber",
     "title": "Jibberjabber Generator",
+    "date": "2013",
     "year": 2013,
     "desc": "Generates text similar to the input.",
     "preview": false,
@@ -658,6 +740,7 @@
   {
     "filePath": "maze",
     "title": "Maze Generator",
+    "date": "2013",
     "year": 2013,
     "desc": "Generates mazes using a depth-first space filling algorithm.",
     "preview": false,
@@ -666,6 +749,7 @@
   {
     "filePath": "snake",
     "title": "Snake AI",
+    "date": "2013",
     "year": 2013,
     "desc": "A snake game with a tough AI. Can you beat it?",
     "preview": false,
@@ -674,6 +758,7 @@
   {
     "filePath": "tootsie-rocket",
     "title": "Tootsie Rocket",
+    "date": "2013",
     "year": 2013,
     "desc": "Collect the tootsie rolls without getting dead.",
     "preview": false,
@@ -682,6 +767,7 @@
   {
     "filePath": "micro-conway",
     "title": "Micro Conway's Game of Life",
+    "date": "2012",
     "year": 2012,
     "desc": "585 characters of HTML/JS/CSS. Click/drag to toggle cells, press space to iterate.",
     "preview": false,
@@ -690,6 +776,7 @@
   {
     "filePath": "clock",
     "title": "Simple Clock",
+    "date": "2012",
     "year": 2012,
     "desc": "It's a clock: rings of seconds, minutes, hours, and days turning around a line that marks now.",
     "preview": true,
@@ -698,6 +785,7 @@
   {
     "filePath": "splitter",
     "title": "Splitter",
+    "date": "2012",
     "year": 2012,
     "desc": "Weird looking tree root things.",
     "preview": true,
@@ -706,6 +794,7 @@
   {
     "filePath": "gears",
     "title": "Gears",
+    "date": "2011",
     "year": 2011,
     "desc": "Drag to create and move gears. Double-click to delete.",
     "preview": false,
@@ -714,6 +803,7 @@
   {
     "filePath": "bloxploder",
     "title": "Bloxploder",
+    "date": "2010",
     "year": 2010,
     "desc": "Click groups of same-colored blocks to blow them up and clear the board against the clock.",
     "preview": false,
@@ -722,6 +812,7 @@
   {
     "filePath": "tree",
     "title": "Growing Tree",
+    "date": "2010",
     "year": 2010,
     "desc": "It grows until it overloads the CPU. Wow.",
     "preview": false,
