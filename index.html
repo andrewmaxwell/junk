@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Junk made by Andrew</title>
     <meta name="description" content="Simulations, games, visualizations and odd tools Andrew Maxwell has made since 2010. Nearly all of them run in your browser.">
-    <meta name="theme-color" content="#0f1115">
+    <meta name="theme-color" content="#101214">
     <link rel="icon" href="home/favicon.svg" type="image/svg+xml">
     <meta property="og:type" content="website">
     <meta property="og:title" content="Junk made by Andrew">
@@ -20,7 +20,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
       :root {
-        --bg-color: #0f1115;
+        --bg-color: #101214;
         --surface-color: #1a1d24;
         --text-primary: #f3f4f6;
         --text-secondary: #9ca3af;
@@ -41,31 +41,6 @@
         overflow-x: hidden;
       }
 
-      /* Ambient Background Glow */
-      body::before, body::after {
-        content: '';
-        position: fixed;
-        width: 60vw;
-        height: 60vw;
-        max-width: 800px;
-        max-height: 800px;
-        border-radius: 50%;
-        filter: blur(120px);
-        z-index: -1;
-        pointer-events: none;
-        opacity: 0.12;
-      }
-      body::before {
-        top: -20%;
-        left: -10%;
-        background: #3b82f6;
-      }
-      body::after {
-        bottom: -20%;
-        right: -10%;
-        background: #8b5cf6;
-      }
-
       main {
         max-width: 1400px;
         margin: 0 auto;
@@ -74,20 +49,56 @@
 
       header {
         padding: max(56px, env(safe-area-inset-top)) 0 28px;
-        max-width: 720px;
+        position: relative;
+        isolation: isolate;
+        border-bottom: 1px solid #343736;
+        --life-accent: #c4da85;
       }
 
       h1 {
-        font-size: clamp(2.2rem, 6vw, 3.6rem);
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 0 14px;
+        font-size: clamp(3.8rem, 8vw, 7rem);
         font-weight: 800;
-        letter-spacing: -0.03em;
-        line-height: 1.05;
-        margin: 0 0 14px;
-        background: linear-gradient(90deg, #f9fafb 30%, #93c5fd 70%, #c4b5fd);
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
+        letter-spacing: -0.075em;
+        line-height: 1;
+        margin: 0 0 16px;
+        color: #eceae4;
       }
+      h1 small {
+        font: italic clamp(1.25rem, 2.4vw, 2rem) Georgia, serif;
+        letter-spacing: -0.035em;
+      }
+      #life-board {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: -1;
+        cursor: crosshair;
+        background-image: radial-gradient(circle at center, #353b34 0.65px, transparent 0.9px);
+        mask-image: linear-gradient(100deg, #0004, #0005 35%, black 74%);
+      }
+      .masthead-copy {
+        max-width: 62ch;
+        pointer-events: none;
+        text-shadow: 0 1px 4px #101214, 0 0 8px #101214;
+      }
+      .masthead-copy a, .masthead-copy nav { pointer-events: auto; }
+      .masthead-copy nav { width: fit-content; }
+      .life-source {
+        position: relative;
+        display: block;
+        width: fit-content;
+        margin: 8px 0 0 auto;
+        font: 0.75rem/1.5 ui-monospace, monospace;
+        color: #969c93;
+        text-decoration: none;
+        text-shadow: 0 1px 4px #101214, 0 0 5px #101214;
+      }
+      .life-source:is(:hover, :focus-visible) { color: var(--life-accent); text-decoration: underline; }
 
       #summary {
         color: var(--text-secondary);
@@ -102,7 +113,7 @@
         font-size: 0.95rem;
       }
       .links a {
-        color: #93c5fd;
+        color: var(--life-accent);
         text-decoration: none;
       }
       .links a:hover {
@@ -352,6 +363,9 @@
           padding-top: max(32px, env(safe-area-inset-top));
           padding-bottom: 16px;
         }
+        #life-board {
+          mask-image: linear-gradient(100deg, #0003, #0005 72%, #0009);
+        }
         #summary {
           font-size: 0.95rem;
         }
@@ -389,12 +403,16 @@
   <body>
     <main>
       <header>
-        <h1>Junk made by Andrew</h1>
-        <p id="summary"></p>
-        <nav class="links">
-          <a href="https://github.com/andrewmaxwell/junk">Source on GitHub</a>
-          <a href="https://www.codewars.com/users/andrewmaxwell">Codewars</a>
-        </nav>
+        <canvas id="life-board" aria-label="Conway’s Game of Life" title="Click to toggle cells"></canvas>
+        <div class="masthead-copy">
+          <h1>Junk <small>made by Andrew</small></h1>
+          <p id="summary"></p>
+          <nav class="links">
+          <a target="_blank" rel="noopener" href="https://github.com/andrewmaxwell/junk">Source on GitHub</a>
+          <a target="_blank" rel="noopener" href="https://www.codewars.com/users/andrewmaxwell">Codewars</a>
+          </nav>
+        </div>
+        <a class="life-source" target="_blank" rel="noopener" href="https://github.com/andrewmaxwell/junk/blob/HEAD/micro-conway/index.html">Original 585-character source</a>
       </header>
       <div class="controls">
         <div class="search-wrapper">
@@ -409,6 +427,7 @@
       <div id="projectContainer"></div>
     </main>
 
+    <script type="module" src="home/life.js"></script>
     <script type="module" src="home/main.js"></script>
   </body>
 </html>
