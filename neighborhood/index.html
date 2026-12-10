@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Neighborhood</title>
+    <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+    <style>
+      html,
+      body,
+      #map {
+        margin: 0;
+        height: 100%;
+        font-family: system-ui, sans-serif;
+      }
+      #status {
+        position: absolute;
+        left: 10px;
+        bottom: 30px;
+        background: #fffd;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 13px;
+      }
+      .swatch {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      .maplibregl-popup-content {
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      .maplibregl-popup-content b {
+        font-size: 14px;
+      }
+      .tag {
+        color: #666;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+    <div id="status"></div>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
