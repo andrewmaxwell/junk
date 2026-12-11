@@ -1,12 +1,13 @@
 // Each island's smoothed score over time: how far its champions keep from
 // the ball, closest at the top. A null score breaks the line, where an
 // island's species died out. A dashed line marks what a creature that never
-// moves would score, the bar chasing has to beat.
+// moves would score, the bar chasing has to beat, and a solid one what the
+// veterans, evolved for hours, score on paths they never saw.
 
 const formatTime = (s) =>
   `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-export const drawChart = (canvas, islands, now, still) => {
+export const drawChart = (canvas, islands, now, still, veterans) => {
   const dpr = devicePixelRatio || 1;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -64,6 +65,14 @@ export const drawChart = (canvas, islands, now, still) => {
   ctx.stroke();
   ctx.restore();
 
+  if (veterans !== undefined) {
+    ctx.strokeStyle = 'rgba(150,130,95,0.8)';
+    ctx.beginPath();
+    ctx.moveTo(left, y(-veterans));
+    ctx.lineTo(right, y(-veterans));
+    ctx.stroke();
+  }
+
   ctx.lineWidth = 1.5;
   for (const island of islands) {
     ctx.strokeStyle = island.color.getStyle();
@@ -85,7 +94,11 @@ export const drawChart = (canvas, islands, now, still) => {
   ctx.lineWidth = 3;
   ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.strokeText('standing still', right, y(-still) - 1);
+  const label = (text, at) => {
+    ctx.strokeText(text, right, at - 1);
+    ctx.fillText(text, right, at - 1);
+  };
   ctx.fillStyle = '#5b6b78';
-  ctx.fillText('standing still', right, y(-still) - 1);
+  label('standing still', y(-still));
+  if (veterans !== undefined) label('veterans', y(-veterans));
 };

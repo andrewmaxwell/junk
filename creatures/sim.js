@@ -1,7 +1,7 @@
 // One creature's world: terrain, body, senses and brain. The evolution
 // workers and the live display both use this, each passing in its own RAPIER.
 
-import {BODY_SENSES, HIDDEN} from './genome.js';
+import {BODY_SENSES, HIDDEN, randomGenome} from './genome.js';
 import {
   DENSITY,
   add,
@@ -259,6 +259,12 @@ export const GUARD_LIMITS = [
   EDGE,
   MAX_FREE_ENERGY,
 ].join(' ');
+// Settling: at least half a second (so nothing still hanging mid-air counts
+// as resting), at most 4 s, until every part moves slower than these.
+const SETTLE_MIN_STEPS = 30;
+const SETTLE_MAX_STEPS = 240;
+const REST_SPEED = 0.05; // m/s
+const REST_SPIN = 0.2; // rad/s
 const PHANTOM_AVERAGING = 0.1; // of each new sample, ~1 s at one per 6 steps
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -610,17 +616,49 @@ export class Creature {
     });
   }
 
-  // Sense and think; call before each world.step().
-  act() {
+  // Sense and think; call before each world.step(). With `thinking` false
+  // the brain is off and every muscle holds its joint at rest.
+  act(thinking = true) {
     this.sense();
     // Keep the poses from the step before each guard check, to see how far
     // the parts really turn in that step.
     if (this.steps % GUARD_EVERY === GUARD_EVERY - 2) {
       this.turnedFrom = this.poses.map(({q}) => q);
     }
-    this.think();
+    if (thinking) this.think();
     this.steps++;
     if (this.steps % GUARD_EVERY === 0) this.guard();
+  }
+
+  // Let it drop onto the ground and come to rest with its brain off, before
+  // anything counts. Without this, falling over was free: a 1.7 m tower with
+  // no joints at all toppled toward the ball, rolled 3 m and beat creatures
+  // that tried to walk. The guard watches the fall too.
+  settle() {
+    for (let s = 1; s <= SETTLE_MAX_STEPS && !this.broken; s++) {
+      this.act(false);
+      this.world.step();
+      if (s % GUARD_EVERY === 0 && s >= SETTLE_MIN_STEPS && this.atRest()) {
+        break;
+      }
+    }
+    // The chase starts now: the clock, memory and score begin from here.
+    this.steps = 0;
+    this.awaySum = 0;
+    this.awayChecks = 0;
+    this.turnedFrom = undefined;
+  }
+
+  // Every part nearly still.
+  atRest() {
+    return this.bodies.every((b) => {
+      const v = b.linvel();
+      const w = b.angvel();
+      return (
+        Math.hypot(v.x, v.y, v.z) < REST_SPEED &&
+        Math.hypot(w.x, w.y, w.z) < REST_SPIN
+      );
+    });
   }
 
   // Set this.broken if the body has done something no real body could.
@@ -762,6 +800,13 @@ export const startTrial = (RAPIER, terrain, genome, seed, angle) => {
     target,
     facing,
   });
+  // The ball starts its 3 m from the creature's center of mass once it has
+  // come to rest, so neither falling over nor carrying weight forward of the
+  // root starts it closer.
+  creature.settle();
+  const c = creature.center();
+  target.x += c.x;
+  target.z += c.z;
   return {world, target, creature, steps: 0};
 };
 
@@ -823,3 +868,16 @@ export const evaluate = (RAPIER, terrain, genome, seeds = [1, 2, 3]) => {
   }
   return {fitness: broken ? -Infinity : total / seeds.length, broken};
 };
+
+// The exact score of one fixed random creature, plus the physics guard's
+// limits. Any change to the physics, bodies or brains changes it, so saved
+// progress and the shipped champions (champions.js) carry it, and are only
+// used when it matches.
+export const physicsFingerprint = (RAPIER, terrain) =>
+  `${
+    evaluate(
+      RAPIER,
+      terrain,
+      randomGenome(makeRandom(1), (g) => !bodyProblem(RAPIER, g)),
+    ).fitness
+  } ${GUARD_LIMITS}`;

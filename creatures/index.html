@@ -59,7 +59,7 @@
       #hud {
         top: calc(12px + env(safe-area-inset-top));
         left: calc(12px + env(safe-area-inset-left));
-        width: 330px;
+        width: 350px;
       }
       .top {
         display: flex;
@@ -108,9 +108,16 @@
       .row.selected {
         background: rgb(30 45 60 / 0.08);
       }
+      .row .best {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
       .row .now {
         flex: none;
-        min-width: 118px;
+        min-width: 64px;
         white-space: nowrap;
       }
       .dot {
@@ -218,7 +225,7 @@
           width: auto;
         }
         #brain canvas {
-          height: 260px;
+          height: 210px;
         }
       }
     </style>
@@ -253,7 +260,8 @@
           champion chases the glowing ball here.
           <span id="score-note"></span> Drag the ball to lead them, drag a
           creature to shove it, or tap one to see its brain and race it
-          against its own ancestors. A grey runner was shared with you.
+          against its own ancestors. Pale stone runners are veterans, evolved for hours
+          before you came. A grey runner was shared with you.
           Progress is saved in this browser; Start over clears it.
         </div>
       </details>

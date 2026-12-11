@@ -15,6 +15,8 @@ import {
   TRIALS,
   Target,
   makeTerrain,
+  pathAngles,
+  physicsFingerprint,
 } from './sim.js';
 import {add, buildPlan, qMul, reach, rotate, sub, unrotate} from './body.js';
 import {
@@ -345,6 +347,43 @@ const silence = (genome) => {
   );
 }
 
+// Falling over doesn't pay. A body with its brain off settles before the
+// ball appears, 3 m from where it came to rest, so it scores what a point
+// that never moves would. (Before settling, a jointless 1.7 m tower toppled
+// toward the ball and rolled, scoring 4.4 m against 6.6.)
+{
+  const random = makeRandom(6);
+  const seeds = [11, 12, 13];
+  const angles = pathAngles(seeds);
+  let still = 0;
+  for (const [k, seed] of seeds.entries()) {
+    const target = new Target(seed, undefined, angles[k]);
+    let sum = 0;
+    let checks = 0;
+    for (let step = 1; step <= EPISODE_STEPS; step++) {
+      if (step % 6 === 0) {
+        sum += Math.hypot(target.x, target.z);
+        checks++;
+      }
+      target.step();
+    }
+    still += sum / checks / seeds.length;
+  }
+  let best = Infinity;
+  let scored = 0;
+  for (let k = 0; k < 60; k++) {
+    const genome = silence(randomGenome(random, canBuild));
+    const {fitness} = evaluate(RAPIER, terrain, genome, seeds);
+    if (!Number.isFinite(fitness)) continue;
+    best = Math.min(best, -fitness);
+    scored++;
+  }
+  check_(
+    best > still - 0.15,
+    `falling over doesn't pay (the closest of ${scored} silent bodies kept ${best.toFixed(2)} m, standing still ${still.toFixed(2)} m)`,
+  );
+}
+
 // The guard stops a creature whose joint comes apart or that moves faster
 // than any body could, and it then scores nothing. (Rapier pulls a body
 // moved away from its joint back within a step, so a real gap only comes
@@ -576,6 +615,33 @@ const silence = (genome) => {
   check_(
     changed[100] <= 10 && changed[199] <= 40 && grown > 5 && !loud,
     `children change a handful of numbers (median ${changed[100]}, most ${changed[199]} of ${before.length}) and grown parts start silent (${grown - loud} of ${grown})`,
+  );
+}
+
+// The veterans in champions.js were evolved under some exact physics, and a
+// gait tuned to one simulation fails in another. Any change to the physics,
+// bodies or brains changes the fingerprint; then the page leaves them out
+// and they need retraining (see makeChampions.js).
+{
+  const {physics, paths, veterans} = await import('./champions.js');
+  const now = physicsFingerprint(RAPIER, terrain);
+  let off = 0;
+  if (physics === now) {
+    for (const v of veterans) {
+      const {fitness} = evaluate(
+        RAPIER,
+        terrain,
+        await decode(v.genome),
+        paths,
+      );
+      if (fitness !== v.fitness) off++;
+    }
+  }
+  check_(
+    physics === now && veterans.length && !off,
+    physics === now
+      ? `the veterans score exactly what they did in training (${veterans.length} veterans, ${off} off)`
+      : `the physics has changed since the veterans were trained (${physics} then, ${now} now): retrain them, see makeChampions.js`,
   );
 }
 

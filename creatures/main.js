@@ -3,20 +3,18 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
 import {drawBrain, neuronAt} from './brainView.js';
 import {drawChart} from './chart.js';
-import {check, decode, describe, encode, randomGenome} from './genome.js';
-import {makeRandom} from './random.js';
+import * as trained from './champions.js';
+import {check, decode, describe, encode} from './genome.js';
 import {
   Creature,
   DT,
-  GUARD_LIMITS,
   TARGET_SPEED,
   TERRAIN,
   TRIALS,
   Target,
-  bodyProblem,
   createWorld,
-  evaluate,
   makeTerrain,
+  physicsFingerprint,
   standingStill,
 } from './sim.js';
 
@@ -62,63 +60,80 @@ let startedAt = performance.now();
 const elapsed = () => (performance.now() - startedAt) / 1000;
 
 // Progress is kept in this browser: each island's latest parents (all its
-// next generation is bred from), its generation and its chart. Saved every
-// so often and when the page is hidden, so a reload carries on.
-const SAVE_KEY = 'creatures-progress';
-// The exact score of one fixed random creature, plus the physics guard's
-// limits. Any change to the physics, bodies or brains changes it, and saved
-// progress from other physics is dropped: its creatures were bred for a world
-// that no longer exists.
-const physics = `${
-  evaluate(
-    RAPIER,
-    terrain,
-    randomGenome(makeRandom(1), (g) => !bodyProblem(RAPIER, g)),
-  ).fitness
-} ${GUARD_LIMITS}`;
-const loadProgress = () => {
+// next generation is bred from), its generation, chart and ancestors. Saved
+// every so often and when the page is hidden, so a reload carries on. It's
+// kept in IndexedDB: at about 30 KB a genome, 8 islands passed 2.9 MB by
+// generation 50, and localStorage (5 MB, shared by every page on the site)
+// would soon have refused it.
+const OLD_SAVE_KEY = 'creatures-progress'; // in localStorage, before
+try {
+  localStorage.removeItem(OLD_SAVE_KEY);
+} catch {
+  // storage blocked
+}
+const db = new Promise((resolve, reject) => {
+  const request = indexedDB.open('creatures', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('saves');
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+const store = async (mode, use) => {
+  const tx = (await db).transaction('saves', mode);
+  const result = use(tx.objectStore('saves'));
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = resolve;
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+  return result.result;
+};
+let saveProblem = ''; // shown on the page while saving fails
+
+// Saved progress from other physics is dropped: its creatures were bred for
+// a world that no longer exists.
+const physics = physicsFingerprint(RAPIER, terrain);
+const loadProgress = async () => {
   try {
-    const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+    const saved = await store('readonly', (s) => s.get('progress'));
     return saved?.physics === physics && saved.islands?.length
       ? saved
       : undefined;
-  } catch {
+  } catch (error) {
+    saveProblem = `Progress can't be saved in this browser (${error?.message ?? error}).`;
     return undefined;
   }
 };
-const saveProgress = () => {
+const saveProgress = async () => {
   if (!islands.some((s) => s.parents)) return;
-  try {
-    localStorage.setItem(
-      SAVE_KEY,
-      JSON.stringify({
-        physics,
-        elapsed: elapsed(),
-        islands: islands.map(
-          ({
-            generation,
-            history,
-            parents,
-            smooth,
-            record,
-            recordAt,
-            species,
-            ancestors,
-          }) => ({
-            generation,
-            history,
-            parents,
-            smooth,
-            record,
-            recordAt,
-            species,
-            ancestors,
-          }),
-        ),
+  const progress = {
+    physics,
+    elapsed: elapsed(),
+    islands: islands.map(
+      ({
+        generation,
+        history,
+        parents,
+        smooth,
+        record,
+        recordAt,
+        species,
+        ancestors,
+      }) => ({
+        generation,
+        history,
+        parents,
+        smooth,
+        record,
+        recordAt,
+        species,
+        ancestors,
       }),
-    );
-  } catch {
-    // Storage full or blocked (a private window, say): carry on unsaved.
+    ),
+  };
+  try {
+    await store('readwrite', (s) => s.put(progress, 'progress'));
+    saveProblem = '';
+  } catch (error) {
+    saveProblem = `Couldn't save progress (${error?.message ?? error}); a reload would start over.`;
   }
 };
 setInterval(saveProgress, 15000);
@@ -352,6 +367,35 @@ addEventListener('hashchange', async () => {
   startRace();
 });
 
+// ---------- Veterans ----------
+
+// Champions evolved for hours headless (champions.js), racing from the first
+// second, so there's something that really chases while the islands start
+// from scratch, and a bar for the islands to reach. Left out if they were
+// trained under physics other than this page's: their gaits would fail.
+const veteranColors = ['#f4efe2', '#d9cdb4', '#b8a98c'];
+const veterans =
+  trained.physics === physics
+    ? await Promise.all(
+        trained.veterans.map(async (v, k) => ({
+          key: `veteran${k}`,
+          name: `Veteran ${k + 1}`,
+          veteran: true,
+          note: `evolved for ${v.generations.toLocaleString()} generations (${v.hours} h on one core)`,
+          color: new THREE.Color(veteranColors[k % veteranColors.length]),
+          champion: {
+            genome: await decode(v.genome),
+            fitness: v.fitness,
+            generation: v.generations - 1,
+          },
+        })),
+      )
+    : [];
+// Their average distance from the ball on paths none of them trained on.
+const veteranBar = veterans.length
+  ? -veterans.reduce((sum, v) => sum + v.champion.fitness, 0) / veterans.length
+  : undefined;
+
 // ---------- Scene ----------
 
 const renderer = new THREE.WebGLRenderer({antialias: true});
@@ -393,7 +437,7 @@ const sky = new THREE.Mesh(
 scene.add(sky);
 
 const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 300);
-let viewShift = 0; // pixels the view is moved down, see updateView
+let viewShift = '0,0'; // pixels the view is moved, see updateView
 const frameCamera = () => {
   const aspect = innerWidth / innerHeight;
   camera.aspect = aspect;
@@ -660,7 +704,11 @@ const startRace = () => {
   if (!lineageIsland) lineage = undefined;
   const entrants = lineageIsland
     ? lineageEntrants(lineageIsland)
-    : [...islands.filter((s) => s.champion), ...(guest ? [guest] : [])];
+    : [
+        ...islands.filter((s) => s.champion),
+        ...veterans,
+        ...(guest ? [guest] : []),
+      ];
   const target = new Target((Math.random() * 2 ** 31) | 0);
   target.x = target.z = 0;
   placeBall(target);
@@ -680,6 +728,18 @@ const startRace = () => {
       terrain,
       {at, target, facing: angle + Math.PI},
     );
+    // As in its tries, it comes to rest before the chase, and then its
+    // center of mass goes to its place on the ring (the middle of the field
+    // is flat), so falling toward the ball doesn't start it closer.
+    creature.settle();
+    const c = creature.center();
+    for (const b of creature.bodies) {
+      const p = b.translation();
+      b.setTranslation(
+        {x: p.x - c.x + at.x, y: p.y, z: p.z - c.z + at.z},
+        true,
+      );
+    }
     creature.sense(); // so the brain view has something to show at once
     const runner = {
       entrant,
@@ -716,7 +776,9 @@ const stepRace = () => {
   race.time += DT;
   // Early on, restart while more islands finish their first generation.
   const champions = islands.filter((s) => s.champion).length;
-  const racing = race.runners.filter((r) => r.entrant !== guest).length;
+  const racing = race.runners.filter(
+    (r) => r.entrant !== guest && !r.entrant.veteran,
+  ).length;
   const newcomers =
     race.lineage === undefined &&
     (race.time < 3 || !racing) &&
@@ -962,37 +1024,53 @@ const updateView = () => {
   }
   const y = followed ? points[0].y * 0.5 : 0.3;
   focus.lerp(tmp.set((x0 + x1) / 2, y, (z0 + z1) / 2), 0.05);
-  // Far enough back that a circle around them all fits on screen, whichever
-  // way the viewer has turned the camera.
-  const radius = Math.hypot(x1 - x0, z1 - z0) / 2 + 1;
-  const halfV = THREE.MathUtils.degToRad(camera.fov / 2);
-  const half = Math.min(halfV, Math.atan(Math.tan(halfV) * camera.aspect));
-  const wanted = Math.max(followed ? 4 : 6, radius / Math.sin(half));
-  framedDistance =
-    framedDistance === undefined
-      ? wanted
-      : framedDistance + (wanted - framedDistance) * 0.03;
-
-  // Center the view in the gap between the panels, which matters on phones.
-  const top = $('#hud').getBoundingClientRect().bottom;
-  const bottom = $('#brain').hidden
-    ? innerHeight
-    : $('#brain').getBoundingClientRect().top;
-  const shift =
-    innerWidth < 600 ? Math.round(innerHeight / 2 - (top + bottom) / 2) : 0;
+  // The part of the screen the panels leave open: below the panel on
+  // phones, beside it on wider screens, and clear of the brain panel.
+  const hud = $('#hud').getBoundingClientRect();
+  const brain = $('#brain').hidden
+    ? undefined
+    : $('#brain').getBoundingClientRect();
+  const narrow = innerWidth < 600;
+  const open = {
+    left: narrow ? 0 : hud.right,
+    right: narrow || !brain ? innerWidth : brain.left,
+    top: narrow ? hud.bottom : 0,
+    bottom: narrow && brain ? brain.top : innerHeight,
+  };
+  const openW = Math.max(open.right - open.left, innerWidth * 0.3);
+  const openH = Math.max(open.bottom - open.top, innerHeight * 0.3);
+  // Center the view in that gap.
+  const shift = [
+    Math.round(innerWidth / 2 - (open.left + open.right) / 2),
+    Math.round(innerHeight / 2 - (open.top + open.bottom) / 2),
+  ].join();
   if (shift !== viewShift) {
     viewShift = shift;
-    if (shift)
+    const [sx, sy] = shift.split(',').map(Number);
+    if (sx || sy)
       camera.setViewOffset(
         innerWidth,
         innerHeight,
-        0,
-        shift,
+        sx,
+        sy,
         innerWidth,
         innerHeight,
       );
     else camera.clearViewOffset();
   }
+  // Far enough back that a circle around them all fits in the gap, whichever
+  // way the viewer has turned the camera.
+  const radius = Math.hypot(x1 - x0, z1 - z0) / 2 + 1;
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const half = Math.min(
+    Math.atan((tanV * openH) / innerHeight),
+    Math.atan((tanV * camera.aspect * openW) / innerWidth),
+  );
+  const wanted = Math.max(followed ? 4 : 6, radius / Math.sin(half));
+  framedDistance =
+    framedDistance === undefined
+      ? wanted
+      : framedDistance + (wanted - framedDistance) * 0.03;
 
   // Move with the focus, keeping the viewer's angle, then set the distance.
   const offset = camera.position.clone().sub(controls.target);
@@ -1029,11 +1107,7 @@ const updateView = () => {
 $('#restart').addEventListener('click', () => {
   selected = undefined;
   lineage = undefined;
-  try {
-    localStorage.removeItem(SAVE_KEY);
-  } catch {
-    // nothing saved to clear
-  }
+  store('readwrite', (s) => s.delete('progress')).catch(() => {});
   startEvolution();
 });
 
@@ -1078,24 +1152,27 @@ const updatePanels = () => {
     r.row.querySelector('.best').textContent =
       entrant === guest
         ? `${entrant.name}: ${describe(champion.genome)}`
-        : `${describe(champion.genome)} · avg ${(-champion.fitness).toFixed(1)} m`;
+        : entrant.veteran
+          ? `veteran · ${describe(champion.genome)} · avg ${(-champion.fitness).toFixed(1)} m`
+          : `${describe(champion.genome)} · avg ${(-champion.fitness).toFixed(1)} m`;
     r.row.classList.toggle('selected', entrant.key === selected);
   }
   const waiting = islands.filter((s) => !s.champion).length;
   $('#waiting').textContent =
-    t - news.t < 60
+    saveProblem ||
+    (t - news.t < 60
       ? news.text
       : waiting === islands.length
         ? `Islands are trying out their first ${islands.length * 48} random creatures…`
-        : '';
-  drawChart($('#chart'), islands, t, STILL);
+        : '');
+  drawChart($('#chart'), islands, t, STILL, veteranBar);
 
   const runner = race.runners.find((r) => r.entrant.key === selected);
   if (runner) {
     const {entrant, champion, creature} = runner;
     const {clockHz, mass} = creature;
     $('#brain .title').textContent =
-      entrant === guest
+      entrant === guest || entrant.veteran
         ? `${entrant.name}, ${entrant.note}`
         : entrant.ancestor
           ? entrant.name
@@ -1120,7 +1197,7 @@ $('#about').open = innerWidth >= 600;
 // ---------- Main loop ----------
 
 if (shared) selected = 'guest';
-startEvolution(loadProgress());
+startEvolution(await loadProgress());
 let last = performance.now();
 let pending = 0;
 renderer.setAnimationLoop((now) => {
