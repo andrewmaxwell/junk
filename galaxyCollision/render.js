@@ -91,13 +91,27 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
 }
 `;
 
+// the histogram's bins: quarter stops from 2^-BIN_LOW up
+const BINS = 128;
+const BIN_LOW = 16;
+
 const toneCode = /* wgsl */ `
 ${fullscreen}
-struct Tone { bloom: f32, _a: f32, _b: f32, _c: f32 }
+struct Tone {
+  bloom: f32,
+  // the luminance shown as full white, set by auto exposure
+  white: f32,
+  // below this the curve is nearly linear, above it nearly logarithmic
+  soft: f32,
+  // 1 on frames whose brightness is being measured
+  measure: f32,
+}
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var glow: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
 @group(0) @binding(3) var<uniform> tone: Tone;
+// how many pixels fall in each quarter-stop of brightness, for auto exposure
+@group(0) @binding(4) var<storage, read_write> histogram: array<atomic<u32>, ${BINS}>;
 
 @fragment
 fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
@@ -112,9 +126,19 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
     }
   }
   c += textureSampleLevel(glow, samp, uv, 0.0).rgb * tone.bloom;
-  // compress the luminance smoothly toward 1, keeping the hue
-  let lum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-6);
-  let mappedLum = 1.0 - exp(-lum);
+  let lum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-9);
+
+  // one pixel in 16 is enough to measure
+  if (tone.measure > 0.5 && (at.x & 3) == 0 && (at.y & 3) == 0 && lum > ${2 ** -BIN_LOW}) {
+    let bin = clamp(i32(floor((log2(lum) + ${BIN_LOW}.0) * 4.0)), 0, ${BINS - 1});
+    atomicAdd(&histogram[bin], 1u);
+  }
+
+  // an asinh stretch, as astronomers use for color images (Lupton et al.
+  // 2004): linear for faint light, logarithmic for bright, so a core a
+  // thousand times brighter than the disk still shows its shape. It scales
+  // all three channels alike, so colors keep their hue.
+  let mappedLum = min(asinh(lum / tone.soft) / asinh(tone.white / tone.soft), 1.0);
   var mapped = c * (mappedLum / lum);
   // where a channel would pass 1, mix toward gray of the same luminance just
   // enough to fit: bright cores fade to white instead of clipping to a hue
@@ -174,6 +198,59 @@ export const makeRenderer = (device, context, format) => {
     });
   const viewBuf = uniform(80);
   const toneBuf = uniform(16);
+  const histogram = device.createBuffer({
+    size: BINS * 4,
+    usage:
+      GPUBufferUsage.STORAGE |
+      GPUBufferUsage.COPY_SRC |
+      GPUBufferUsage.COPY_DST,
+  });
+  const histogramRead = device.createBuffer({
+    size: BINS * 4,
+    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+  });
+
+  /*
+  Auto exposure: about four times a second the tone pass counts how bright
+  the pixels it draws are, and the luminance that only the brightest 0.01% of
+  lit pixels pass becomes white, so cores just reach white whatever the zoom
+  or however many cores pile up. It eases in two stages, like the camera, so
+  the brightness never visibly jumps.
+  */
+  const exposure = {measured: 0, goal: 0, white: 0, reading: false, last: 0};
+  let measuring = false;
+  const readHistogram = async () => {
+    exposure.reading = true;
+    try {
+      await histogramRead.mapAsync(GPUMapMode.READ);
+      const counts = new Uint32Array(histogramRead.getMappedRange().slice(0));
+      histogramRead.unmap();
+      const total = counts.reduce((a, b) => a + b, 0);
+      if (total < 50) return;
+      let seen = 0;
+      let bin = BINS - 1;
+      for (let b = 0; b < BINS; b++) {
+        seen += counts[b];
+        if (seen >= total * 0.9999) {
+          bin = b;
+          break;
+        }
+      }
+      // log2 of the luminance at the top of that bin
+      exposure.measured = (bin + 1) / 4 - BIN_LOW;
+      // the first reading is taken as is, rather than faded into
+      if (!exposure.white) {
+        exposure.goal = exposure.white = exposure.measured;
+      }
+    } finally {
+      exposure.reading = false;
+    }
+  };
+  const ease = (seconds) => {
+    const k = 1 - Math.exp(-seconds / 0.7);
+    exposure.goal += (exposure.measured - exposure.goal) * k;
+    exposure.white += (exposure.goal - exposure.white) * k;
+  };
   const blurBufs = [uniform(16), uniform(16)];
 
   // the sky: random directions, faint, in star colors from red to blue-white
@@ -250,6 +327,7 @@ export const makeRenderer = (device, context, format) => {
         {binding: 1, resource: glowB.createView()},
         {binding: 2, resource: sampler},
         {binding: 3, resource: {buffer: toneBuf}},
+        {binding: 4, resource: {buffer: histogram}},
       ],
     });
   };
@@ -286,7 +364,27 @@ export const makeRenderer = (device, context, format) => {
     viewData.set(v.viewProj, 0);
     viewData.set([v.brightness, v.refDist], 16);
     device.queue.writeBuffer(viewBuf, 0, viewData);
-    device.queue.writeBuffer(toneBuf, 0, new Float32Array([v.bloom, 0, 0, 0]));
+    const now = performance.now();
+    ease(Math.min(0.1, (now - (exposure.last || now)) / 1000));
+    measuring = !exposure.reading && now - (exposure.measuredAt ?? 0) > 250;
+    if (measuring) {
+      exposure.measuredAt = now;
+      encoder.clearBuffer(histogram);
+    }
+    // until the first reading, a guess
+    const white = exposure.white ? 2 ** exposure.white : 4;
+    device.queue.writeBuffer(
+      toneBuf,
+      0,
+      new Float32Array([
+        v.bloom,
+        // the brightness setting is a nudge on top of auto exposure
+        white / v.exposure,
+        (white / v.exposure) * v.soft,
+        measuring ? 1 : 0,
+      ]),
+    );
+    exposure.last = now;
 
     const stars = pass(encoder, hdr, starPipeline, skyGroup, true);
     stars.draw(SKY_STARS);
@@ -314,7 +412,14 @@ export const makeRenderer = (device, context, format) => {
     );
     screen.draw(3);
     screen.end();
+    if (measuring)
+      encoder.copyBufferToBuffer(histogram, 0, histogramRead, 0, BINS * 4);
   };
 
-  return {resize, draw};
+  // call after submitting the frame that draw() encoded
+  const submitted = () => {
+    if (measuring) readHistogram();
+  };
+
+  return {resize, draw, submitted};
 };

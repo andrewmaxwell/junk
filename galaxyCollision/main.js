@@ -88,7 +88,10 @@ const params = {
   // first pass and fall back together to merge a billion or two years later
   friction: 0.15,
   ...Object.fromEntries(encounterKeys.map((k) => [k, presets.antennae[k]])),
-  brightness: 1.5,
+  // on top of auto exposure
+  brightness: 1,
+  // slow down close passes, speed through the long quiet stretches
+  pacing: true,
   bloom: 0.4,
 };
 
@@ -272,6 +275,7 @@ gui.add({restart}, 'restart');
 gui.add({random: randomEncounter}, 'random').name('random encounter');
 gui.add(params, 'paused').listen();
 gui.add(params, 'speed', 10, 400, 10).name('speed (Myr / s)');
+gui.add(params, 'pacing').name('slow-mo close passes');
 
 // editing an encounter makes it a custom one
 const custom = () => {
@@ -368,6 +372,47 @@ const frame = async () => {
 };
 setInterval(() => cam.auto && frame(), 500);
 
+/*
+Pacing: how fast galaxy time runs depends on how close the nearest two
+galaxies that haven't merged yet are, measured in their sizes. Close passes,
+where tails are flung out, run at 0.3 times the set speed; long swings apart
+up to 3 times; a settled remnant at 1. The pace eases in two stages, so
+motion on screen speeds up and slows down smoothly.
+*/
+const SLOW = 0.3;
+const FAST = 3;
+const paceFor = () => {
+  if (!params.pacing) return 1;
+  let nearest = Infinity;
+  for (let i = 0; i < galaxies.length; i++) {
+    for (let j = i + 1; j < galaxies.length; j++) {
+      const a = galaxies[i];
+      const b = galaxies[j];
+      const d = Math.hypot(...a.pos.map((x, k) => x - b.pos[k]));
+      const size = a.size + b.size;
+      // merged
+      if (d < 0.5 * size) continue;
+      nearest = Math.min(nearest, d / size);
+    }
+  }
+  if (nearest === Infinity) return 1;
+  // from SLOW at 1.5 sizes apart to FAST at 10, evenly in logs
+  const t = Math.log(nearest / 1.5) / Math.log(10 / 1.5);
+  return SLOW * (FAST / SLOW) ** Math.min(1, Math.max(0, t));
+};
+let paceGoal = 0;
+let paceNow = 1;
+const pace = (seconds) => {
+  // slows down within a second, but speeds back up over about six, so the
+  // tails and arms a pass raises get time to unfurl before fast forward
+  const want = Math.log(paceFor());
+  const k = 1 - Math.exp(-seconds / (want < paceGoal ? 0.8 : 6));
+  paceGoal += (want - paceGoal) * k;
+  const k2 = 1 - Math.exp(-seconds / 0.8);
+  paceNow = Math.exp(Math.log(paceNow) + (paceGoal - Math.log(paceNow)) * k2);
+  return paceNow;
+};
+
 let last = performance.now();
 const loop = () => {
   const now = performance.now();
@@ -377,7 +422,7 @@ const loop = () => {
   const encoder = device.createCommandEncoder();
   // nothing to move until the first stars arrive from the workers
   if (!params.paused && sim.pos) {
-    owed += (params.speed / MYR_PER_TIME) * seconds;
+    owed += ((params.speed * pace(seconds)) / MYR_PER_TIME) * seconds;
     const steps = Math.min(MAX_STEPS, Math.floor(owed / DT));
     owed = Math.min(owed - steps * DT, DT);
     if (steps) {
@@ -396,12 +441,24 @@ const loop = () => {
     viewProj: cam.viewProj(canvas.width / canvas.height),
     // each star's light, so the total is the same whatever the number of
     // stars, and the same per patch of screen whatever its pixel density
-    brightness: (params.brightness * 15000 * devicePixelRatio ** 2) / sim.count,
+    brightness: (15000 * devicePixelRatio ** 2) / sim.count,
+    exposure: params.brightness,
+    // the tone curve turns from linear to logarithmic at this fraction of white
+    soft: 0.01,
     refDist: 40,
     bloom: params.bloom,
   });
   device.queue.submit([encoder.finish()]);
-  timeLabel.textContent = `${Math.round(time * MYR_PER_TIME).toLocaleString()} million years`;
+  renderer.submitted();
+  const mode =
+    params.paused || !params.pacing
+      ? ''
+      : paceNow < 0.6
+        ? ' · slow motion'
+        : paceNow > 1.7
+          ? ' · fast forward'
+          : '';
+  timeLabel.textContent = `${Math.round(time * MYR_PER_TIME).toLocaleString()} million years${mode}`;
   requestAnimationFrame(loop);
 };
 
