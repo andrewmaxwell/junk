@@ -9,12 +9,12 @@
     <title>Galaxy Collision</title>
     <meta
       name="description"
-      content="A million stars ride two colliding galaxies, flung out into tidal tails, bridges and rings as the galaxies swing past each other and merge. Runs on WebGPU."
+      content="Two million stars ride colliding galaxies, flung into tidal tails, bridges, rings and shells as they swing past each other and merge. Pick a famous encounter or make your own. Runs on WebGPU."
     />
     <meta property="og:title" content="Galaxy Collision" />
     <meta
       property="og:description"
-      content="A million stars ride two colliding galaxies, flung out into tidal tails, bridges and rings as the galaxies swing past each other and merge. Runs on WebGPU."
+      content="Two million stars ride colliding galaxies, flung into tidal tails, bridges, rings and shells as they swing past each other and merge. Pick a famous encounter or make your own. Runs on WebGPU."
     />
     <meta
       property="og:image"
@@ -44,22 +44,58 @@
         display: block;
         touch-action: none;
       }
-      #time {
+      #info {
         position: fixed;
         left: calc(16px + env(safe-area-inset-left));
-        bottom: calc(14px + env(safe-area-inset-bottom));
-        font-size: 14px;
-        opacity: 0.7;
-        pointer-events: none;
-        font-variant-numeric: tabular-nums;
-      }
-      #hint {
-        position: fixed;
         right: calc(16px + env(safe-area-inset-right));
         bottom: calc(14px + env(safe-area-inset-bottom));
         font-size: 14px;
-        opacity: 0.5;
         pointer-events: none;
+        text-shadow: 0 0 6px black;
+      }
+      #caption {
+        max-width: 460px;
+        margin-bottom: 6px;
+        font-size: 13px;
+        line-height: 1.4;
+        opacity: 0.65;
+      }
+      #status {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px 16px;
+      }
+      #time {
+        opacity: 0.8;
+        font-variant-numeric: tabular-nums;
+      }
+      #hint {
+        opacity: 0.5;
+        transition: opacity 1s;
+      }
+      .touch,
+      .mouse {
+        display: none;
+      }
+      @media (pointer: fine) {
+        .mouse {
+          display: inline;
+        }
+      }
+      @media not (pointer: fine) {
+        .touch {
+          display: inline;
+        }
+      }
+      .fail {
+        position: fixed;
+        top: 40%;
+        width: 100%;
+        padding: 0 16px;
+        box-sizing: border-box;
+        text-align: center;
+        font-size: 18px;
       }
       .lil-gui.root {
         margin-top: env(safe-area-inset-top);
@@ -69,8 +105,20 @@
   </head>
   <body>
     <canvas></canvas>
-    <div id="time"></div>
-    <div id="hint">drag to turn · scroll to zoom · space to pause</div>
+    <div id="info">
+      <div id="caption"></div>
+      <div id="status">
+        <span id="time"></span>
+        <span id="hint"
+          ><span class="mouse"
+            >drag to turn · scroll to zoom · double-click to reframe · space to
+            pause</span
+          ><span class="touch"
+            >drag to turn · pinch to zoom · double-tap to reframe</span
+          ></span
+        >
+      </div>
+    </div>
     <script type="module" src="main.js"></script>
   </body>
 </html>

@@ -1,0 +1,12 @@
+# galaxyCollision
+
+Things that aren't obvious from the code:
+
+- **Drawing is the cost, not physics.** Stars used to be 6-vertex soft quads: 1M, 2M and 4M stars ran at 60, 32 and 16 fps in headless Chrome on the M4. Drawing one point per star and softening with a 3×3 tent filter in the tone pass gives 60, 60 and 57 fps with the same look. Going from 6 to 32 integration steps per frame only cost 60→48 fps at 1M with quads. Don't go back to quads. A compute-shader splat with fixed-point atomics wasn't needed and would add overflow risk (see anotherRaytracer's history).
+- **Brightness is per CSS pixel.** A star's light is scaled by `devicePixelRatio²`; without that, a Retina screen showed the image 4× dimmer than headless tests at DPR 1.
+- **Stars are made in workers, one per galaxy, each with its own seed** (`seed * 31 + index`), so a link reproduces the same stars however the work is split. On the main thread, a million stars took 470 ms and froze the page on every restart; now the longest frame is about 18 ms at 1M and 34 ms at 2M (copying the arrays together), and the new scene appears about 0.2 to 0.3 s after the click. A newer click wins over an older one (`making` ticket).
+- **The time step is 0.08 (0.44 Myr).** Doubling it from 0.04 changed no preset's pericenter or merge time by more than 3 Myr, and isolated-disk energy error stays under 1e-3 (median 5e-6) over 2.7 Gyr.
+- **Dynamical friction strength 0.15 is a calibration, not a Coulomb logarithm.** The literal formula with ln Λ ≈ 3 stalls equal galaxies at 4 units apart before they ever reach pericenter.
+- **(i, ω) follow Toomre & Toomre / Barnes' Identikit convention** as implemented in `orient`; the tests pin it down by behavior (the companion rises through the disk at the ascending node, and prograde throws more stars than retrograde). The original 1972 table wasn't checked directly.
+- **Auto-framing** reads back a few thousand stars every half second (each galaxy's stars are made in random order, so a run from the start of its range is a fair sample), fits the 95th-percentile radius, and also fits any galaxy core within 3× that radius, so a small companion stays in view but one escaping to infinity doesn't zoom the camera out forever.
+- **Testing in headless Playwright:** the page only renders when something waits inside the page or takes a screenshot, so time screenshots after an `evaluate` that waits, and measure fps inside `evaluate`. `window.galaxyCollision` exposes `params`, `cam`, `restart`, `choose` and `gui` for that.

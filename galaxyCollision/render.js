@@ -1,5 +1,5 @@
 /*
-Each star is a tiny soft dot, added into a float texture, so a million faint
+Each star is one pixel of light, added into a float texture, so a million faint
 stars sum to glowing disks and dense cores glow toward white after tone
 mapping instead of clipping.
 
@@ -8,13 +8,18 @@ which keeps a galaxy's surface brightness the same at any zoom, as in real
 photographs: zoomed out, the same light lands on fewer pixels.
 
 A soft glow (bloom) is added around bright areas, from a blurred half-size copy.
+
+Tone mapping compresses brightness but keeps each pixel's hue, only fading
+toward white where a color can't get any brighter, so yellow cores and blue
+outer disks keep their color instead of all washing out to gray.
+
+Far behind everything is a fixed sky of faint foreground stars, at infinity, so
+they turn with the view but never move or get closer.
 */
 
 const starCode = /* wgsl */ `
 struct View {
   viewProj: mat4x4f,
-  // a pixel, in clip units, times dot radius
-  pixel: vec2f,
   brightness: f32,
   refDist: f32,
 }
@@ -25,37 +30,31 @@ struct View {
 
 struct Dot {
   @builtin(position) position: vec4f,
-  @location(0) local: vec2f,
-  @location(1) color: vec3f,
+  @location(0) color: vec3f,
 }
 
+// each star lights one pixel; the tone pass softens them a little
 @vertex
-fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Dot {
-  var corners = array(
-    vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1),
-    vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1),
-  );
+fn vs(@builtin(vertex_index) i: u32) -> Dot {
   let star = pos[i];
-  var clip = view.viewProj * vec4f(star.xyz, 1);
+  // sky stars (negative brightness) sit at infinity, with a fixed brightness
+  let sky = star.w < 0.0;
+  let clip = view.viewProj * vec4f(star.xyz, select(1.0, 0.0, sky));
   var out: Dot;
   if (clip.w < 0.05) {
     out.position = vec4f(2, 2, 2, 1);
     return out;
   }
-  // the quad reaches 2 radii, where the gaussian has faded away
-  let c = corners[v] * 2.0;
-  clip = vec4f(clip.xy + c * view.pixel * clip.w, 0, clip.w);
-  out.position = clip;
-  out.local = c;
+  out.position = vec4f(clip.xy, 0, clip.w);
   let falloff = view.refDist / clip.w;
-  out.color = unpack4x8unorm(colors[i]).rgb * star.w * view.brightness * falloff * falloff;
+  let light = select(star.w * view.brightness * falloff * falloff, -star.w, sky);
+  out.color = unpack4x8unorm(colors[i]).rgb * light;
   return out;
 }
 
 @fragment
 fn fs(in: Dot) -> @location(0) vec4f {
-  let g = exp(-dot(in.local, in.local) * 1.5);
-  return vec4f(in.color * g, 1);
+  return vec4f(in.color, 1);
 }
 `;
 
@@ -94,7 +93,7 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
 
 const toneCode = /* wgsl */ `
 ${fullscreen}
-struct Tone { exposure: f32, bloom: f32, _a: f32, _b: f32 }
+struct Tone { bloom: f32, _a: f32, _b: f32, _c: f32 }
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var glow: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
@@ -103,10 +102,26 @@ struct Tone { exposure: f32, bloom: f32, _a: f32, _b: f32 }
 @fragment
 fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
   let uv = p.xy / vec2f(textureDimensions(hdr));
-  let c = textureLoad(hdr, vec2i(p.xy), 0).rgb
-    + textureSampleLevel(glow, samp, uv, 0.0).rgb * tone.bloom;
-  // saturate smoothly toward white, then gamma for the screen
-  let mapped = 1.0 - exp(-c * tone.exposure);
+  // a small tent filter turns one-pixel stars into soft dots
+  let at = vec2i(p.xy);
+  var c = vec3f(0);
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let w = f32((2 - abs(dx)) * (2 - abs(dy))) / 16.0;
+      c += textureLoad(hdr, at + vec2i(dx, dy), 0).rgb * w;
+    }
+  }
+  c += textureSampleLevel(glow, samp, uv, 0.0).rgb * tone.bloom;
+  // compress the luminance smoothly toward 1, keeping the hue
+  let lum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-6);
+  let mappedLum = 1.0 - exp(-lum);
+  var mapped = c * (mappedLum / lum);
+  // where a channel would pass 1, mix toward gray of the same luminance just
+  // enough to fit: bright cores fade to white instead of clipping to a hue
+  let top = max(mapped.r, max(mapped.g, mapped.b));
+  if (top > 1.0) {
+    mapped = mix(vec3f(mappedLum), mapped, (1.0 - mappedLum) / (top - mappedLum));
+  }
   return vec4f(pow(mapped, vec3f(1.0 / 2.2)), 1);
 }
 `;
@@ -127,6 +142,7 @@ export const makeRenderer = (device, context, format) => {
       entryPoint: 'fs',
       targets: [{format: hdrFormat, blend: add}],
     },
+    primitive: {topology: 'point-list'},
   });
 
   const blurModule = device.createShaderModule({code: blurCode});
@@ -159,6 +175,39 @@ export const makeRenderer = (device, context, format) => {
   const viewBuf = uniform(80);
   const toneBuf = uniform(16);
   const blurBufs = [uniform(16), uniform(16)];
+
+  // the sky: random directions, faint, in star colors from red to blue-white
+  const SKY_STARS = 5000;
+  const skyPos = new Float32Array(SKY_STARS * 4);
+  const skyColors = new Uint32Array(SKY_STARS);
+  for (let i = 0; i < SKY_STARS; i++) {
+    const z = 2 * Math.random() - 1;
+    const a = 2 * Math.PI * Math.random();
+    const r = Math.sqrt(1 - z * z);
+    // mostly very faint, a few brighter
+    const light = 0.004 + 0.06 * Math.random() ** 6;
+    skyPos.set([r * Math.cos(a), r * Math.sin(a), z, -light], i * 4);
+    const t = Math.random();
+    const [cr, cg, cb] = [1, 0.75 + 0.25 * t, 0.5 + 0.5 * t];
+    skyColors[i] =
+      ((cr * 255) | ((cg * 255) << 8) | ((cb * 255) << 16) | (255 << 24)) >>> 0;
+  }
+  const skyBuffer = (data) => {
+    const buf = device.createBuffer({
+      size: data.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(buf, 0, data);
+    return buf;
+  };
+  const skyGroup = device.createBindGroup({
+    layout: starPipeline.getBindGroupLayout(0),
+    entries: [
+      {binding: 0, resource: {buffer: viewBuf}},
+      {binding: 1, resource: {buffer: skyBuffer(skyPos)}},
+      {binding: 2, resource: {buffer: skyBuffer(skyColors)}},
+    ],
+  });
 
   let hdr, glowA, glowB, blurGroups, toneGroup;
   let starGroup, starGroupFor;
@@ -222,7 +271,7 @@ export const makeRenderer = (device, context, format) => {
   };
 
   const draw = (encoder, sim, v) => {
-    if (starGroupFor !== sim.pos) {
+    if (sim.pos && starGroupFor !== sim.pos) {
       starGroupFor = sim.pos;
       starGroup = device.createBindGroup({
         layout: starPipeline.getBindGroupLayout(0),
@@ -235,16 +284,16 @@ export const makeRenderer = (device, context, format) => {
     }
     const viewData = new Float32Array(20);
     viewData.set(v.viewProj, 0);
-    viewData.set([v.pixelX, v.pixelY, v.brightness, v.refDist], 16);
+    viewData.set([v.brightness, v.refDist], 16);
     device.queue.writeBuffer(viewBuf, 0, viewData);
-    device.queue.writeBuffer(
-      toneBuf,
-      0,
-      new Float32Array([v.exposure, v.bloom, 0, 0]),
-    );
+    device.queue.writeBuffer(toneBuf, 0, new Float32Array([v.bloom, 0, 0, 0]));
 
-    const stars = pass(encoder, hdr, starPipeline, starGroup, true);
-    stars.draw(6, sim.count);
+    const stars = pass(encoder, hdr, starPipeline, skyGroup, true);
+    stars.draw(SKY_STARS);
+    if (sim.pos) {
+      stars.setBindGroup(0, starGroup);
+      stars.draw(sim.count);
+    }
     stars.end();
 
     for (const [target, group] of [

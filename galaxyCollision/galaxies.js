@@ -24,6 +24,19 @@ const TYPES = {
   elliptical: {bulge: [0.35, 0.5], halo: [0.65, 2.5], disk: 0},
 };
 
+// seeded, so that a shared link makes exactly the same galaxies (mulberry32)
+let state = 1;
+export const seed = (n) => {
+  state = n >>> 0;
+};
+export const random = () => {
+  state = (state + 0x6d2b79f5) >>> 0;
+  let t = state;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
 const plummer = (m, a, r2) => m / (r2 + a * a) ** 1.5;
 
 const add = (a, b, s = 1) => a.map((v, i) => v + b[i] * s);
@@ -44,15 +57,12 @@ const sizeOf = (mass) => mass ** 0.4;
 export const makeGalaxy = ({
   mass = 1,
   type = 'spiral',
-  inc = 0,
-  node = 0,
+  normal = [0, 0, 1],
   pos = [0, 0, 0],
   vel = [0, 0, 0],
 }) => {
   const t = TYPES[type];
   const size = sizeOf(mass);
-  const i = (inc * Math.PI) / 180;
-  const w = (node * Math.PI) / 180;
   return {
     mass,
     type,
@@ -62,9 +72,8 @@ export const makeGalaxy = ({
     bulgeA: t.bulge[1] * size,
     haloM: t.halo[0] * mass,
     haloA: t.halo[1] * size,
-    // the disk spins around this. inc = 0 turns with the orbit (prograde),
-    // 180 against it (retrograde)
-    normal: [Math.sin(i) * Math.cos(w), Math.sin(i) * Math.sin(w), Math.cos(i)],
+    // the disk spins around this
+    normal: normalize(normal),
     pos: [...pos],
     vel: [...vel],
     acc: [0, 0, 0],
@@ -78,12 +87,40 @@ const pullPerR = (g, r2) =>
 const circularSpeed = (g, r) => Math.sqrt(r * r * pullPerR(g, r * r));
 
 /*
+A disk's spin axis from Toomre & Toomre's (1972) angles, for an orbit that
+turns counterclockwise around +z. `toCompanion` points from this galaxy to
+the companion at pericenter. inc is the angle between the disk's spin and the
+orbit's: 0 spins with the orbit (prograde), 180 against it (retrograde).
+omega is the argument of pericenter: the angle, in the orbit plane and in the
+direction the companion moves, from the ascending node (where the companion
+rises through the disk plane, toward the side the disk's spin points to) to
+pericenter.
+*/
+export const orient = (inc, omega, toCompanion) => {
+  const z = [0, 0, 1];
+  const w = (-omega * Math.PI) / 180;
+  const ahead = cross(z, toCompanion);
+  // the ascending node, omega before pericenter
+  const node = add(
+    toCompanion.map((x) => x * Math.cos(w)),
+    ahead.map((x) => x * Math.sin(w)),
+  );
+  // tip the spin from +z about the node, toward the companion's motion there,
+  // so that the companion rises through the disk at the node
+  const i = (inc * Math.PI) / 180;
+  return add(
+    z.map((x) => x * Math.cos(i)),
+    cross(z, node).map((x) => x * Math.sin(i)),
+  );
+};
+
+/*
 Two galaxies falling together from far apart on a parabolic orbit (just
 barely unbound, as most real encounters are), which would pass `peri` apart
 if they were points. Returns both in the center of mass frame, orbiting
-counterclockwise around +z.
+counterclockwise around +z, with each disk turned by its (inc, omega).
 */
-export const encounter = (a, b, peri, startDist) => {
+export const encounter = (a, b, peri, startDist, angles) => {
   const M = a.mass + b.mass;
   const L = Math.sqrt(2 * M * peri);
   const vt = L / startDist;
@@ -102,6 +139,11 @@ export const encounter = (a, b, peri, startDist) => {
   a.vel = v.map((x) => (-x * b.mass) / M);
   b.pos = r.map((x) => (x * a.mass) / M);
   b.vel = v.map((x) => (x * a.mass) / M);
+  // at pericenter the companion is along +x from a, -x from b
+  if (angles) {
+    a.normal = orient(angles.incA, angles.omegaA, [1, 0, 0]);
+    b.normal = orient(angles.incB, angles.omegaB, [-1, 0, 0]);
+  }
 };
 
 // ---------- core motion ----------
@@ -226,11 +268,10 @@ const COLORS = {
 };
 
 const gauss = () =>
-  Math.sqrt(-2 * Math.log(1 - Math.random())) *
-  Math.cos(2 * Math.PI * Math.random());
+  Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
 
 // most stars dim, a few bright: makes the disk sparkle
-const brightness = () => 0.5 - 0.5 * Math.log(1 - Math.random());
+const brightness = () => 0.5 - 0.5 * Math.log(1 - random());
 
 const pack = ([r, g, b]) =>
   (Math.round(r * 255) |
@@ -249,75 +290,112 @@ export const makeStars = (g, count, pos, vel, colors, start) => {
   const e1 = normalize(cross(n, Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]));
   const e2 = cross(n, e1);
   const s = g.size;
-  // in disk coordinates: x along e1, y along e2, z along normal
-  const toWorld = (x, y, z) =>
-    [0, 1, 2].map((k) => x * e1[k] + y * e2[k] + z * n[k]);
-
   // young stars are born together in clusters, which the disk's differential
   // rotation then shears out into spiral feathers
   const clusters = Array.from({length: Math.max(1, count / 60)}, () => {
-    const R = -1.2 * s * Math.log((1 - Math.random()) * (1 - Math.random()));
-    const phi = Math.random() * 2 * Math.PI;
+    const R = -1.2 * s * Math.log((1 - random()) * (1 - random()));
+    const phi = random() * 2 * Math.PI;
     return [R * Math.cos(phi), R * Math.sin(phi)];
   });
 
+  // packed colors, worked out once
+  const bulgeColor = pack(COLORS.bulge);
+  const youngColor = pack(COLORS.young);
+  const nebulaColor = pack(COLORS.nebula);
+  const diskColors = Array.from({length: 33}, (_, j) =>
+    pack(COLORS.bulge.map((c, k) => c + ((COLORS.disk[k] - c) * j) / 32)),
+  );
+  const [gx, gy, gz] = g.pos;
+  const [vx0, vy0, vz0] = g.vel;
+
+  // written with plain numbers rather than little arrays, which halved the
+  // time (a million stars: 580 ms to 270 ms in Node)
   for (let k = 0; k < count; k++) {
-    const i = start + k;
-    let p, v, color, lum;
-    const kind = Math.random();
+    const i = (start + k) * 4;
+    let px, py, pz, vx, vy, vz, color, lum;
+    const kind = random();
     if (kind >= g.disk) {
       // spheroid: Plummer distributed, each on a circular orbit in a random plane
       const a = g.type === 'elliptical' ? 0.5 * s : g.bulgeA;
       let r;
-      do r = a / Math.sqrt((1 - Math.random()) ** (-2 / 3) - 1);
+      do r = a / Math.sqrt((1 - random()) ** (-2 / 3) - 1);
       while (r > 12 * a);
-      const dir = normalize([gauss(), gauss(), gauss()]);
-      const axis = normalize(cross(dir, [gauss(), gauss(), gauss()]));
-      p = dir.map((x) => x * r);
-      v = cross(axis, dir).map((x) => x * circularSpeed(g, r));
-      color = COLORS.bulge;
+      // a random direction, and a random direction across it to orbit along
+      let dx = gauss();
+      let dy = gauss();
+      let dz = gauss();
+      let l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      dx /= l;
+      dy /= l;
+      dz /= l;
+      const ox = gauss();
+      const oy = gauss();
+      const oz = gauss();
+      let tx = oy * dz - oz * dy;
+      let ty = oz * dx - ox * dz;
+      let tz = ox * dy - oy * dx;
+      l = Math.sqrt(tx * tx + ty * ty + tz * tz);
+      const speed = circularSpeed(g, r) / l;
+      tx *= speed;
+      ty *= speed;
+      tz *= speed;
+      px = dx * r;
+      py = dy * r;
+      pz = dz * r;
+      vx = tx;
+      vy = ty;
+      vz = tz;
+      color = bulgeColor;
       lum = brightness();
     } else {
       const young = kind < g.disk * 0.3;
       let x, y, R;
       if (young) {
-        const c = clusters[Math.floor(Math.random() * clusters.length)];
+        const c = clusters[Math.floor(random() * clusters.length)];
         x = c[0] + 0.06 * s * gauss();
         y = c[1] + 0.06 * s * gauss();
-        R = Math.hypot(x, y);
+        R = Math.sqrt(x * x + y * y);
       } else {
         // exponential disk with scale length s, cut off at 6 scale lengths
-        do R = -s * Math.log((1 - Math.random()) * (1 - Math.random()));
+        do R = -s * Math.log((1 - random()) * (1 - random()));
         while (R > 6 * s);
-        const phi = Math.random() * 2 * Math.PI;
+        const phi = random() * 2 * Math.PI;
         x = R * Math.cos(phi);
         y = R * Math.sin(phi);
       }
       // thickness: sech² profile
       const h = (young ? 0.03 : 0.08) * s;
-      const z = h * Math.atanh(2 * Math.random() - 1 || 0);
-      const vc = circularSpeed(g, Math.hypot(R, z));
+      const z = h * Math.atanh(2 * random() - 1 || 0);
+      const vc = circularSpeed(g, Math.sqrt(R * R + z * z));
       const sigma = (young ? 0.02 : 0.07) * vc;
-      const t = [-y / R, x / R];
-      p = toWorld(x, y, z);
-      v = toWorld(
-        t[0] * vc + sigma * gauss(),
-        t[1] * vc + sigma * gauss(),
-        0.6 * sigma * gauss(),
-      );
+      // in disk coordinates: x along e1, y along e2, z along the normal
+      const ux = (-y / R) * vc + sigma * gauss();
+      const uy = (x / R) * vc + sigma * gauss();
+      const uz = 0.6 * sigma * gauss();
+      px = x * e1[0] + y * e2[0] + z * n[0];
+      py = x * e1[1] + y * e2[1] + z * n[1];
+      pz = x * e1[2] + y * e2[2] + z * n[2];
+      vx = ux * e1[0] + uy * e2[0] + uz * n[0];
+      vy = ux * e1[1] + uy * e2[1] + uz * n[1];
+      vz = ux * e1[2] + uy * e2[2] + uz * n[2];
       if (young) {
-        const nebula = Math.random() < 0.2;
-        color = nebula ? COLORS.nebula : COLORS.young;
+        const nebula = random() < 0.2;
+        color = nebula ? nebulaColor : youngColor;
         lum = (nebula ? 2 : 2.5) * brightness();
       } else {
         // the middle of the disk is older and yellower
-        const mix = Math.min(1, R / (3 * s));
-        color = COLORS.bulge.map((c, j) => c + (COLORS.disk[j] - c) * mix);
+        color = diskColors[Math.round(32 * Math.min(1, R / (3 * s)))];
         lum = brightness();
       }
     }
-    pos.set([...add(p, g.pos), lum], i * 4);
-    vel.set([...add(v, g.vel), 0], i * 4);
-    colors[i] = pack(color);
+    pos[i] = px + gx;
+    pos[i + 1] = py + gy;
+    pos[i + 2] = pz + gz;
+    pos[i + 3] = lum;
+    vel[i] = vx + vx0;
+    vel[i + 1] = vy + vy0;
+    vel[i + 2] = vz + vz0;
+    vel[i + 3] = 0;
+    colors[start + k] = color;
   }
 };

@@ -7,18 +7,22 @@ import {
   galaxyParams,
   initCores,
   makeGalaxy,
-  makeStars,
+  random,
+  seed,
   stepCores,
 } from './galaxies.js';
 import {presets} from './presets.js';
 import {makeRenderer} from './render.js';
 import {MAX_STEPS, makeSim} from './sim.js';
 
+let failed = false;
 const fail = (msg) => {
-  document.body.insertAdjacentHTML(
-    'beforeend',
-    `<p style="position:fixed;top:40%;width:100%;padding:0 16px;box-sizing:border-box;text-align:center;color:white;font:18px sans-serif">${msg}</p>`,
-  );
+  if (failed) throw new Error(msg);
+  failed = true;
+  const p = document.createElement('p');
+  p.className = 'fail';
+  p.textContent = msg;
+  document.body.append(p);
   throw new Error(msg);
 };
 
@@ -35,6 +39,10 @@ const device = await adapter.requestDevice({
   },
 });
 device.lost.then((info) => fail(`The GPU stopped: ${info.message}`));
+// a shader or buffer mistake would otherwise just leave the screen black
+device.addEventListener('uncapturederror', (e) =>
+  fail(`Something went wrong on the GPU: ${e.error.message}`),
+);
 
 const canvas = document.querySelector('canvas');
 const context = canvas.getContext('webgpu');
@@ -45,50 +53,62 @@ const sim = makeSim(device);
 const renderer = makeRenderer(device, context, format);
 const cam = makeCamera(canvas);
 const timeLabel = document.querySelector('#time');
+const captionLabel = document.querySelector('#caption');
+const hint = document.querySelector('#hint');
 
-// how far the galaxies start apart, and the time step
+// how far the galaxies start apart (48 kpc), and the time step. Leapfrog at
+// 0.08 keeps an isolated disk's star energies within 1e-3 over 2.7 billion
+// years (median 5e-6); see galaxies.test.js.
 const START_DIST = 16;
-const DT = 0.04;
+const DT = 0.08;
+
+// phones get fewer stars: drawing is what costs, not moving them
+const phone = matchMedia('(pointer: coarse)').matches;
+
+const encounterKeys = [
+  'massB',
+  'typeB',
+  'pericenter',
+  'incA',
+  'omegaA',
+  'incB',
+  'omegaB',
+];
 
 const params = {
-  preset: 'The Antennae',
-  stars: 1000000,
-  speed: 6,
+  preset: 'antennae',
+  seed: 1,
+  stars: phone ? 500000 : 2000000,
+  // millions of years of galaxy time per second of ours
+  speed: 80,
   paused: false,
   // how strongly dynamical friction pulls galaxies together. Chandrasekhar's
   // formula treats each galaxy as a point, which overstates the drag between
   // two big overlapping halos; at 0.15, equal galaxies fly apart after their
   // first pass and fall back together to merge a billion or two years later
   friction: 0.15,
-  massB: 1,
-  typeB: 'spiral',
-  pericenter: 1.5,
-  incA: 60,
-  nodeA: -30,
-  incB: 60,
-  nodeB: 150,
-  brightness: 1,
-  exposure: 1,
+  ...Object.fromEntries(encounterKeys.map((k) => [k, presets.antennae[k]])),
+  brightness: 1.5,
   bloom: 0.4,
-  dotSize: 1,
-  spin: 0,
 };
 
 let galaxies = [];
 let time = 0;
+// galaxy time owed to the simulation, in its own units
+let owed = 0;
 
-const between = (lo, hi) => lo + Math.random() * (hi - lo);
+const between = (lo, hi) => lo + random() * (hi - lo);
 
 const makeGroup = (n) => {
   const gals = Array.from({length: n}, () => {
     const dir = [between(-1, 1), between(-1, 1), between(-0.6, 0.6)];
     const r = between(6, 14);
     const l = Math.hypot(...dir);
+    const tilt = [between(-1, 1), between(-1, 1), between(-1, 1)];
     return makeGalaxy({
       mass: between(0.2, 1),
-      type: Math.random() < 0.25 ? 'elliptical' : 'spiral',
-      inc: between(0, 180),
-      node: between(0, 360),
+      type: random() < 0.25 ? 'elliptical' : 'spiral',
+      normal: tilt,
       pos: dir.map((x) => (x / l) * r),
       // a little sideways drift, so they don't all fall straight in
       vel: [between(-1, 1), between(-1, 1), between(-1, 1)].map(
@@ -107,82 +127,155 @@ const makeGroup = (n) => {
   return gals;
 };
 
-const restart = () => {
-  const preset = presets[params.preset];
-  if (preset?.group) {
-    galaxies = makeGroup(preset.group);
-  } else {
-    const a = makeGalaxy({mass: 1, inc: params.incA, node: params.nodeA});
-    const b = makeGalaxy({
-      mass: params.massB,
-      type: params.typeB,
-      inc: params.incB,
-      node: params.nodeB,
-    });
-    encounter(a, b, params.pericenter, START_DIST);
-    galaxies = [a, b];
+// ---------- the link: what's in it makes exactly the same galaxies ----------
+
+const writeHash = () => {
+  const q = new URLSearchParams();
+  if (params.preset === 'custom') {
+    for (const k of encounterKeys) q.set(k, params[k]);
   }
-  galaxies = galaxies.slice(0, MAX_GALAXIES);
-  initCores(galaxies, params.friction);
+  if (params.preset === 'custom' || presets[params.preset]?.group) {
+    q.set('seed', params.seed);
+  }
+  if (params.friction !== 0.15) q.set('friction', params.friction);
+  const rest = q.toString();
+  history.replaceState(null, '', `#${params.preset}${rest ? `&${rest}` : ''}`);
+};
+
+const readHash = () => {
+  const [name, ...rest] = location.hash.slice(1).split('&');
+  if (!presets[name] && name !== 'custom') return false;
+  const q = new URLSearchParams(rest.join('&'));
+  params.preset = name;
+  if (presets[name] && !presets[name].group) {
+    for (const k of encounterKeys) params[k] = presets[name][k];
+  }
+  for (const k of [...encounterKeys, 'seed', 'friction']) {
+    if (!q.has(k)) continue;
+    const v = q.get(k);
+    params[k] = k === 'typeB' ? v : Number(v);
+  }
+  if (params.typeB !== 'elliptical') params.typeB = 'spiral';
+  return true;
+};
+
+// ---------- starting over ----------
+
+// one worker per galaxy, made as needed and reused
+const workers = [];
+let jobs = 0;
+const starsFor = (galaxy, count, s, w) =>
+  new Promise((resolve) => {
+    workers[w] ??= new Worker(new URL('./starsWorker.js', import.meta.url), {
+      type: 'module',
+    });
+    const id = ++jobs;
+    const done = ({data}) => {
+      if (data.id !== id) return;
+      workers[w].removeEventListener('message', done);
+      resolve(data);
+    };
+    workers[w].addEventListener('message', done);
+    workers[w].postMessage({id, galaxy, count, seed: s});
+  });
+
+// the scene being made; one that's been overtaken by a newer click is dropped
+let making = 0;
+
+const restart = async ({view} = {}) => {
+  const ticket = ++making;
+  const preset = presets[params.preset];
+  seed(params.seed);
+  let gals;
+  if (preset?.group) {
+    gals = makeGroup(preset.group);
+  } else {
+    const a = makeGalaxy({mass: 1});
+    const b = makeGalaxy({mass: params.massB, type: params.typeB});
+    encounter(a, b, params.pericenter, START_DIST, params);
+    gals = [a, b];
+  }
+  gals = gals.slice(0, MAX_GALAXIES);
+  initCores(gals, params.friction);
+  writeHash();
+  gui.controllersRecursive().forEach((c) => c.updateDisplay());
 
   // stars in proportion to mass, since each star is equally bright
   const count = params.stars;
+  const M = gals.reduce((sum, g) => sum + g.mass, 0);
+  const counts = gals.map((g) => Math.round((count * g.mass) / M));
+  counts[counts.length - 1] += count - counts.reduce((x, y) => x + y, 0);
+  const made = await Promise.all(
+    gals.map((g, i) => starsFor(g, counts[i], params.seed * 31 + i, i)),
+  );
+  if (ticket !== making) return;
+
   const pos = new Float32Array(count * 4);
   const vel = new Float32Array(count * 4);
   const colors = new Uint32Array(count);
-  const M = galaxies.reduce((s, g) => s + g.mass, 0);
+  const ranges = [];
   let start = 0;
-  galaxies.forEach((g, i) => {
-    const n =
-      i === galaxies.length - 1
-        ? count - start
-        : Math.round((count * g.mass) / M);
-    makeStars(g, n, pos, vel, colors, start);
-    start += n;
+  made.forEach((m, i) => {
+    pos.set(m.pos, start * 4);
+    vel.set(m.vel, start * 4);
+    colors.set(m.colors, start);
+    ranges.push([start, counts[i]]);
+    start += counts[i];
   });
-  sim.setStars(pos, vel, colors);
+  sim.setStars(pos, vel, colors, ranges);
+  galaxies = gals;
   time = 0;
+  owed = 0;
+  if (view) Object.assign(cam, view);
+  cam.auto = true;
+  captionLabel.textContent =
+    preset?.caption ??
+    'Your own encounter. Tilts are Toomre & Toomre’s: i = 0° spins with the orbit, 180° against it; ω turns the tilt around.';
 };
 
-const applyPreset = () => {
-  const {view, group, ...rest} = presets[params.preset];
-  if (!group) Object.assign(params, rest);
-  Object.assign(cam, view);
-  gui.controllersRecursive().forEach((c) => c.updateDisplay());
-  restart();
+const choose = (name) => {
+  params.preset = name;
+  const p = presets[name];
+  if (p.group) params.seed = Math.floor(Math.random() * 1e6);
+  else for (const k of encounterKeys) params[k] = p[k];
+  restart({view: p.view});
 };
 
 const randomEncounter = () => {
+  const r = (lo, hi, step) =>
+    Math.round((lo + Math.random() * (hi - lo)) / step) * step;
   Object.assign(params, {
-    preset: 'Custom',
-    massB: Math.round(between(0.2, 1) * 100) / 100,
+    preset: 'custom',
+    seed: Math.floor(Math.random() * 1e6),
+    massB: r(0.2, 1, 0.05),
     typeB: Math.random() < 0.3 ? 'elliptical' : 'spiral',
-    pericenter: Math.round(between(0.5, 6) * 10) / 10,
-    incA: Math.round(between(0, 180)),
-    nodeA: Math.round(between(-180, 180)),
-    incB: Math.round(between(0, 180)),
-    nodeB: Math.round(between(-180, 180)),
+    pericenter: r(0.5, 6, 0.1),
+    incA: r(0, 180, 1),
+    omegaA: r(-180, 180, 1),
+    incB: r(0, 180, 1),
+    omegaB: r(-180, 180, 1),
   });
-  gui.controllersRecursive().forEach((c) => c.updateDisplay());
   restart();
 };
 
 // ---------- controls ----------
 
 const gui = new GUI({title: 'Galaxy Collision'});
+const names = Object.fromEntries(
+  Object.entries(presets).map(([k, p]) => [p.name, k]),
+);
 gui
-  .add(params, 'preset', [...Object.keys(presets), 'Custom'])
+  .add(params, 'preset', {...names, Custom: 'custom'})
   .name('encounter')
-  .onChange((p) => p !== 'Custom' && applyPreset());
+  .onChange((p) => (p === 'custom' ? restart() : choose(p)));
 gui.add({restart}, 'restart');
 gui.add({random: randomEncounter}, 'random').name('random encounter');
 gui.add(params, 'paused').listen();
-gui.add(params, 'speed', 1, MAX_STEPS, 1).name('steps per frame');
+gui.add(params, 'speed', 10, 400, 10).name('speed (Myr / s)');
 
 // editing an encounter makes it a custom one
 const custom = () => {
-  params.preset = 'Custom';
-  gui.controllersRecursive().forEach((c) => c.updateDisplay());
+  params.preset = 'custom';
   restart();
 };
 const orbit = gui.addFolder('Encounter');
@@ -194,22 +287,28 @@ orbit
   .add(params, 'typeB', ['spiral', 'elliptical'])
   .name('B is')
   .onChange(custom);
-orbit.add(params, 'pericenter', 0, 8, 0.1).onFinishChange(custom);
-orbit.add(params, 'incA', 0, 180, 1).name('tilt of A').onFinishChange(custom);
 orbit
-  .add(params, 'nodeA', -180, 180, 1)
-  .name('turn of A')
+  .add(params, 'pericenter', 0, 8, 0.1)
+  .name('pericenter (×3 kpc)')
   .onFinishChange(custom);
-orbit.add(params, 'incB', 0, 180, 1).name('tilt of B').onFinishChange(custom);
+orbit.add(params, 'incA', 0, 180, 1).name('A tilt i°').onFinishChange(custom);
 orbit
-  .add(params, 'nodeB', -180, 180, 1)
-  .name('turn of B')
+  .add(params, 'omegaA', -180, 180, 1)
+  .name('A turn ω°')
+  .onFinishChange(custom);
+orbit.add(params, 'incB', 0, 180, 1).name('B tilt i°').onFinishChange(custom);
+orbit
+  .add(params, 'omegaB', -180, 180, 1)
+  .name('B turn ω°')
   .onFinishChange(custom);
 orbit
   .add(params, 'friction', 0, 0.5, 0.01)
   .name('dynamical friction')
   .onFinishChange(restart);
-orbit
+orbit.close();
+
+const style = gui.addFolder('Look');
+style
   .add(params, 'stars', {
     '250k': 250000,
     '500k': 500000,
@@ -218,20 +317,11 @@ orbit
     '4M': 4000000,
   })
   .onChange(restart);
-orbit.close();
-
-const look = gui.addFolder('Look');
-look.add(params, 'brightness', 0.1, 5);
-look.add(params, 'exposure', 0.1, 5);
-look.add(params, 'bloom', 0, 2);
-look.add(params, 'dotSize', 0.5, 3).name('star size');
-look
-  .add(params, 'spin', -0.3, 0.3, 0.01)
-  .name('camera spin')
-  .onChange((v) => {
-    cam.spin = v;
-  });
-look.close();
+style.add(params, 'brightness', 0.1, 5);
+style.add(params, 'bloom', 0, 2);
+style.add(cam, 'spin', -0.3, 0.3, 0.01).name('camera spin');
+style.close();
+if (innerWidth < 600) gui.close();
 
 addEventListener('keydown', (e) => {
   if (e.key === ' ' && e.target === document.body) {
@@ -239,6 +329,14 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
   }
 });
+addEventListener('hashchange', () => {
+  if (readHash()) restart({view: presets[params.preset]?.view});
+});
+
+// the hint has done its job once someone has tried it
+cam.onTouch = () => {
+  hint.style.opacity = 0;
+};
 
 // ---------- loop ----------
 
@@ -250,34 +348,56 @@ const resize = () => {
 addEventListener('resize', resize);
 resize();
 
+// how far out the stars reach: 95% of a sample of them lie within it, and
+// so does every galaxy that isn't flying off on its own
+const frame = async () => {
+  const sample = await sim.sample();
+  if (!sample) return;
+  const r = [];
+  for (let i = 0; i < sample.length; i += 4) {
+    r.push(Math.hypot(sample[i], sample[i + 1], sample[i + 2]));
+  }
+  r.sort((a, b) => a - b);
+  const stars = r[Math.floor(r.length * 0.95)] ?? 10;
+  let reach = stars;
+  for (const g of galaxies) {
+    const d = Math.hypot(...g.pos) + 2 * g.size;
+    if (d < 3 * stars) reach = Math.max(reach, d);
+  }
+  cam.frame(reach);
+};
+setInterval(() => cam.auto && frame(), 500);
+
 let last = performance.now();
 const loop = () => {
   const now = performance.now();
-  cam.update(Math.min(0.1, (now - last) / 1000));
+  const seconds = Math.min(0.1, (now - last) / 1000);
   last = now;
+  cam.update(seconds);
   const encoder = device.createCommandEncoder();
-  if (!params.paused) {
-    const steps = params.speed;
-    const path = stepCores(galaxies, steps, DT, params.friction);
-    sim.step(encoder, {
-      steps,
-      dt: DT,
-      numGalaxies: galaxies.length,
-      galaxies: galaxyParams(galaxies),
-      path,
-    });
-    time += steps * DT;
+  // nothing to move until the first stars arrive from the workers
+  if (!params.paused && sim.pos) {
+    owed += (params.speed / MYR_PER_TIME) * seconds;
+    const steps = Math.min(MAX_STEPS, Math.floor(owed / DT));
+    owed = Math.min(owed - steps * DT, DT);
+    if (steps) {
+      const path = stepCores(galaxies, steps, DT, params.friction);
+      sim.step(encoder, {
+        steps,
+        dt: DT,
+        numGalaxies: galaxies.length,
+        galaxies: galaxyParams(galaxies),
+        path,
+      });
+      time += steps * DT;
+    }
   }
-  const {width, height} = canvas;
-  const r = params.dotSize * devicePixelRatio;
   renderer.draw(encoder, sim, {
-    viewProj: cam.viewProj(width / height),
-    pixelX: (2 * r) / width,
-    pixelY: (2 * r) / height,
-    // the same total light whatever the number of stars
-    brightness: (params.brightness * 0.007 * 1e6) / sim.count / r / r,
+    viewProj: cam.viewProj(canvas.width / canvas.height),
+    // each star's light, so the total is the same whatever the number of
+    // stars, and the same per patch of screen whatever its pixel density
+    brightness: (params.brightness * 15000 * devicePixelRatio ** 2) / sim.count,
     refDist: 40,
-    exposure: params.exposure,
     bloom: params.bloom,
   });
   device.queue.submit([encoder.finish()]);
@@ -286,7 +406,8 @@ const loop = () => {
 };
 
 // for poking at it from the console
-window.galaxyCollision = {params, cam, restart, gui};
+window.galaxyCollision = {params, cam, restart, choose, gui};
 
-applyPreset();
+if (!readHash()) params.preset = 'antennae';
+restart({view: presets[params.preset]?.view});
 requestAnimationFrame(loop);
