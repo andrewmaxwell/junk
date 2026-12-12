@@ -9,6 +9,11 @@ the screen.
 
 // half the view angle across the screen's shorter side
 const HALF_FOV = 0.4;
+// seconds over which the measured reach of the stars is averaged
+const SMOOTHING = 3;
+// how quickly the auto zoom follows it, per second: it takes about 3 s to
+// close most of a change
+const STIFFNESS = 0.8;
 
 const cross = (a, b) => [
   a[1] * b[2] - a[2] * b[1],
@@ -34,7 +39,14 @@ export const makeCamera = (canvas) => {
   const cam = {yaw: 0.5, pitch: 0.6, dist: 45, spin: 0.02, auto: true};
   const pointers = new Map();
   let spread = 0;
-  let target = cam.dist;
+  // auto zoom works in log distance, so zooming in and out feel alike. The
+  // measured reach is noisy and arrives in steps every half second, so it's
+  // smoothed over a few seconds (goal), and the camera follows that with a
+  // critically damped spring: its zoom speed changes gradually, never jumps,
+  // and it settles without overshooting.
+  let measured = Math.log(cam.dist);
+  let goal = measured;
+  let zoomSpeed = 0;
   let lastDown = 0;
   const pinch = () => {
     const [a, b] = [...pointers.values()];
@@ -84,13 +96,26 @@ export const makeCamera = (canvas) => {
   );
 
   cam.frame = (radius) => {
-    target = (1.1 * radius) / Math.sin(HALF_FOV);
+    // a fifth to spare, since the smoothed camera lags things spreading out
+    measured = Math.log((1.2 * radius) / Math.sin(HALF_FOV));
   };
 
   cam.update = (seconds) => {
     if (!pointers.size) cam.yaw += cam.spin * seconds;
-    // glide, taking a second or so, in proportion so zooming feels even
-    if (cam.auto) cam.dist *= (target / cam.dist) ** (1 - Math.exp(-seconds));
+    goal += (measured - goal) * (1 - Math.exp(-seconds / SMOOTHING));
+    if (cam.auto) {
+      // x'' = w²(goal - x) - 2w x', stepped implicitly so it's smooth and
+      // stable at any frame rate
+      const x = Math.log(cam.dist);
+      const w = STIFFNESS;
+      const dt = seconds;
+      zoomSpeed =
+        (zoomSpeed + w * w * (goal - x) * dt) /
+        (1 + 2 * w * dt + w * w * dt * dt);
+      cam.dist = Math.exp(x + zoomSpeed * seconds);
+    } else {
+      zoomSpeed = 0;
+    }
     cam.dist = Math.max(2, Math.min(400, cam.dist));
   };
 
