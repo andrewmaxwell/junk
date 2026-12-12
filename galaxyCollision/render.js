@@ -31,6 +31,8 @@ struct View {
 struct Dot {
   @builtin(position) position: vec4f,
   @location(0) color: vec3f,
+  // 1 for a galaxy star, 0 for a sky star, so alpha counts galaxy stars
+  @location(1) count: f32,
 }
 
 // each star lights one pixel; the tone pass softens them a little
@@ -49,12 +51,20 @@ fn vs(@builtin(vertex_index) i: u32) -> Dot {
   let falloff = view.refDist / clip.w;
   let light = select(star.w * view.brightness * falloff * falloff, -star.w, sky);
   out.color = unpack4x8unorm(colors[i]).rgb * light;
+  out.count = select(1.0, 0.0, sky);
   return out;
 }
 
 @fragment
 fn fs(in: Dot) -> @location(0) vec4f {
-  return vec4f(in.color, 1);
+  return vec4f(in.color, in.count);
+}
+
+// sky stars go straight onto the finished image, so the smoothing, black
+// point and exposure meant for galaxy light leave them alone
+@fragment
+fn fsSky(in: Dot) -> @location(0) vec4f {
+  return vec4f(pow(in.color, vec3f(1.0 / 2.2)), 0);
 }
 `;
 
@@ -80,14 +90,15 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
   // p is in this target's pixels; uv is the same spot in the source
   let uv = p.xy * blur.scale / size;
   let step = blur.dir / size;
-  var sum = vec3f(0);
+  var sum = vec4f(0);
   var total = 0.0;
   for (var k = -8; k <= 8; k++) {
     let w = exp(-f32(k * k) / 18.0);
-    sum += textureSampleLevel(src, samp, uv + step * f32(k), 0.0).rgb * w;
+    sum += textureSampleLevel(src, samp, uv + step * f32(k), 0.0) * w;
     total += w;
   }
-  return vec4f(sum / total, 1);
+  // alpha, the galaxy stars per pixel, is averaged along with the light
+  return sum / total;
 }
 `;
 
@@ -105,6 +116,8 @@ struct Tone {
   soft: f32,
   // 1 on frames whose brightness is being measured
   measure: f32,
+  // subtracted from every pixel's luminance, like a photo's sky background
+  black: f32,
 }
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var glow: texture_2d<f32>;
@@ -125,14 +138,30 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
       c += textureLoad(hdr, at + vec2i(dx, dy), 0).rgb * w;
     }
   }
-  c += textureSampleLevel(glow, samp, uv, 0.0).rgb * tone.bloom;
-  let lum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-9);
+  // the glow is the image blurred over about 6 pixels, and its alpha is how
+  // many galaxy stars land on each pixel around here. Where that's only a
+  // few, single stars show as grain, so the light is smoothed out, as in a
+  // long exposure. Where there are fewer still, too few to average smoothly,
+  // single stars are left sharp rather than blurred into blotches.
+  let around = textureSampleLevel(glow, samp, uv, 0.0);
+  let stars = around.a;
+  c = mix(c, around.rgb, smoothstep(0.2, 0.6, stars) * (1.0 - smoothstep(1.0, 8.0, stars)));
+  c += around.rgb * tone.bloom;
+  var lum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-9);
 
   // one pixel in 16 is enough to measure
   if (tone.measure > 0.5 && (at.x & 3) == 0 && (at.y & 3) == 0 && lum > ${2 ** -BIN_LOW}) {
     let bin = clamp(i32(floor((log2(lum) + ${BIN_LOW}.0) * 4.0)), 0, ${BINS - 1});
     atomicAdd(&histogram[bin], 1u);
   }
+
+  // fade out light fainter than the background level, steeply but smoothly,
+  // keeping the hue (subtracting it leaves a ragged edge where the haze is
+  // cut). Even at 2% of white, haze shows as gray on screen.
+  let x = pow(lum / max(tone.black, 1e-12), 4.0);
+  let lit = max(lum * x / (1.0 + x), 1e-9);
+  c *= lit / lum;
+  lum = lit;
 
   // an asinh stretch, as astronomers use for color images (Lupton et al.
   // 2004): linear for faint light, logarithmic for bright, so a core a
@@ -169,6 +198,17 @@ export const makeRenderer = (device, context, format) => {
     primitive: {topology: 'point-list'},
   });
 
+  const skyPipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: {module: starModule, entryPoint: 'vs'},
+    fragment: {
+      module: starModule,
+      entryPoint: 'fsSky',
+      targets: [{format, blend: add}],
+    },
+    primitive: {topology: 'point-list'},
+  });
+
   const blurModule = device.createShaderModule({code: blurCode});
   const blurPipeline = device.createRenderPipeline({
     layout: 'auto',
@@ -197,7 +237,7 @@ export const makeRenderer = (device, context, format) => {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
   const viewBuf = uniform(80);
-  const toneBuf = uniform(16);
+  const toneBuf = uniform(32);
   const histogram = device.createBuffer({
     size: BINS * 4,
     usage:
@@ -217,7 +257,18 @@ export const makeRenderer = (device, context, format) => {
   or however many cores pile up. It eases in two stages, like the camera, so
   the brightness never visibly jumps.
   */
-  const exposure = {measured: 0, goal: 0, white: 0, reading: false, last: 0};
+  const exposure = {
+    measured: 0,
+    goal: 0,
+    white: 0,
+    black: 0,
+    blackGoal: 0,
+    blackMeasured: 0,
+    reading: false,
+    last: 0,
+  };
+  // how many pixels the tone pass samples
+  let sampled = 1;
   let measuring = false;
   const readHistogram = async () => {
     exposure.reading = true;
@@ -227,6 +278,16 @@ export const makeRenderer = (device, context, format) => {
       histogramRead.unmap();
       const total = counts.reduce((a, b) => a + b, 0);
       if (total < 50) return;
+      // the black point: the luminance 70% of the screen is darker than, so
+      // a screen-filling haze fades to black, but a scene with more than 30%
+      // of the screen empty, where that's zero, changes nothing
+      let below = sampled - total;
+      exposure.blackMeasured = 0;
+      for (let b = 0; b < BINS && below < sampled * 0.7; b++) {
+        below += counts[b];
+        if (below >= sampled * 0.7)
+          exposure.blackMeasured = 2 ** (b / 4 - BIN_LOW);
+      }
       let seen = 0;
       let bin = BINS - 1;
       for (let b = 0; b < BINS; b++) {
@@ -250,6 +311,8 @@ export const makeRenderer = (device, context, format) => {
     const k = 1 - Math.exp(-seconds / 0.7);
     exposure.goal += (exposure.measured - exposure.goal) * k;
     exposure.white += (exposure.goal - exposure.white) * k;
+    exposure.blackGoal += (exposure.blackMeasured - exposure.blackGoal) * k;
+    exposure.black += (exposure.blackGoal - exposure.black) * k;
   };
   const blurBufs = [uniform(16), uniform(16)];
 
@@ -278,7 +341,7 @@ export const makeRenderer = (device, context, format) => {
     return buf;
   };
   const skyGroup = device.createBindGroup({
-    layout: starPipeline.getBindGroupLayout(0),
+    layout: skyPipeline.getBindGroupLayout(0),
     entries: [
       {binding: 0, resource: {buffer: viewBuf}},
       {binding: 1, resource: {buffer: skyBuffer(skyPos)}},
@@ -290,6 +353,7 @@ export const makeRenderer = (device, context, format) => {
   let starGroup, starGroupFor;
 
   const resize = (width, height) => {
+    sampled = Math.ceil(width / 4) * Math.ceil(height / 4);
     for (const t of [hdr, glowA, glowB]) t?.destroy();
     const tex = (w, h) =>
       device.createTexture({
@@ -344,7 +408,7 @@ export const makeRenderer = (device, context, format) => {
       ],
     });
     p.setPipeline(pipeline);
-    p.setBindGroup(0, group);
+    if (group) p.setBindGroup(0, group);
     return p;
   };
 
@@ -382,16 +446,16 @@ export const makeRenderer = (device, context, format) => {
         white / v.exposure,
         (white / v.exposure) * v.soft,
         measuring ? 1 : 0,
+        exposure.black,
+        0,
+        0,
+        0,
       ]),
     );
     exposure.last = now;
 
-    const stars = pass(encoder, hdr, starPipeline, skyGroup, true);
-    stars.draw(SKY_STARS);
-    if (sim.pos) {
-      stars.setBindGroup(0, starGroup);
-      stars.draw(sim.count);
-    }
+    const stars = pass(encoder, hdr, starPipeline, sim.pos && starGroup, true);
+    if (sim.pos) stars.draw(sim.count);
     stars.end();
 
     for (const [target, group] of [
@@ -411,6 +475,9 @@ export const makeRenderer = (device, context, format) => {
       true,
     );
     screen.draw(3);
+    screen.setPipeline(skyPipeline);
+    screen.setBindGroup(0, skyGroup);
+    screen.draw(SKY_STARS);
     screen.end();
     if (measuring)
       encoder.copyBufferToBuffer(histogram, 0, histogramRead, 0, BINS * 4);

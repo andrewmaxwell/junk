@@ -354,6 +354,16 @@ resize();
 
 // how far out the stars reach: 95% of a sample of them lie within it, and
 // so does every galaxy that isn't flying off on its own
+// whether the galaxies' cores are all within half their sizes of each other
+const mergedAll = () =>
+  galaxies.every((a) =>
+    galaxies.every(
+      (b) =>
+        Math.hypot(...a.pos.map((x, k) => x - b.pos[k])) <
+        0.5 * (a.size + b.size) + 1e-9,
+    ),
+  );
+
 const frame = async () => {
   const sample = await sim.sample();
   if (!sample) return;
@@ -362,7 +372,10 @@ const frame = async () => {
     r.push(Math.hypot(sample[i], sample[i + 1], sample[i + 2]));
   }
   r.sort((a, b) => a - b);
-  const stars = r[Math.floor(r.length * 0.95)] ?? 10;
+  // once everything has merged, frame the remnant's body rather than the
+  // thin haze of stars thrown far out
+  const share = mergedAll() ? 0.8 : 0.95;
+  const stars = r[Math.floor(r.length * share)] ?? 10;
   let reach = stars;
   for (const g of galaxies) {
     const d = Math.hypot(...g.pos) + 2 * g.size;

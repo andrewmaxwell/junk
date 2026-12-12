@@ -45,8 +45,7 @@ const setup = {
   // caption and clock
   galaxyCollision: {
     warmup: 3000,
-    act: (page) =>
-      page.evaluate(() => document.querySelector('#info').remove()),
+    act: (page) => page.addStyleTag({content: '#info {display: none}'}),
   },
   // let the islands learn to walk, with the explanation folded away
   creatures: {
