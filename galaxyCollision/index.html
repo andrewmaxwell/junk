@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Galaxy Collision</title>
+    <meta
+      name="description"
+      content="A million stars ride two colliding galaxies, flung out into tidal tails, bridges and rings as the galaxies swing past each other and merge. Runs on WebGPU."
+    />
+    <meta property="og:title" content="Galaxy Collision" />
+    <meta
+      property="og:description"
+      content="A million stars ride two colliding galaxies, flung out into tidal tails, bridges and rings as the galaxies swing past each other and merge. Runs on WebGPU."
+    />
+    <meta
+      property="og:image"
+      content="https://andrewmaxwell.github.io/junk/galaxyCollision/image.png"
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><ellipse cx='8' cy='8' rx='7' ry='3' fill='%23a0b8ff' transform='rotate(-30 8 8)'/><circle cx='8' cy='8' r='2' fill='%23ffe0a0'/></svg>"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: black;
+        color: white;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica,
+          Arial, sans-serif;
+      }
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+      }
+      #time {
+        position: fixed;
+        left: calc(16px + env(safe-area-inset-left));
+        bottom: calc(14px + env(safe-area-inset-bottom));
+        font-size: 14px;
+        opacity: 0.7;
+        pointer-events: none;
+        font-variant-numeric: tabular-nums;
+      }
+      #hint {
+        position: fixed;
+        right: calc(16px + env(safe-area-inset-right));
+        bottom: calc(14px + env(safe-area-inset-bottom));
+        font-size: 14px;
+        opacity: 0.5;
+        pointer-events: none;
+      }
+      .lil-gui.root {
+        margin-top: env(safe-area-inset-top);
+        margin-right: env(safe-area-inset-right);
+      }
+    </style>
+  </head>
+  <body>
+    <canvas></canvas>
+    <div id="time"></div>
+    <div id="hint">drag to turn · scroll to zoom · space to pause</div>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

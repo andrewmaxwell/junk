@@ -41,6 +41,8 @@ const setup = {
     act: (page) => page.goto(`${page.url()}?glide`, {waitUntil: 'load'}),
   },
   turmite3D: {warmup: 2500}, // let the ant build something worth orbiting
+  // the first close pass, when the tails start to fling out
+  galaxyCollision: {warmup: 3000},
   // let the islands learn to walk, with the explanation folded away
   creatures: {
     warmup: 40000,
