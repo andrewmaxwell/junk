@@ -1,12 +1,12 @@
 """Play a log sweep, record the UMIK-1, and print the calibrated response.
 
 usage: python3 measure.py NAME [--channel both|left|right] [--level -12]
-Saves runs/NAME.json and prints 1/3-octave levels plus the 7 PMP960M EQ bands.
+Plays and records in one stream with sounddevice (pip install sounddevice).
+Saves runs/NAME.json and runs/NAME.wav and prints 1/3-octave levels plus the 7 PMP960M EQ bands.
 """
 
 import argparse
 import json
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -40,22 +40,12 @@ def play_and_record(sig, channel, level_db):
     mono = np.concatenate([pad, sig * amp, pad, np.zeros(int(1.2 * SR))])
     l = mono if channel in ('both', 'left') else mono * 0
     r = mono if channel in ('both', 'right') else mono * 0
-    out = HERE / 'runs/_play.wav'
-    rec = HERE / 'runs/_rec.wav'
-    wavfile.write(out, SR, (np.stack([l, r], 1) * 32767).astype(np.int16))
-    rec.unlink(missing_ok=True)
-    total = len(mono) / SR + 0.8
-    ff = subprocess.Popen(
-        ['ffmpeg', '-loglevel', 'error', '-f', 'avfoundation', '-i', ':UMIK-1',
-         '-t', f'{total:.2f}', '-ac', '1', '-ar', str(SR), '-y', str(rec)])
-    time.sleep(0.5)
-    subprocess.run(['afplay', str(out)], check=True)
-    ff.wait()
-    sr, x = wavfile.read(rec)
-    x = x.astype(np.float64)
-    if x.dtype.kind != 'f' or np.abs(x).max() > 1.5:
-        x /= 32768.0
-    return x
+    # Play and record in one stream: separate afplay and ffmpeg processes dropped and
+    # repeated whole 512-sample buffers, which smeared the timing of every sweep.
+    import sounddevice as sd
+    x = sd.playrec(np.stack([l, r], 1).astype(np.float32), SR, input_mapping=[1],
+                   device=('UMIK-1', 'External Headphones'), blocking=True)[:, 0]
+    return x.astype(np.float64)
 
 
 def response(x, inv):
@@ -118,6 +108,8 @@ def main():
                noise_dbfs=round(noise, 1), approx_spl=round(spl, 1),
                thirds=rel3, eq_bands=eq)
     (RUNS / f'{args.name}.json').write_text(json.dumps(out, indent=1))
+    # keep the raw recording for later echo analysis
+    wavfile.write(RUNS / f'{args.name}.wav', SR, (x * 32767).astype(np.int16))
     print(f"{args.name}: peak {out['peak_dbfs']} dBFS, noise floor {out['noise_dbfs']} dBFS, ~{out['approx_spl']} dB SPL")
     if out['peak_dbfs'] > -1:
         print('WARNING: mic clipped, turn it down')
