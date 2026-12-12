@@ -31,8 +31,6 @@ struct View {
 struct Dot {
   @builtin(position) position: vec4f,
   @location(0) color: vec3f,
-  // 1 for a galaxy star, 0 for a sky star, so alpha counts galaxy stars
-  @location(1) count: f32,
 }
 
 // each star lights one pixel; the tone pass softens them a little
@@ -51,17 +49,16 @@ fn vs(@builtin(vertex_index) i: u32) -> Dot {
   let falloff = view.refDist / clip.w;
   let light = select(star.w * view.brightness * falloff * falloff, -star.w, sky);
   out.color = unpack4x8unorm(colors[i]).rgb * light;
-  out.count = select(1.0, 0.0, sky);
   return out;
 }
 
 @fragment
 fn fs(in: Dot) -> @location(0) vec4f {
-  return vec4f(in.color, in.count);
+  return vec4f(in.color, 1);
 }
 
-// sky stars go straight onto the finished image, so the smoothing, black
-// point and exposure meant for galaxy light leave them alone
+// sky stars go straight onto the finished image, so the black point and
+// exposure meant for galaxy light leave them alone
 @fragment
 fn fsSky(in: Dot) -> @location(0) vec4f {
   return vec4f(pow(in.color, vec3f(1.0 / 2.2)), 0);
@@ -97,7 +94,6 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
     sum += textureSampleLevel(src, samp, uv + step * f32(k), 0.0) * w;
     total += w;
   }
-  // alpha, the galaxy stars per pixel, is averaged along with the light
   return sum / total;
 }
 `;
@@ -138,15 +134,7 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
       c += textureLoad(hdr, at + vec2i(dx, dy), 0).rgb * w;
     }
   }
-  // the glow is the image blurred over about 6 pixels, and its alpha is how
-  // many galaxy stars land on each pixel around here. Where that's only a
-  // few, single stars show as grain, so the light is smoothed out, as in a
-  // long exposure. Where there are fewer still, too few to average smoothly,
-  // single stars are left sharp rather than blurred into blotches.
-  let around = textureSampleLevel(glow, samp, uv, 0.0);
-  let stars = around.a;
-  c = mix(c, around.rgb, smoothstep(0.2, 0.6, stars) * (1.0 - smoothstep(1.0, 8.0, stars)));
-  c += around.rgb * tone.bloom;
+  c += textureSampleLevel(glow, samp, uv, 0.0).rgb * tone.bloom;
   var lum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-9);
 
   // one pixel in 16 is enough to measure
@@ -158,8 +146,9 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
   // fade out light fainter than the background level, steeply but smoothly,
   // keeping the hue (subtracting it leaves a ragged edge where the haze is
   // cut). Even at 2% of white, haze shows as gray on screen.
-  let x = pow(lum / max(tone.black, 1e-12), 4.0);
-  let lit = max(lum * x / (1.0 + x), 1e-9);
+  // (written as a ratio below 1 where it matters, so it can't overflow:
+  // lum / black to the 4th overflowed to NaN, which shows as black)
+  let lit = max(lum / (1.0 + pow(tone.black / lum, 4.0)), 1e-9);
   c *= lit / lum;
   lum = lit;
 
