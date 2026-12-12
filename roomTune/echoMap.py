@@ -132,3 +132,34 @@ if __name__ == '__main__':
         walls()
     else:
         check()
+
+
+LATENCY_MS = 3371.5  # system delay through sounddevice + PA, from the hand-measured clean points
+
+
+def locate(path, side, latency_ms=LATENCY_MS, res=5.0):
+    """Find the mic from arrival times alone. side is 'left' or 'right' (facing the front):
+    both speakers play the same sweep, so mirror-image spots sound identical."""
+    ir = impulse_response(path)
+    env = envelope(ir)
+    env_db = 20 * np.log10(env / env.max() + 1e-9)
+    xs = np.arange(20, W / 2 + 1, res) if side == 'left' else np.arange(W / 2, W - 19, res)
+    ys = np.arange(150, L - 19, res)
+    gx, gy = np.meshgrid(xs, ys)
+    win = int(0.0002 * SR)
+    best, score = None, -1e9
+    arrivals = []
+    for s in SPEAKERS:
+        d = np.sqrt((gx - s[0]) ** 2 + (gy - s[1]) ** 2 + (MIC_Z - s[2]) ** 2)
+        arrivals.append(np.round((latency_ms / 1000 + d / C) * SR).astype(int))
+    # both direct sounds should be strong, and nothing strong should come before the first
+    from scipy.ndimage import maximum_filter1d
+    peak_db = maximum_filter1d(env_db, 2 * win + 1)
+    sc = peak_db[arrivals[0]] + peak_db[arrivals[1]]
+    # on the center line both arrivals are one peak; don't let it count twice
+    sc -= 6 * (np.abs(arrivals[0] - arrivals[1]) <= 2 * win)
+    first = np.minimum(arrivals[0], arrivals[1])
+    early = maximum_filter1d(env_db, int(0.01 * SR), origin=int(0.005 * SR) - 1)  # max over 10 ms before
+    sc -= np.clip(early[np.maximum(first - win * 3, 0)] + 20, 0, None)
+    i = np.unravel_index(np.argmax(sc), sc.shape)
+    return float(gx[i]), float(gy[i])
