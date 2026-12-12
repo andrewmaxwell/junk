@@ -216,21 +216,21 @@ const restart = async ({view} = {}) => {
   const pos = new Float32Array(count * 4);
   const vel = new Float32Array(count * 4);
   const colors = new Uint32Array(count);
-  const ranges = [];
   let start = 0;
   made.forEach((m, i) => {
     pos.set(m.pos, start * 4);
     vel.set(m.vel, start * 4);
     colors.set(m.colors, start);
-    ranges.push([start, counts[i]]);
     start += counts[i];
   });
-  sim.setStars(pos, vel, colors, ranges);
+  sim.setStars(pos, vel, colors);
   galaxies = gals;
   time = 0;
   owed = 0;
   if (view) Object.assign(cam, view);
-  cam.auto = true;
+  // a fixed view that takes in the main action, set once: how far the stars
+  // reach depends mostly on how close the galaxies pass
+  cam.fit(preset?.reach ?? (preset?.group ? 10 : 6 + 2 * params.pericenter));
   captionLabel.textContent =
     preset?.caption ??
     'Your own encounter. Tilts are Toomre & Toomre’s: i = 0° spins with the orbit, 180° against it; ω turns the tilt around.';
@@ -351,39 +351,6 @@ const resize = () => {
 };
 addEventListener('resize', resize);
 resize();
-
-// how far out the stars reach: 95% of a sample of them lie within it, and
-// so does every galaxy that isn't flying off on its own
-// whether the galaxies' cores are all within half their sizes of each other
-const mergedAll = () =>
-  galaxies.every((a) =>
-    galaxies.every(
-      (b) =>
-        Math.hypot(...a.pos.map((x, k) => x - b.pos[k])) <
-        0.5 * (a.size + b.size) + 1e-9,
-    ),
-  );
-
-const frame = async () => {
-  const sample = await sim.sample();
-  if (!sample) return;
-  const r = [];
-  for (let i = 0; i < sample.length; i += 4) {
-    r.push(Math.hypot(sample[i], sample[i + 1], sample[i + 2]));
-  }
-  r.sort((a, b) => a - b);
-  // once everything has merged, frame the remnant's body rather than the
-  // thin haze of stars thrown far out
-  const share = mergedAll() ? 0.8 : 0.95;
-  const stars = r[Math.floor(r.length * share)] ?? 10;
-  let reach = stars;
-  for (const g of galaxies) {
-    const d = Math.hypot(...g.pos) + 2 * g.size;
-    if (d < 3 * stars) reach = Math.max(reach, d);
-  }
-  cam.frame(reach);
-};
-setInterval(() => cam.auto && frame(), 500);
 
 /*
 Pacing: how fast galaxy time runs depends on how close the nearest two

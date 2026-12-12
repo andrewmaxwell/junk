@@ -1,20 +1,11 @@
 /*
 An orbit camera around the center of mass (the origin), z up. Drag to turn,
-scroll or pinch to zoom, double-click or double-tap to frame it again.
-
-Until you zoom, it frames the galaxies by itself: `frame(radius)` sets how far
-out the stars reach, and the camera glides to fit that in the shorter side of
-the screen.
+scroll or pinch to zoom. It never moves by itself, apart from the optional
+spin, so anything that grows or shrinks on screen really is.
 */
 
 // half the view angle across the screen's shorter side
 const HALF_FOV = 0.4;
-// seconds over which the measured reach of the stars is averaged
-const SMOOTHING = 3;
-// how quickly the auto zoom follows it, per second: it takes about 3 s to
-// close most of a change
-const STIFFNESS = 0.8;
-
 const cross = (a, b) => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
@@ -36,18 +27,9 @@ const multiply = (a, b) => {
 };
 
 export const makeCamera = (canvas) => {
-  const cam = {yaw: 0.5, pitch: 0.6, dist: 45, spin: 0.02, auto: true};
+  const cam = {yaw: 0.5, pitch: 0.6, dist: 45, spin: 0};
   const pointers = new Map();
   let spread = 0;
-  // auto zoom works in log distance, so zooming in and out feel alike. The
-  // measured reach is noisy and arrives in steps every half second, so it's
-  // smoothed over a few seconds (goal), and the camera follows that with a
-  // critically damped spring: its zoom speed changes gradually, never jumps,
-  // and it settles without overshooting.
-  let measured = Math.log(cam.dist);
-  let goal = measured;
-  let zoomSpeed = 0;
-  let lastDown = 0;
   const pinch = () => {
     const [a, b] = [...pointers.values()];
     return Math.hypot(a.x - b.x, a.y - b.y);
@@ -59,17 +41,19 @@ export const makeCamera = (canvas) => {
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
     if (pointers.size === 2) spread = pinch();
-    // a double click or tap frames it again (dblclick doesn't fire on phones)
-    if (pointers.size === 1 && e.timeStamp - lastDown < 300) cam.auto = true;
-    lastDown = e.timeStamp;
     touched();
   });
   canvas.addEventListener('pointermove', (e) => {
     const p = pointers.get(e.pointerId);
     if (!p) return;
     if (pointers.size === 1) {
-      cam.yaw -= (e.clientX - p.x) * 0.006;
-      cam.pitch += (e.clientY - p.y) * 0.006;
+      const dx = e.clientX - p.x;
+      const dy = e.clientY - p.y;
+      // on a tall screen the picture is turned a quarter (see viewProj), so
+      // the drag directions turn with it
+      const tall = canvas.clientHeight > canvas.clientWidth;
+      cam.yaw -= (tall ? dy : dx) * 0.006;
+      cam.pitch += (tall ? -dx : dy) * 0.006;
       cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch));
     }
     p.x = e.clientX;
@@ -77,7 +61,6 @@ export const makeCamera = (canvas) => {
     if (pointers.size === 2) {
       const s = pinch();
       cam.dist *= spread / s;
-      cam.auto = false;
       spread = s;
     }
   });
@@ -89,33 +72,19 @@ export const makeCamera = (canvas) => {
     (e) => {
       e.preventDefault();
       cam.dist *= Math.exp(e.deltaY * 0.001);
-      cam.auto = false;
       touched();
     },
     {passive: false},
   );
 
-  cam.frame = (radius) => {
-    // a fifth to spare, since the smoothed camera lags things spreading out
-    measured = Math.log((1.2 * radius) / Math.sin(HALF_FOV));
+  // stand back far enough that a sphere of this radius around the center
+  // fits in the shorter side of the screen
+  cam.fit = (radius) => {
+    cam.dist = radius / Math.sin(HALF_FOV);
   };
 
   cam.update = (seconds) => {
     if (!pointers.size) cam.yaw += cam.spin * seconds;
-    goal += (measured - goal) * (1 - Math.exp(-seconds / SMOOTHING));
-    if (cam.auto) {
-      // x'' = w²(goal - x) - 2w x', stepped implicitly so it's smooth and
-      // stable at any frame rate
-      const x = Math.log(cam.dist);
-      const w = STIFFNESS;
-      const dt = seconds;
-      zoomSpeed =
-        (zoomSpeed + w * w * (goal - x) * dt) /
-        (1 + 2 * w * dt + w * w * dt * dt);
-      cam.dist = Math.exp(x + zoomSpeed * seconds);
-    } else {
-      zoomSpeed = 0;
-    }
     cam.dist = Math.max(2, Math.min(400, cam.dist));
   };
 
@@ -127,8 +96,12 @@ export const makeCamera = (canvas) => {
       dist * Math.sin(pitch),
     ];
     const z = normalize(eye);
-    const x = normalize(cross([0, 0, 1], z));
-    const y = cross(z, x);
+    let x = normalize(cross([0, 0, 1], z));
+    let y = cross(z, x);
+    // views are set up for a wide screen, with the action spread side to
+    // side; on a tall one the picture is turned a quarter so it runs along
+    // the long side instead
+    if (aspect < 1) [x, y] = [y, x.map((v) => -v)];
     // prettier-ignore
     const view = new Float32Array([
       x[0], y[0], z[0], 0,

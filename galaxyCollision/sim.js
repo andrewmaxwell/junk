@@ -77,46 +77,7 @@ export const makeSim = (device) => {
 
   const sim = {count: 0, pos: null, vel: null, colors: null, bindGroup: null};
 
-  // a few thousand stars copied back to the CPU now and then, for the camera
-  // to frame them. Each galaxy's stars are made in random order, so a run of
-  // them from the start of its range is a fair sample.
-  const SAMPLE = 4096;
-  const staging = device.createBuffer({
-    size: SAMPLE * 16,
-    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-  });
-  let ranges = [];
-  let reading = false;
-
-  sim.sample = async () => {
-    if (reading || !sim.pos) return null;
-    reading = true;
-    const encoder = device.createCommandEncoder();
-    let at = 0;
-    for (const [start, n] of ranges) {
-      const take = Math.floor((SAMPLE * n) / sim.count);
-      encoder.copyBufferToBuffer(
-        sim.pos,
-        start * 16,
-        staging,
-        at * 16,
-        take * 16,
-      );
-      at += take;
-    }
-    device.queue.submit([encoder.finish()]);
-    try {
-      await staging.mapAsync(GPUMapMode.READ, 0, at * 16);
-      return new Float32Array(staging.getMappedRange(0, at * 16).slice(0));
-    } finally {
-      staging.unmap();
-      reading = false;
-    }
-  };
-
-  // ranges: [first star, count] for each galaxy
-  sim.setStars = (pos, vel, colors, galaxyRanges) => {
-    ranges = galaxyRanges;
+  sim.setStars = (pos, vel, colors) => {
     for (const b of [sim.pos, sim.vel, sim.colors]) b?.destroy();
     const make = (data, usage) => {
       const buf = device.createBuffer({
@@ -127,7 +88,7 @@ export const makeSim = (device) => {
       return buf;
     };
     sim.count = colors.length;
-    sim.pos = make(pos, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    sim.pos = make(pos, GPUBufferUsage.STORAGE);
     sim.vel = make(vel, GPUBufferUsage.STORAGE);
     sim.colors = make(colors, GPUBufferUsage.STORAGE);
     sim.bindGroup = device.createBindGroup({

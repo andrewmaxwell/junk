@@ -4,13 +4,18 @@ close they'd pass if they were points (pericenter, in units of 3 kpc, about
 one disk scale length), and each disk's tilt against the orbit in Toomre &
 Toomre's (inc, omega) angles (see orient in galaxies.js).
 
-`view` is where the camera starts looking from. Captions say what each is and isn't; only the Antennae's angles come from a
+`view` is where the camera looks from, and `reach` how far from the center it
+takes in (units of 3 kpc); the camera stays put, so it's chosen to keep the
+first pass, the swing out and the merger in view. Without one, it's
+6 + 2 × pericenter. Captions say what each is and isn't; only the Antennae's angles come from a
 published model.
 */
 export const presets = {
   antennae: {
     name: 'The Antennae',
-    view: {yaw: -1.2, pitch: 1.0},
+    // turned so the galaxies swing apart across the wider side of the screen
+    view: {yaw: 0.37, pitch: 1.0},
+    reach: 12,
     massB: 1,
     typeB: 'spiral',
     pericenter: 2.5,
@@ -49,7 +54,8 @@ export const presets = {
   },
   retrograde: {
     name: 'Prograde vs retrograde',
-    view: {yaw: -1.57, pitch: 1.3},
+    view: {yaw: 0, pitch: 1.3},
+    reach: 15,
     massB: 1,
     typeB: 'spiral',
     pericenter: 3,
