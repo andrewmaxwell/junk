@@ -1,4 +1,4 @@
-#4.0# "2026_12_06" "" %000000000 1                                                                                                
+#4.0# "2026_12_13" "" %000000000 1                                                                                                
 /config/chlink OFF OFF OFF OFF OFF OFF OFF OFF OFF ON ON OFF OFF OFF OFF OFF
 /config/auxlink ON ON ON ON
 /config/fxlink ON ON ON ON
@@ -2009,7 +2009,7 @@
 /headamp/027 -12.0 OFF
 /headamp/028 -12.0 OFF
 /headamp/029 -12.0 OFF
-/headamp/030 +40.0 ON
+/headamp/030 +35.0 ON
 /headamp/031 +34.0 OFF
 /headamp/032 +0.0 OFF
 /headamp/033 +0.0 OFF
