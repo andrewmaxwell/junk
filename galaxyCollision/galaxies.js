@@ -76,8 +76,6 @@ export const makeGalaxy = ({
 
 // mass inside radius r of a Plummer sphere of mass m and radius a
 const plummerMass = (m, a, r) => (m * r ** 3) / (r * r + a * a) ** 1.5;
-const plummerDensity = (m, a, r) =>
-  ((3 * m) / (4 * Math.PI * a ** 3)) * (1 + (r * r) / (a * a)) ** -2.5;
 const haloCut = (g) => HALO_CUT * g.haloA;
 
 /*
@@ -91,13 +89,14 @@ with the speeds that balance that softened pull, which `g.softening` holds
 export const SOFTENING = 0.42;
 
 // the galaxy's mass inside radius r, counting the disk as if it were round,
-// as far as its softened pull goes (pull = this / r²)
-export const enclosedMass = (g, r) => {
+// as far as its softened pull goes (pull = this / r²); `cut` false carries
+// the halo on past where its particles stop
+export const enclosedMass = (g, r, cut = true) => {
   const e2 = (g.softening ?? SOFTENING) ** 2;
   const soft = (a) => Math.sqrt(a * a + e2);
   const haloAll = g.haloM / plummerMass(1, g.haloA, haloCut(g));
   return (
-    plummerMass(haloAll, soft(g.haloA), Math.min(r, haloCut(g))) +
+    plummerMass(haloAll, soft(g.haloA), cut ? Math.min(r, haloCut(g)) : r) +
     plummerMass(g.bulgeM, soft(g.bulgeA), r) +
     (g.diskM * (1 - (1 + r / g.size) * Math.exp(-r / g.size)) * r ** 3) /
       (r * r + e2) ** 1.5
@@ -107,24 +106,168 @@ export const enclosedMass = (g, r) => {
 export const circularSpeed = (g, r) => Math.sqrt(enclosedMass(g, r) / r);
 
 /*
-A round component's velocity dispersion squared at each radius, from the
-Jeans equation for isotropic orbits in the galaxy's whole mass:
-σ²(r) = 1/ρ ∫_r^∞ ρ M(r') / r'² dr'. Worked out once on a log grid.
+Speeds for a round component (a Plummer sphere of radius a: bulge or halo)
+from its exact distribution function, by Eddington's formula, in the
+galaxy's whole softened pull taken as round:
+f(E) ∝ d/dE ∫₀^E (dρ/dΨ) dΨ / √(E − Ψ), with Ψ = −Φ and E = Ψ − v²/2.
+Returns a function giving a random speed at radius r.
+
+Drawing each speed from a Gaussian with the Jeans equation's spread instead
+(the usual shortcut) put too many slow particles in the middle: a lone
+halo's inner tenth of its mass shrank 14% in 60 Myr, and the disk's stars,
+all pulled in together, swung in and out in step and made rings.
+
+The halo's particles stop at its cut, but its speeds are worked out as if
+it went on: cutting off the outside only shifts the potential inside by a
+constant, so orbits inside are the same; those that would reach past the
+cut just leave.
 */
-const jeans = (g, m, a, rmax) => {
-  const K = 300;
+const eddington = (g, a) => {
+  const K = 400;
   const r0 = 1e-3 * a;
-  const at = (k) => r0 * (rmax / r0) ** (k / (K - 1));
-  const table = new Float64Array(K);
-  const f = (r) => (plummerDensity(m, a, r) * enclosedMass(g, r)) / (r * r);
-  let integral = 0;
-  for (let k = K - 1; k > 0; k--) {
-    integral += 0.5 * (f(at(k)) + f(at(k - 1))) * (at(k) - at(k - 1));
-    table[k - 1] = integral / plummerDensity(m, a, at(k - 1));
+  const r1 = 1e3 * a;
+  const rs = Array.from({length: K}, (_, k) => r0 * (r1 / r0) ** (k / (K - 1)));
+  const pull = rs.map((r) => enclosedMass(g, r, false) / (r * r));
+  // Ψ at each radius, falling outward; past r1 all the mass is a point
+  const psi = new Float64Array(K);
+  psi[K - 1] = pull[K - 1] * r1;
+  for (let k = K - 2; k >= 0; k--) {
+    psi[k] = psi[k + 1] + 0.5 * (pull[k] + pull[k + 1]) * (rs[k + 1] - rs[k]);
   }
-  const scale = (K - 1) / Math.log(rmax / r0);
-  return (r) =>
-    table[Math.min(K - 1, Math.max(0, Math.round(Math.log(r / r0) * scale)))];
+  // dρ/dΨ = (dρ/dr) / (dΨ/dr), for a Plummer density (its scale cancels)
+  const slope = rs.map((r, k) => {
+    const q = 1 + (r * r) / (a * a);
+    return (5 * r * q ** -3.5) / (a * a * pull[k]);
+  });
+  // linear interpolation of a table over Ψ (which falls with k)
+  const at = (table, P) => {
+    if (P >= psi[0]) return table[0];
+    if (P <= psi[K - 1]) return 0;
+    let lo = 0;
+    let hi = K - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (psi[mid] > P) lo = mid;
+      else hi = mid;
+    }
+    const t = (psi[lo] - P) / (psi[lo] - psi[hi]);
+    return table[lo] + (table[hi] - table[lo]) * t;
+  };
+  // the integral, with Ψ = E − u² to take out the singularity
+  const U = 256;
+  const integral = Array.from(psi, (E) => {
+    const top = Math.sqrt(E);
+    let sum = 0;
+    for (let j = 0; j < U; j++) {
+      const u = ((j + 0.5) / U) * top;
+      sum += 2 * at(slope, E - u * u);
+    }
+    return (sum * top) / U;
+  });
+  const f = Array.from(psi, (_, k) => {
+    const lo = Math.min(k + 1, K - 1);
+    const hi = Math.max(k - 1, 0);
+    return Math.max(0, (integral[hi] - integral[lo]) / (psi[hi] - psi[lo]));
+  });
+  // at every other radius, the cumulative distribution of q = v / v_escape:
+  // p(q) ∝ q² f(Ψ (1 − q²))
+  const Q = 128;
+  const cdfs = [];
+  for (let k = 0; k < K; k += 2) {
+    const cdf = new Float64Array(Q + 1);
+    for (let j = 1; j <= Q; j++) {
+      const q = (j - 0.5) / Q;
+      cdf[j] = cdf[j - 1] + q * q * at(f, psi[k] * (1 - q * q));
+    }
+    cdfs.push(cdf.map((c) => c / cdf[Q]));
+  }
+  const scale = (K - 1) / Math.log(r1 / r0);
+  return (r) => {
+    const x = Math.max(0, Math.min(K - 1, Math.log(r / r0) * scale));
+    const cdf = cdfs[Math.round(x / 2)];
+    const u = random();
+    let j = 1;
+    while (cdf[j] < u) j++;
+    const q = (j - 1 + (u - cdf[j - 1]) / (cdf[j] - cdf[j - 1] || 1)) / Q;
+    const k = Math.floor(x);
+    const P = psi[k] + (psi[Math.min(K - 1, k + 1)] - psi[k]) * (x - k);
+    return q * Math.sqrt(2 * P);
+  };
+};
+
+/*
+Disk orbits matched to the grid's real pull. The disk's speeds above
+balance a modeled pull that counts the disk as a round ball of its mass and
+the grid's smoothing as Plummer softening. But a flat disk pulls harder in
+its own plane: on the 256³ grid, 3–4% harder from 0.6 to 4 units. Started 2%
+too slow, a lone disk's stars all fell in a little, together, and swung back
+out in step, in rings. So once the particles are on the GPU, the pull on
+each is measured (sim.pullNow) and averaged around each disk by radius, and
+each disk particle's speed around the middle is scaled by
+√(measured pull / modeled pull) at its radius. Scaling bulge and halo
+speeds the same way made no difference. `acc` and `vel` are all the
+particles' (vec4s), `colors` their packed kinds; changes `vel` in place.
+*/
+export const balance = (gals, layouts, starts, pos, vel, acc, colors) => {
+  gals.forEach((g, gi) => {
+    const L = layouts[gi];
+    if (!g.diskM || !L.disk) return;
+    const n = g.normal;
+    // the disk's stars that have been born, and its clouds
+    const disk = [];
+    const first = starts[gi] + L.bulge;
+    for (let i = first; i < first + L.disk; i++) {
+      const kind = colors[i] >>> 24;
+      if (kind !== KIND.unbornYoung && kind !== KIND.unbornNebula) disk.push(i);
+    }
+    const firstCloud = first + L.disk + L.dark;
+    for (let i = firstCloud; i < firstCloud + L.clouds; i++) disk.push(i);
+    // a particle's radius in the disk's plane, height, and directions out
+    // from the middle and around it
+    const frame = (i) => {
+      const d = [0, 1, 2].map((k) => pos[i * 4 + k] - g.pos[k]);
+      const z = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+      const p = d.map((v, k) => v - z * n[k]);
+      const R = Math.hypot(...p);
+      const out = p.map((v) => v / R);
+      return {R, z, out, around: cross(n, out)};
+    };
+    // the measured pull toward the middle near the plane, by radius
+    const BINS = 48;
+    const width = (8 * g.size) / BINS;
+    const sum = new Float64Array(BINS);
+    const count = new Float64Array(BINS);
+    const radius = new Float64Array(BINS);
+    for (const i of disk) {
+      const {R, z, out} = frame(i);
+      const b = Math.floor(R / width);
+      if (b >= BINS || Math.abs(z) > 0.2 * g.size) continue;
+      for (let d = 0; d < 3; d++) sum[b] -= acc[i * 4 + d] * out[d];
+      radius[b] += R;
+      count[b]++;
+    }
+    const scale = Array.from(sum, (v, b) => {
+      if (count[b] < 100) return NaN;
+      const R = radius[b] / count[b];
+      return Math.sqrt(Math.max(0, v / count[b]) * R) / circularSpeed(g, R);
+    });
+    // bins without enough particles take their nearest good one's
+    let near = scale.find((v) => !Number.isNaN(v)) ?? 1;
+    for (let b = 0; b < BINS; b++) {
+      if (Number.isNaN(scale[b])) scale[b] = near;
+      else near = scale[b];
+    }
+    for (const i of disk) {
+      const {R, around} = frame(i);
+      const x = Math.min(BINS - 1, Math.max(0, R / width - 0.5));
+      const b = Math.floor(x);
+      const k =
+        scale[b] + (scale[Math.min(BINS - 1, b + 1)] - scale[b]) * (x - b);
+      let vt = 0;
+      for (let d = 0; d < 3; d++) vt += (vel[i * 4 + d] - g.vel[d]) * around[d];
+      for (let d = 0; d < 3; d++) vel[i * 4 + d] += (k - 1) * vt * around[d];
+    }
+  });
 };
 
 /*
@@ -319,20 +462,21 @@ export const makeParticles = (g, stars, start = 0) => {
     i++;
   };
 
-  // round components: random directions, isotropic Gaussian velocities
+  // round components: random directions, speeds from the exact distribution
   const sphere = (count, m, a, rmax, color, visible) => {
-    const sigma2 = jeans(g, m, a, rmax);
+    const speed = eddington(g, a);
     for (let k = 0; k < count; k++) {
       const r = plummerRadius(a, rmax);
       const [dx, dy, dz] = direction();
-      const sd = Math.sqrt(sigma2(r));
+      const v = speed(r);
+      const [ux, uy, uz] = direction();
       put(
         dx * r,
         dy * r,
         dz * r,
-        sd * gauss(),
-        sd * gauss(),
-        sd * gauss(),
+        v * ux,
+        v * uy,
+        v * uz,
         visible ? brightness() : 0,
         color,
         m / count,
@@ -477,6 +621,29 @@ export const makeParticles = (g, stars, start = 0) => {
       pack([0, 0, 0], gas ? KIND.cloud : KIND.spent),
       gas ? cloudMass : 0,
     );
+  }
+
+  // Random speeds don't quite cancel: a million halo particles left the
+  // galaxy drifting 0.08 units per Gyr. So its momentum is made exactly
+  // g.vel's, and its middle of mass exactly g.pos. (Stars not born yet are
+  // placed relative to their clouds, so they're left alone.)
+  const drift = [0, 0, 0, 0, 0, 0];
+  let total = 0;
+  for (let k = 0; k < L.total; k++) {
+    if (!mass[k]) continue;
+    for (let d = 0; d < 3; d++) {
+      drift[d] += mass[k] * (pos[k * 4 + d] - g.pos[d]);
+      drift[d + 3] += mass[k] * (vel[k * 4 + d] - g.vel[d]);
+    }
+    total += mass[k];
+  }
+  for (let k = 0; k < L.total; k++) {
+    const kind = colors[k] >>> 24;
+    if (kind === KIND.unbornYoung || kind === KIND.unbornNebula) continue;
+    for (let d = 0; d < 3; d++) {
+      pos[k * 4 + d] -= drift[d] / total;
+      vel[k * 4 + d] -= drift[d + 3] / total;
+    }
   }
   return {pos, vel, colors, mass};
 };

@@ -30,7 +30,7 @@ await page.evaluate(async () => {
     G,
     steps: 0,
     dt: DT,
-    load(gals, stars) {
+    async load(gals, stars) {
       for (const g of gals) g.softening = app.sim.softening;
       const M = gals.reduce((s, g) => s + g.mass, 0);
       const counts = gals.map((g) => Math.round((stars * g.mass) / M));
@@ -58,6 +58,9 @@ await page.evaluate(async () => {
         mass,
         layouts.map((l, i) => [starts[i], l.bulge]),
       );
+      const now = await app.sim.pullNow();
+      G.balance(gals, layouts, starts, pos, now.vel, now.acc, colors);
+      app.sim.setVelocities(now.vel);
       t = 0;
       return {layouts, starts, colors};
     },
@@ -143,20 +146,25 @@ if (want(1)) {
 if (want(2)) {
   const r = await page.evaluate(async () => {
     const {G, load, advance} = window.check;
-    const {layouts, colors} = load([G.makeGalaxy({mass: 1})], 1000000);
+    const {layouts, colors} = await load([G.makeGalaxy({mass: 1})], 1000000);
     const {bulge, disk} = layouts[0];
     const shape = async () => {
       const pos = await window.galaxyCollision.sim.read();
       const zs = [];
       const rs = [];
+      // stars in rings 0.25 units wide, from 0.5 to 4 units out
+      const rings = new Array(14).fill(0);
       for (let i = bulge; i < bulge + disk; i++) {
         // old stars only: young ones keep a birth time in w
         if (colors[i] >>> 24 !== 255) continue;
         zs.push(Math.abs(pos[i * 4 + 2]));
-        rs.push(Math.hypot(pos[i * 4], pos[i * 4 + 1]));
+        const r = Math.hypot(pos[i * 4], pos[i * 4 + 1]);
+        rs.push(r);
+        const b = Math.floor(r / 0.25) - 2;
+        if (b >= 0 && b < 14) rings[b]++;
       }
       const mid = (l) => l.sort((a, b) => a - b)[l.length >> 1];
-      return {z: mid(zs), r: mid(rs)};
+      return {z: mid(zs), r: mid(rs), rings};
     };
     const before = await shape();
     window.check.steps = 0;
@@ -169,6 +177,11 @@ if (want(2)) {
     const ms = (performance.now() - t0) / window.check.steps;
     return {before, after: await shape(), ms, history};
   });
+  // how far the disk's density has bunched into rings: rms change by ring
+  const ripple = Math.sqrt(
+    r.after.rings.reduce((s, n, b) => s + (n / r.before.rings[b] - 1) ** 2, 0) /
+      r.after.rings.length,
+  );
   const dz = r.after.z / r.before.z - 1;
   const dr = r.after.r / r.before.r - 1;
   console.log(`     ${r.ms.toFixed(1)} ms a step with 1M stars`);
@@ -183,6 +196,10 @@ if (want(2)) {
     Math.abs(dr) < 0.1,
     `disk half-light radius changes ${(100 * dr).toFixed(0)}%`,
   );
+  expect(
+    ripple < 0.1,
+    `no rings: density from 0.5 to 4 units changes ${(100 * ripple).toFixed(0)}% rms`,
+  );
 }
 
 // 3. The Antennae pass, fly apart, fall back and merge
@@ -194,7 +211,7 @@ if (want(3)) {
     const a = G.makeGalaxy({mass: 1});
     const b = G.makeGalaxy({mass: p.massB});
     G.encounter(a, b, p.pericenter, 16, p);
-    load([a, b], 1000000);
+    await load([a, b], 1000000);
     const out = [];
     for (let k = 0; k < 120; k++) {
       const myr = await advance(17.5);
@@ -231,7 +248,7 @@ if (want(4)) {
     const a = G.makeGalaxy({mass: 1});
     const b = G.makeGalaxy({mass: p.massB});
     G.encounter(a, b, p.pericenter, 16, p);
-    const {layouts, starts, colors} = load([a, b], 1000000);
+    const {layouts, starts, colors} = await load([a, b], 1000000);
     const {sim} = window.galaxyCollision;
     const r0 = await sim.read();
     const c0 = await window.check.cores();
@@ -274,7 +291,7 @@ if (want(5)) {
     const {sim} = window.galaxyCollision;
     const {presets} = await import('./presets.js');
     const measure = async (gals, myr) => {
-      const {layouts, starts} = load(gals, 500000);
+      const {layouts, starts} = await load(gals, 500000);
       const out = [];
       for (let t = 0; t <= myr; t += 50) {
         if (t) await advance(50);

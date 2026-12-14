@@ -691,6 +691,20 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
   };
 
   // `steps` steps of dt, starting at `time`
+  /*
+  The pull on every particle where it is now, worked out by a step of no
+  time, and the velocities as the GPU holds them. The next step still
+  starts fresh, now with this pull for its half kick.
+  */
+  sim.pullNow = async () => {
+    const encoder = device.createCommandEncoder();
+    sim.step(encoder, {steps: 1, dt: 0, time: 0});
+    device.queue.submit([encoder.finish()]);
+    fresh = true;
+    return {acc: await sim.read('acc'), vel: await sim.read('vel')};
+  };
+  sim.setVelocities = (vel) => device.queue.writeBuffer(sim.vel, 0, vel);
+
   sim.step = (encoder, {steps, dt, time}) => {
     writeParams(params, dt, 1, time);
     writeParams(firstParams, dt, 0.5, time);

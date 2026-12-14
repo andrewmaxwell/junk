@@ -7,6 +7,7 @@ import {
   makeGalaxy,
   random,
   seed,
+  balance,
 } from './galaxies.js';
 import {presets} from './presets.js';
 import {makeRenderer} from './render.js';
@@ -201,6 +202,8 @@ const particlesFor = (galaxy, stars, s, w, start) =>
 
 // the scene being made; one that's been overtaken by a newer click is dropped
 let making = 0;
+// true while a new scene's pull is being measured
+let settling = false;
 
 const restart = async ({view} = {}) => {
   const ticket = ++making;
@@ -256,6 +259,13 @@ const restart = async ({view} = {}) => {
     layouts.map((l, i) => [starts[i], l.bulge]),
   );
   galaxies = gals;
+  // disks' speeds matched to the grid's real pull, with time held still
+  settling = true;
+  const now = await sim.pullNow();
+  if (ticket !== making) return;
+  balance(gals, layouts, starts, pos, now.vel, now.acc, colors);
+  sim.setVelocities(now.vel);
+  settling = false;
   shown = count;
   time = 0;
   // start at this scene's pace, not eased from the last one's
@@ -493,7 +503,7 @@ const loop = () => {
   trackCores(now);
   const encoder = device.createCommandEncoder();
   // nothing to move until the first stars arrive from the workers
-  if (!params.paused && sim.pos) {
+  if (!params.paused && sim.pos && !settling) {
     owed += ((params.speed * pace(seconds)) / MYR_PER_TIME) * seconds;
     const steps = plan(now, interval, Math.floor(owed / DT));
     owed = Math.min(owed - steps * DT, DT);
