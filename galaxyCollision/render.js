@@ -13,21 +13,96 @@ Tone mapping compresses brightness but keeps each pixel's hue, only fading
 toward white where a color can't get any brighter, so yellow cores and blue
 outer disks keep their color instead of all washing out to gray.
 
+Dust dims and reddens the light behind it. The dust is the simulation's gas
+(sim.js): each frame every gas cloud is drawn as a small soft disk into a
+dust map, adding up, at each pixel, the optical depth and where along the
+line of sight the dust is (its mean depth and spread). Each star then looks
+up its pixel and is dimmed by the share of that dust in front of it. So an
+edge-on disk shows a dark lane in front of its bulge's far side, while stars
+in front of the lane shine through. Its opacity is the Milky Way's: an
+optical depth of 1 (visible light) per 22 suns of gas per square parsec
+(1.9×10²¹ hydrogen atoms per cm² per magnitude, Bohlin et al. 1978), and blue
+light is dimmed 1.3 times as much as green, red 0.75 times (Cardelli et al.
+1989), so dusty light turns brown.
+
 Far behind everything is a fixed sky of faint foreground stars, at infinity, so
 they turn with the view but never move or get closer.
 */
 
 import {KIND, MYR_PER_TIME} from './galaxies.js';
 
-const starCode = /* wgsl */ `
+// optical depth per unit of gas surface density (2×10¹¹ suns per (3 kpc)²)
+const DUST = 1000;
+// how wide a gas cloud's dust is drawn, in world units (150 pc)
+const DUST_SIZE = 0.05;
+
+const viewCode = /* wgsl */ `
 struct View {
   viewProj: mat4x4f,
   brightness: f32,
   refDist: f32,
   // galaxy time, in its own units
   time: f32,
+  // clip x and y per world unit at depth 1
+  focal: vec2f,
+  // the image's size
+  pixels: vec2f,
+  // the depth of the middle of the box, which dust depths are counted from
+  origin: f32,
+}
+@group(0) @binding(0) var<uniform> view: View;
+`;
+
+// gas clouds as soft disks of dust, adding up optical depth τ, τ × depth and
+// τ × depth²
+const dustCode = /* wgsl */ `${viewCode}
+@group(0) @binding(1) var<storage, read> pos: array<vec4f>;
+@group(0) @binding(2) var<storage, read> colors: array<u32>;
+@group(0) @binding(3) var<storage, read> acc: array<vec4f>;
+
+struct Blob {
+  @builtin(position) position: vec4f,
+  @location(0) q: vec2f,
+  @location(1) @interpolate(flat) tau: f32,
+  @location(2) @interpolate(flat) depth: f32,
 }
 
+const CORNERS = array<vec2f, 6>(
+  vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1),
+  vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1),
+);
+
+@vertex
+fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Blob {
+  var out: Blob;
+  out.position = vec4f(2, 2, 2, 1);
+  // clouds that have turned into stars have no gas left
+  if (colors[i] >> 24u != ${KIND.cloud}u) { return out; }
+  let clip = view.viewProj * vec4f(pos[i].xyz, 1);
+  if (clip.w < 0.05) { return out; }
+  // at least 1.5 pixels across, so it can't fall between pixels
+  let pixel = 2.0 * clip.w / (view.focal.y * view.pixels.y);
+  let h = max(${DUST_SIZE}, 1.5 * pixel);
+  let q = CORNERS[v];
+  out.position = clip + vec4f(q * h * view.focal, 0, 0);
+  out.q = q;
+  // the cloud's mass (in acc.w) spread over the disk as (1 - r²)², whose
+  // area is πh²/3
+  out.tau = ${DUST}.0 * acc[i].w * 3.0 / (3.14159265 * h * h);
+  out.depth = clip.w - view.origin;
+  return out;
+}
+
+@fragment
+fn fs(in: Blob) -> @location(0) vec4f {
+  let r2 = dot(in.q, in.q);
+  if (r2 >= 1.0) { discard; }
+  let tau = in.tau * (1.0 - r2) * (1.0 - r2);
+  return vec4f(tau, tau * in.depth, tau * in.depth * in.depth, 0);
+}
+`;
+
+const starCode = /* wgsl */ `${viewCode}
 const MYR_PER_TIME = ${MYR_PER_TIME};
 
 // the color of a cluster of stars all born together, by log10 of its age in
@@ -68,9 +143,27 @@ const NEBULA_LIGHT = 250.0;
 const NEBULA_LIFE = 12.0;
 const NEBULA = vec3f(1.0, 0.25, 0.5);
 
-@group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> pos: array<vec4f>;
 @group(0) @binding(2) var<storage, read> colors: array<u32>;
+@group(0) @binding(3) var dust: texture_2d<f32>;
+
+// how much of the light from this depth gets through the dust at this
+// point of the screen, by color
+fn throughDust(clip: vec4f) -> vec3f {
+  let ndc = clip.xy / clip.w;
+  let at = vec2i((vec2f(ndc.x, -ndc.y) * 0.5 + 0.5) * view.pixels);
+  if (any(at < vec2i(0)) || any(at >= vec2i(view.pixels))) { return vec3f(1); }
+  let d = textureLoad(dust, at, 0).xyz;
+  if (d.x < 1e-4) { return vec3f(1); }
+  // in 16-bit floats the sums can overflow: then take the dust to be
+  // spread far along the line of sight, half of it in front
+  let mean = select(0.0, d.y / d.x, abs(d.y / d.x) < 1e4);
+  let spread = select(1e4, sqrt(max(d.z / d.x - mean * mean, ${DUST_SIZE ** 2})), d.z < 6e4);
+  // the share of the dust in front of this star, a smooth step through the
+  // dust's spread
+  let front = 1.0 / (1.0 + exp(-1.7 * (clip.w - view.origin - mean) / spread));
+  return exp(-d.x * front * vec3f(0.75, 1.0, 1.3));
+}
 
 struct Dot {
   @builtin(position) position: vec4f,
@@ -94,18 +187,22 @@ fn vs(@builtin(vertex_index) i: u32) -> Dot {
   }
   out.position = vec4f(clip.xy, 0, clip.w);
   let falloff = view.refDist / clip.w;
+  if (sky) {
+    out.color = unpack4x8unorm(packed).rgb * -star.w;
+    return out;
+  }
+  let through = throughDust(clip);
   if (kind == ${KIND.old}u) {
-    let light = select(star.w * view.brightness * falloff * falloff, -star.w, sky);
-    out.color = unpack4x8unorm(packed).rgb * light;
+    out.color = unpack4x8unorm(packed).rgb * star.w * view.brightness * falloff * falloff * through;
     return out;
   }
   // young stars keep their birth time in w and their brightness in the low bits
   let age = (view.time - star.w) * MYR_PER_TIME;
   let own = f32(packed & 0xffffu) / 4096.0 * view.brightness * falloff * falloff;
   if (kind == ${KIND.young}u) {
-    out.color = clusterColor(age) * clusterFade(age) * YOUNG_LIGHT * own;
+    out.color = clusterColor(age) * clusterFade(age) * YOUNG_LIGHT * own * through;
   } else if (kind == ${KIND.nebula}u && age < NEBULA_LIFE) {
-    out.color = NEBULA * (1.0 - age / NEBULA_LIFE) * NEBULA_LIGHT * own;
+    out.color = NEBULA * (1.0 - age / NEBULA_LIFE) * NEBULA_LIGHT * own * through;
   } else {
     // not born yet, or a nebula that has faded
     out.position = vec4f(2, 2, 2, 1);
@@ -248,6 +345,22 @@ export const makeRenderer = (device, context, format) => {
     primitive: {topology: 'point-list'},
   });
 
+  // 32-bit floats where they can be added up, as dust deep in an edge-on
+  // disk times its depth squared can pass a 16-bit float's 65504
+  const dustFormat = device.features.has('float32-blendable')
+    ? 'rgba32float'
+    : 'rgba16float';
+  const dustModule = device.createShaderModule({code: dustCode});
+  const dustPipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: {module: dustModule, entryPoint: 'vs'},
+    fragment: {
+      module: dustModule,
+      entryPoint: 'fs',
+      targets: [{format: dustFormat, blend: add}],
+    },
+  });
+
   const skyPipeline = device.createRenderPipeline({
     layout: 'auto',
     vertex: {module: starModule, entryPoint: 'vs'},
@@ -286,7 +399,7 @@ export const makeRenderer = (device, context, format) => {
       size,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-  const viewBuf = uniform(80);
+  const viewBuf = uniform(112);
   const toneBuf = uniform(32);
   const histogram = device.createBuffer({
     size: BINS * 4,
@@ -390,21 +503,15 @@ export const makeRenderer = (device, context, format) => {
     device.queue.writeBuffer(buf, 0, data);
     return buf;
   };
-  const skyGroup = device.createBindGroup({
-    layout: skyPipeline.getBindGroupLayout(0),
-    entries: [
-      {binding: 0, resource: {buffer: viewBuf}},
-      {binding: 1, resource: {buffer: skyBuffer(skyPos)}},
-      {binding: 2, resource: {buffer: skyBuffer(skyColors)}},
-    ],
-  });
+  const skyBuffers = [viewBuf, skyBuffer(skyPos), skyBuffer(skyColors)];
 
-  let hdr, glowA, glowB, blurGroups, toneGroup;
-  let starGroup, starGroupFor;
+  let hdr, glowA, glowB, dust, blurGroups, toneGroup, skyGroup;
+  let starGroup, dustGroup, groupsFor;
 
   const resize = (width, height) => {
     sampled = Math.ceil(width / 4) * Math.ceil(height / 4);
-    for (const t of [hdr, glowA, glowB]) t?.destroy();
+    for (const t of [hdr, glowA, glowB, dust]) t?.destroy();
+    groupsFor = null;
     const tex = (w, h) =>
       device.createTexture({
         size: [Math.max(1, w), Math.max(1, h)],
@@ -413,6 +520,20 @@ export const makeRenderer = (device, context, format) => {
           GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
     hdr = tex(width, height);
+    dust = device.createTexture({
+      size: [Math.max(1, width), Math.max(1, height)],
+      format: dustFormat,
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    // sky stars go through the same shader, though dust doesn't touch them
+    skyGroup = device.createBindGroup({
+      layout: skyPipeline.getBindGroupLayout(0),
+      entries: [
+        ...skyBuffers.map((buffer, binding) => ({binding, resource: {buffer}})),
+        {binding: 3, resource: dust.createView()},
+      ],
+    });
     const gw = Math.ceil(width / 2);
     const gh = Math.ceil(height / 2);
     glowA = tex(gw, gh);
@@ -463,20 +584,40 @@ export const makeRenderer = (device, context, format) => {
   };
 
   const draw = (encoder, sim, v) => {
-    if (sim.pos && starGroupFor !== sim.pos) {
-      starGroupFor = sim.pos;
+    if (sim.pos && groupsFor !== sim.pos) {
+      groupsFor = sim.pos;
+      const buffers = [viewBuf, sim.pos, sim.colors];
       starGroup = device.createBindGroup({
         layout: starPipeline.getBindGroupLayout(0),
         entries: [
-          {binding: 0, resource: {buffer: viewBuf}},
-          {binding: 1, resource: {buffer: sim.pos}},
-          {binding: 2, resource: {buffer: sim.colors}},
+          ...buffers.map((buffer, binding) => ({binding, resource: {buffer}})),
+          {binding: 3, resource: dust.createView()},
         ],
       });
+      dustGroup = device.createBindGroup({
+        layout: dustPipeline.getBindGroupLayout(0),
+        entries: [...buffers, sim.acc].map((buffer, binding) => ({
+          binding,
+          resource: {buffer},
+        })),
+      });
     }
-    const viewData = new Float32Array(20);
-    viewData.set(v.viewProj, 0);
+    const m = v.viewProj;
+    const viewData = new Float32Array(28);
+    viewData.set(m, 0);
     viewData.set([v.brightness, v.refDist, v.time], 16);
+    // the view's rows are unit vectors, so the projection's scales are the
+    // lengths of the first two rows; the origin's depth is its clip w
+    viewData.set(
+      [
+        Math.hypot(m[0], m[4], m[8]),
+        Math.hypot(m[1], m[5], m[9]),
+        hdr.width,
+        hdr.height,
+        m[15],
+      ],
+      20,
+    );
     device.queue.writeBuffer(viewBuf, 0, viewData);
     const now = performance.now();
     ease(Math.min(0.1, (now - (exposure.last || now)) / 1000));
@@ -503,6 +644,12 @@ export const makeRenderer = (device, context, format) => {
       ]),
     );
     exposure.last = now;
+
+    const dusty = pass(encoder, dust, dustPipeline, sim.pos && dustGroup, true);
+    for (const [first, count] of sim.pos && v.dust ? sim.clouds : []) {
+      dusty.draw(6, count, 0, first);
+    }
+    dusty.end();
 
     const stars = pass(encoder, hdr, starPipeline, sim.pos && starGroup, true);
     if (sim.pos) stars.draw(sim.count);

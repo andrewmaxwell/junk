@@ -432,7 +432,7 @@ export const makeSim = (device) => {
     Math.ceil(gridWorkgroups / 65535),
   ];
 
-  const sim = {count: 0, pos: null, vel: null, colors: null};
+  const sim = {count: 0, pos: null, vel: null, colors: null, clouds: []};
   let groups = {};
   let owned = [];
   let totalMass = 0;
@@ -496,6 +496,15 @@ export const makeSim = (device) => {
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
     owned = [sim.pos, sim.vel, sim.colors, sim.acc, readback];
+    // runs of clouds [first, count], gas or spent, for drawing dust
+    sim.clouds = [];
+    for (let i = 0; i < sim.count; i++) {
+      const kind = colors[i] >>> 24;
+      if (kind !== KIND.cloud && kind !== KIND.spent) continue;
+      const last = sim.clouds.at(-1);
+      if (last && last[0] + last[1] === i) last[1]++;
+      else sim.clouds.push([i, 1]);
+    }
     reading = false;
     groups = {
       birth: group(pipes.birth, [

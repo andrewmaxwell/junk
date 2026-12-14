@@ -30,6 +30,10 @@ if (!adapter) {
   );
 }
 const device = await adapter.requestDevice({
+  // adding up dust in 32-bit floats, where the GPU can (render.js)
+  requiredFeatures: adapter.features.has('float32-blendable')
+    ? ['float32-blendable']
+    : [],
   requiredLimits: {
     maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
     maxBufferSize: adapter.limits.maxBufferSize,
@@ -87,6 +91,8 @@ const params = {
   // slow down close passes, speed through the long quiet stretches
   pacing: true,
   bloom: 0.4,
+  // gas dims and reddens the light behind it
+  dust: true,
 };
 
 let galaxies = [];
@@ -341,6 +347,7 @@ style
   .onChange(restart);
 style.add(params, 'brightness', 0.1, 5);
 style.add(params, 'bloom', 0, 2);
+style.add(params, 'dust');
 style.add(cam, 'spin', -0.3, 0.3, 0.01).name('camera spin');
 style.close();
 if (narrow()) gui.close();
@@ -482,6 +489,7 @@ const loop = () => {
     refDist: 40,
     time,
     bloom: params.bloom,
+    dust: params.dust,
   });
   device.queue.submit([encoder.finish()]);
   renderer.submitted();
