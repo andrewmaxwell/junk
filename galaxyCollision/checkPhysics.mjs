@@ -189,12 +189,12 @@ if (want(2)) {
     `     median |z| from ${r.before.z.toFixed(3)}: ${JSON.stringify(r.history)}`,
   );
   expect(
-    dz < 0.3,
+    Math.abs(dz) < 0.3,
     `disk thickness changes ${(100 * dz).toFixed(0)}% over 1 Gyr`,
   );
   expect(
     Math.abs(dr) < 0.1,
-    `disk half-light radius changes ${(100 * dr).toFixed(0)}%`,
+    `median old disk star radius changes ${(100 * dr).toFixed(0)}%`,
   );
   expect(
     ripple < 0.1,
@@ -291,7 +291,7 @@ if (want(5)) {
     const {sim} = window.galaxyCollision;
     const {presets} = await import('./presets.js');
     const measure = async (gals, myr) => {
-      const {layouts, starts} = await load(gals, 500000);
+      const {layouts, starts, colors: initial} = await load(gals, 500000);
       const out = [];
       for (let t = 0; t <= myr; t += 50) {
         if (t) await advance(50);
@@ -305,7 +305,7 @@ if (want(5)) {
           const first = starts[g] + l.total - l.clouds;
           for (let i = first; i < first + l.clouds; i++) {
             const kind = colors[i] >>> 24;
-            if (kind === G.KIND.spent && pos[i * 4 + 3] <= 0) continue;
+            if (initial[i] >>> 24 !== G.KIND.cloud) continue;
             clouds++;
             if (kind !== G.KIND.cloud) continue;
             gas++;
@@ -354,6 +354,307 @@ if (want(5)) {
   expect(
     burst > 2,
     `the Antennae form stars ${burst.toFixed(1)}× as fast at their peak`,
+  );
+}
+
+// 6. A batch should create exactly the same clusters as single steps.
+if (want(6)) {
+  const result = await page.evaluate(async () => {
+    const {sim, device} = window.galaxyCollision;
+    const {G, load, dt} = window.check;
+    const run = async (steps) => {
+      const {colors} = await load([G.makeGalaxy({})], 100000);
+      for (let i = 0; i < 16; i += steps) {
+        const encoder = device.createCommandEncoder();
+        sim.step(encoder, {steps, dt, time: i * dt});
+        device.queue.submit([encoder.finish()]);
+      }
+      const pos = await sim.read();
+      const after = await sim.read('colors');
+      const births = [];
+      colors.forEach((c, i) => {
+        if (
+          c >>> 24 === G.KIND.unbornYoung &&
+          after[i] >>> 24 === G.KIND.young
+        ) {
+          if ((c & 0xffffff) !== (after[i] & 0xffffff))
+            throw new Error('Birth changed stellar luminosity or metallicity');
+          births.push([i, ...pos.slice(i * 4, i * 4 + 4)]);
+        }
+      });
+      return births;
+    };
+    const single = await run(1);
+    const batch = await run(16);
+    return {
+      count: single.length,
+      times: new Set(single.map((b) => b[4])).size,
+      same:
+        single.length === batch.length &&
+        single.every((b, i) =>
+          b.every((x, j) => Math.abs(x - batch[i][j]) < 1e-5),
+        ),
+    };
+  });
+  expect(
+    result.times > 1 && result.same,
+    `same ${result.count} young stars at ${result.times} birth times in single and batched steps`,
+  );
+}
+
+// 7. Two sheets on the same sightline. Compare the real rendered pixel
+// with analytic attenuation through neither, one, or both sheets.
+if (want(7)) {
+  const results = await page.evaluate(async () => {
+    const {device} = window.galaxyCollision;
+    const {makeRenderer} = await import('./render.js');
+    const {KIND} = await import('./galaxies.js');
+    const size = 65;
+    const target = device.createTexture({
+      size: [size, size],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const renderer = makeRenderer(
+      device,
+      {getCurrentTexture: () => target},
+      target.format,
+    );
+    renderer.resize(size, size);
+    const storage = (data) => {
+      const buffer = device.createBuffer({
+        size: data.byteLength,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(buffer, 0, data);
+      return buffer;
+    };
+    // Center of a radius 0.05 cloud has tau = 3000 M / (pi r²).
+    const mass = (Math.PI * 0.05 ** 2) / 3000;
+    const pos = new Float32Array([0, 0, -2, 0, 0, 0, 2, 0, 0, 0, 0, 1]);
+    const sim = {
+      count: 3,
+      clouds: [[0, 2]],
+      pos: storage(pos),
+      colors: storage(
+        new Uint32Array([KIND.cloud << 24, KIND.cloud << 24, 0xffffffff]),
+      ),
+      acc: storage(
+        new Float32Array([
+          0,
+          0,
+          0,
+          mass * 0.5,
+          0,
+          0,
+          0,
+          mass * 1.5,
+          0,
+          0,
+          0,
+          0,
+        ]),
+      ),
+    };
+    const pixels = device.createBuffer({
+      size: 256,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const {populationTable, AGES, MAX_AGE, metalByte} = await import(
+      './populations.js'
+    );
+    const {MYR_PER_TIME} = await import('./galaxies.js');
+    const spectra = populationTable();
+    const out = [];
+    for (const [z, tau, dust = true, ageBin, row] of [
+      [-3, 0],
+      [-2, 0.25],
+      [0, 0.5],
+      [2, 1.25],
+      [3, 2],
+      [3, 0, false],
+      [0, 0.5, true, 0, 10],
+      [2, 1.25, true, 116, 0],
+      [-3, 0, true, 237, 12],
+    ]) {
+      const synthesis = ageBin !== undefined;
+      let source = [1, 1, 1];
+      let brightness = 0.16;
+      if (synthesis) {
+        const start = 4 * (row * AGES + ageBin);
+        source = Array.from(spectra.slice(start, start + 3));
+        // Normalize green for the same exposure across ages.
+        brightness /= source[1] * (0.2 / (0.8 * 0.85));
+        source = source.map((v) => v / source[1]);
+        pos[11] = -(MAX_AGE ** (ageBin / (AGES - 1))) / MYR_PER_TIME;
+        const packed =
+          (KIND.young << 24) | (metalByte(-1.2 + row / 8) << 16) | 4096;
+        device.queue.writeBuffer(sim.colors, 8, new Uint32Array([packed]));
+      }
+      pos[10] = z;
+      device.queue.writeBuffer(sim.pos, 0, pos);
+      const encoder = device.createCommandEncoder();
+      // Narrow field, center ray, cancel distance falloff. No adaptive
+      // exposure readback, so the renderer keeps its initial white of 4.
+      renderer.draw(encoder, sim, {
+        viewProj: [4096, 0, 0, 0, 0, 4096, 0, 0, 0, 0, 0, 1, 0, 0, 0, 10],
+        brightness,
+        synthesis,
+        refDist: 10 + z,
+        time: 0,
+        photographic: false,
+        exposure: 1,
+        soft: 0.01,
+        saturation: 1,
+        bloom: 0,
+        starlight: 0,
+        dust,
+      });
+      encoder.copyTextureToBuffer(
+        {texture: target, origin: [32, 32]},
+        {buffer: pixels},
+        [1, 1],
+      );
+      device.queue.submit([encoder.finish()]);
+      await pixels.mapAsync(GPUMapMode.READ);
+      const actual = Array.from(new Uint8Array(pixels.getMappedRange(), 0, 3));
+      pixels.unmap();
+      const rgb = [0.75, 1, 1.3].map((k, i) => source[i] * Math.exp(-k * tau));
+      const y = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+      const expected = rgb.map((c) =>
+        Math.round(
+          255 * (((c / y) * Math.asinh(y)) / Math.asinh(100)) ** (1 / 2.2),
+        ),
+      );
+      out.push({z, tau, actual, expected, synthesis});
+    }
+    for (const b of [target, pixels, sim.pos, sim.colors, sim.acc]) b.destroy();
+    return out;
+  });
+  for (const {z, tau, actual, expected, synthesis} of results) {
+    expect(
+      actual.every((v, i) => Math.abs(v - expected[i]) <= 2),
+      `${synthesis ? 'population + ' : ''}dust z=${z}, tau=${tau}: RGB ${actual} (expected ${expected})`,
+    );
+  }
+}
+
+// 8. Strict energy checks belong to a collisionless system. A live disk
+// radiates and forms stars, so report its energy change separately.
+if (want(8)) {
+  for (const mode of ['elliptical', 'disk', 'merger']) {
+    const r = await page.evaluate(async (mode) => {
+      const {load, advance, G} = window.check;
+      const {sim} = window.galaxyCollision;
+      const {driftSince} = await import('./diagnostics.js');
+      const gals = [
+        G.makeGalaxy({type: mode === 'elliptical' ? 'elliptical' : 'spiral'}),
+      ];
+      if (mode === 'merger') {
+        const {presets} = await import('./presets.js');
+        const p = presets.antennae;
+        gals.push(G.makeGalaxy({mass: p.massB}));
+        G.encounter(...gals, p.pericenter, 16, p);
+      }
+      await load(gals, 200000);
+      const start = await sim.diagnostics();
+      let hot = 0;
+      for (let i = 0; i < 6; i++) {
+        await advance(50);
+        const snap = await sim.diagnostics();
+        hot = Math.max(hot, snap.hotMass / Math.max(snap.gasMass, 1e-12));
+      }
+      const end = await sim.diagnostics();
+      return {
+        ...driftSince(start, end),
+        hot,
+        gas: end.gasMass / Math.max(start.gasMass, 1e-12),
+      };
+    }, mode);
+    console.log(
+      mode,
+      JSON.stringify(r, (_, x) =>
+        typeof x === 'number' ? +x.toPrecision(4) : x,
+      ),
+    );
+    expect(
+      Math.abs(r.mass) < 1e-6 && r.momentum < 0.005 && r.angularMomentum < 0.01,
+      mode + ' mass, linear and angular momentum over 300 Myr',
+    );
+    if (mode === 'elliptical') {
+      const limit = await page.evaluate(() =>
+        window.galaxyCollision.sim.grid === 128 ? 0.015 : 0.005,
+      );
+      expect(
+        r.outside === 0 && Math.abs(r.energy) < limit,
+        `isolated collisionless energy drift below ${100 * limit}%`,
+      );
+    }
+  }
+}
+
+// 9. Symmetric clouds isolate pressure, converging flows, cooling and the
+// finite lifetime of the stellar heat source. Tiny masses suppress gravity.
+if (want(9)) {
+  const r = await page.evaluate(async () => {
+    const {sim, device} = window.galaxyCollision;
+    const {G} = window.check;
+    const pair = async (u, speed, age = null) => {
+      const x = 16 / sim.grid;
+      const pos = new Float32Array([
+        -x,
+        0,
+        0,
+        u,
+        x,
+        0,
+        0,
+        u,
+        0,
+        0,
+        0,
+        -(age ?? 0) / G.MYR_PER_TIME,
+      ]);
+      sim.setParticles(
+        pos,
+        new Float32Array([speed, 0, 0, 0, -speed, 0, 0, 0, 0, 0, 0, 0]),
+        new Uint32Array([
+          G.KIND.cloud << 24,
+          G.KIND.cloud << 24,
+          G.KIND.spent << 24,
+        ]),
+        new Float32Array([1e-8, 1e-8, age === null ? 0 : 1e-8]),
+        [],
+      );
+      const encoder = device.createCommandEncoder();
+      sim.step(encoder, {dt: 0.16, time: 0, steps: 1});
+      device.queue.submit([encoder.finish()]);
+      const v = await sim.read('vel');
+      const p = await sim.read();
+      return {v: v[4], net: Math.abs(v[4] + v[0]), u: p[7]};
+    };
+    return {
+      hot: await pair(0.01, 0),
+      cold: await pair(0.00018, 0),
+      inward: await pair(0.00018, 0.2),
+      outward: await pair(0.00018, -0.2),
+      young: await pair(0.00018, 0, 10),
+      old: await pair(0.00018, 0, 50),
+    };
+  });
+  console.log('cloud pairs', JSON.stringify(r));
+  expect(
+    r.hot.v > r.cold.v && r.hot.net < 1e-6,
+    'hot gas expands with equal and opposite impulses',
+  );
+  expect(r.hot.u < 0.01 && r.hot.u > r.cold.u, 'hot gas cools over time');
+  expect(
+    r.inward.u > 2 * r.outward.u,
+    'converging streams heat more than separating streams',
+  );
+  expect(
+    r.young.u > r.old.u && Math.abs(r.old.u - r.cold.u) < 1e-7,
+    'only a young cluster heats its neighbors',
   );
 }
 

@@ -53,6 +53,25 @@
         pointer-events: none;
         text-shadow: 0 0 6px black;
       }
+      #diagnostics {
+        font:
+          12px/1.55 ui-monospace,
+          monospace;
+        white-space: pre-wrap;
+        margin-bottom: 12px;
+      }
+      #heatKey {
+        font-size: 13px;
+        margin-bottom: 10px;
+      }
+      #heatKey span {
+        display: inline-block;
+        width: 112px;
+        height: 6px;
+        margin: 0 7px;
+        vertical-align: middle;
+        background: linear-gradient(90deg, #416dd9, #3cdfea, #fc5736, #ffda67);
+      }
       #caption {
         max-width: 460px;
         margin-bottom: 6px;
@@ -106,12 +125,15 @@
   <body>
     <canvas></canvas>
     <div id="info">
+      <div id="diagnostics" hidden></div>
+      <div id="heatKey" hidden>Gas heat · cool<span></span>hot</div>
       <div id="caption"></div>
       <div id="status">
         <span id="time"></span>
         <span id="hint"
           ><span class="mouse"
-            >drag to turn · scroll to zoom · space to pause</span
+            >drag to turn · scroll to zoom · space to pause · G for gas · H to
+            hide controls</span
           ><span class="touch">drag to turn · pinch to zoom</span></span
         >
       </div>

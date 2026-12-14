@@ -9,6 +9,8 @@ Units: G = 1, length = 3 kpc, mass = 2e11 suns. Then the unit of time is
 about 5.5 million years and of speed about 550 km/s.
 */
 
+import {metalByte} from './populations.js';
+
 export const MYR_PER_TIME = 5.48;
 
 // mass fractions and Plummer radii (in units of the galaxy's size)
@@ -390,11 +392,19 @@ export const layout = (g, stars) => {
   return {bulge, disk, dark, clouds, total: bulge + disk + dark + clouds};
 };
 
-const COLORS = {
-  // old stars: a warm white, yellower in the middle
-  bulge: [1.0, 0.68, 0.36],
-  disk: [1.0, 0.86, 0.68],
-};
+// Old populations store a legacy palette index, initial age in 50 Myr
+// increments and log metallicity. Zero marks a spiral bulge, 34 a spheroid.
+// Scatter uses a separate hash so changing stellar ages never changes orbits.
+function oldPopulation(index, palette, age, dex) {
+  const scatter = (Math.imul(index, 0x9e3779b1) >>> 0) / 2 ** 32 - 0.5;
+  return (
+    ((KIND.old << 24) |
+      (metalByte(dex - 0.16 * scatter) << 16) |
+      (Math.round(20 * (age + 2 * scatter)) << 8) |
+      palette) >>>
+    0
+  );
+}
 
 const gauss = () =>
   Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
@@ -402,17 +412,10 @@ const gauss = () =>
 // most stars dim, a few bright: makes the disk sparkle
 const brightness = () => 0.5 - 0.5 * Math.log(1 - random());
 
-const pack = ([r, g, b], kind = KIND.old) =>
-  (Math.round(r * 255) |
-    (Math.round(g * 255) << 8) |
-    (Math.round(b * 255) << 16) |
-    (kind << 24)) >>>
+// The cloud and its stars share the same metallicity even after birth.
+const packYoung = (kind, lum, metal) =>
+  ((kind << 24) | (metal << 16) | Math.min(65535, Math.round(lum * 4096))) >>>
   0;
-
-// a young star's color is worked out from its age as it's drawn; its own
-// brightness goes in the low 16 bits instead
-const packYoung = (kind, lum) =>
-  ((kind << 24) | Math.min(65535, Math.round(lum * 4096))) >>> 0;
 
 // a point of a Plummer sphere, out to rmax
 const plummerRadius = (a, rmax) => {
@@ -478,12 +481,14 @@ export const makeParticles = (g, stars, start = 0) => {
         v * uy,
         v * uz,
         visible ? brightness() : 0,
-        color,
+        visible
+          ? oldPopulation(start + i, color, 10, 0.15 - (0.18 * r) / a)
+          : color,
         m / count,
       );
     }
   };
-  sphere(L.bulge, g.bulgeM, g.bulgeA, 12 * g.bulgeA, pack(COLORS.bulge), true);
+  sphere(L.bulge, g.bulgeM, g.bulgeA, 12 * g.bulgeA, L.disk ? 0 : 34, true);
 
   /*
   The disk: exponential, scale length s, sech² thickness. Old stars have the
@@ -536,14 +541,12 @@ export const makeParticles = (g, stars, start = 0) => {
       z,
       // when it formed its cluster, if before the start
       birth: random() < BIRTH.done ? BIRTH.first * random() : null,
+      metal: metalByte(0.16 - (0.14 * R) / s),
       glow: 0,
     };
   });
   const firstCloud = start + L.bulge + L.disk + L.dark;
 
-  const diskColors = Array.from({length: 33}, (_, j) =>
-    pack(COLORS.bulge.map((c, k) => c + ((COLORS.disk[k] - c) * j) / 32)),
-  );
   const oldStars = Math.round(L.disk * (1 - YOUNG));
   const gasClouds = clouds.filter((c) => c.birth === null).length;
   const gasMass = gasClouds ? GAS : 0;
@@ -564,7 +567,13 @@ export const makeParticles = (g, stars, start = 0) => {
       const z = z0 * Math.atanh(2 * random() - 1 || 0);
       const p = diskStar(R * Math.cos(phi), R * Math.sin(phi), z, false);
       // the middle of the disk is older and yellower
-      const color = diskColors[Math.round(32 * Math.min(1, R / (3 * s)))];
+      const r = R / s;
+      const color = oldPopulation(
+        start + i,
+        1 + Math.round(32 * Math.min(1, r / 3)),
+        2.3 + 6 * Math.exp(-r / 2),
+        0.05 - 0.14 * r,
+      );
       put(...p, brightness(), color, diskStarMass);
       continue;
     }
@@ -594,7 +603,7 @@ export const makeParticles = (g, stars, start = 0) => {
         vel[j + d] = world(ux, uy, uz, d);
       }
       vel[j + 3] = firstCloud + ci;
-      colors[i] = packYoung(KIND.unbornYoung, lum);
+      colors[i] = packYoung(KIND.unbornYoung, lum, c.metal);
       mass[i] = 0;
       i++;
       continue;
@@ -603,17 +612,10 @@ export const makeParticles = (g, stars, start = 0) => {
     const R = Math.hypot(x, y);
     const phi = Math.atan2(y, x) + (omega(R) - omega(c.R)) * -c.birth;
     const p = diskStar(R * Math.cos(phi), R * Math.sin(phi), z, true);
-    put(...p, c.birth, packYoung(KIND.young, lum), 0);
+    put(...p, c.birth, packYoung(KIND.young, lum, c.metal), 0);
   }
 
-  sphere(
-    L.dark,
-    g.haloM,
-    g.haloA,
-    haloCut(g),
-    pack([0, 0, 0], KIND.dark),
-    false,
-  );
+  sphere(L.dark, g.haloM, g.haloA, haloCut(g), (KIND.dark << 24) >>> 0, false);
 
   for (const c of clouds) {
     const gas = c.birth === null;
@@ -622,8 +624,9 @@ export const makeParticles = (g, stars, start = 0) => {
       gas ? 0 : c.birth,
       // the light of its cluster's stars in the low bits, for render.js's
       // glow of the hydrogen they light
-      (pack([0, 0, 0], gas ? KIND.cloud : KIND.spent) |
-        Math.min(0xffffff, Math.round(c.glow * 256))) >>>
+      (((gas ? KIND.cloud : KIND.spent) << 24) |
+        (c.metal << 16) |
+        Math.min(0xffff, Math.round(c.glow * 256))) >>>
         0,
       gas ? cloudMass : 0,
     );

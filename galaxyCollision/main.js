@@ -11,6 +11,7 @@ import {
 } from './galaxies.js';
 import {presets} from './presets.js';
 import {makeRenderer} from './render.js';
+import {driftSince} from './diagnostics.js';
 import {makeSim} from './sim.js';
 
 let failed = false;
@@ -31,10 +32,6 @@ if (!adapter) {
   );
 }
 const device = await adapter.requestDevice({
-  // adding up dust in 32-bit floats, where the GPU can (render.js)
-  requiredFeatures: adapter.features.has('float32-blendable')
-    ? ['float32-blendable']
-    : [],
   requiredLimits: {
     maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
     maxBufferSize: adapter.limits.maxBufferSize,
@@ -86,6 +83,9 @@ const encounterKeys = [
   'omegaB',
 ];
 
+const canUseFineGrid =
+  device.limits.maxStorageBufferBindingSize >= 256 ** 3 * 16;
+const requestedGrid = Number(new URLSearchParams(location.search).get('grid'));
 const params = {
   preset: 'antennae',
   seed: 1,
@@ -93,21 +93,27 @@ const params = {
   // cells along each side of the gravity grid: finer is sharper but slower,
   // and takes about 0.9 GB of GPU memory (?grid= in the address overrides)
   grid:
-    Number(new URLSearchParams(location.search).get('grid')) ||
-    (phone || device.limits.maxStorageBufferBindingSize < 256 ** 3 * 16
-      ? 128
-      : 256),
+    canUseFineGrid &&
+    (requestedGrid === 256 || (!phone && requestedGrid !== 128))
+      ? 256
+      : 128,
   // millions of years of galaxy time per second of ours
   speed: 80,
   paused: false,
   ...Object.fromEntries(encounterKeys.map((k) => [k, presets.antennae[k]])),
   // on top of auto exposure
   brightness: 1,
+  synthesis: true,
+  photographic: true,
+  saturation: 1.5,
   // slow down close passes, speed through the long quiet stretches
   pacing: true,
   bloom: 0.4,
+  starlight: 0.85,
   // gas dims and reddens the light behind it
   dust: true,
+  thermal: false,
+  diagnostics: false,
 };
 
 makeGrid();
@@ -168,6 +174,7 @@ const readHash = () => {
   if (!presets[name] && name !== 'custom') return false;
   const q = new URLSearchParams(rest.join('&'));
   params.preset = name;
+  params.seed = 1;
   if (presets[name] && !presets[name].group) {
     for (const k of encounterKeys) params[k] = presets[name][k];
   }
@@ -265,6 +272,12 @@ const restart = async ({view} = {}) => {
   if (ticket !== making) return;
   balance(gals, layouts, starts, pos, now.vel, now.acc, colors);
   sim.setVelocities(now.vel);
+  const run = sim.pos;
+  reference = null;
+  readout.textContent = '';
+  sim.diagnostics().then((snapshot) => {
+    if (run === sim.pos) reference = snapshot;
+  });
   settling = false;
   shown = count;
   time = 0;
@@ -285,7 +298,10 @@ const choose = (name) => {
   params.preset = name;
   const p = presets[name];
   if (p.group) params.seed = Math.floor(Math.random() * 1e6);
-  else for (const k of encounterKeys) params[k] = p[k];
+  else {
+    params.seed = 1;
+    for (const k of encounterKeys) params[k] = p[k];
+  }
   restart({view: p.view});
 };
 
@@ -372,21 +388,46 @@ style
     '4M': 4000000,
   })
   .onChange(restart);
+if (canUseFineGrid)
+  style
+    .add(params, 'grid', {'128³ (faster)': 128, '256³ (sharper)': 256})
+    .name('gravity grid')
+    .onChange(() => {
+      makeGrid();
+      restart();
+    });
+style.add(params, 'synthesis').name('stellar populations');
 style
-  .add(params, 'grid', {'128³ (faster)': 128, '256³ (sharper)': 256})
-  .name('gravity grid')
-  .onChange(() => {
-    makeGrid();
-    restart();
-  });
+  .add(params, 'photographic')
+  .name('photographic look')
+  .onChange((enabled) => saturation.enable(enabled));
 style.add(params, 'brightness', 0.1, 5);
+const saturation = style.add(params, 'saturation', 0, 2, 0.05);
+style.add(params, 'starlight', 0, 1, 0.01).name('diffuse starlight');
 style.add(params, 'bloom', 0, 2);
 style.add(params, 'dust');
+style.add(params, 'thermal').name('gas heat (G)').listen();
+style.add(params, 'diagnostics').name('physics readout');
 style.add(cam, 'spin', -0.3, 0.3, 0.01).name('camera spin');
 style.close();
 if (narrow()) gui.close();
 
 addEventListener('keydown', (e) => {
+  if (
+    e.repeat ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    e.target.matches('input, textarea, select')
+  )
+    return;
+  if (e.key.toLowerCase() === 'g') params.thermal = !params.thermal;
+  if (e.key.toLowerCase() === 'h') {
+    const info = document.querySelector('#info');
+    info.hidden = !info.hidden;
+    gui.show(!info.hidden);
+    if (info.hidden) document.activeElement.blur();
+  }
   if (e.key === ' ' && e.target === document.body) {
     params.paused = !params.paused;
     e.preventDefault();
@@ -455,7 +496,7 @@ const pace = (seconds) => {
 // where the galaxies' middles are, for pacing, read back a few times a second
 let coresAt = 0;
 const trackCores = (now) => {
-  if (now - coresAt < 100 || !sim.pos) return;
+  if (params.paused || now - coresAt < 100 || !sim.pos) return;
   coresAt = now;
   const list = galaxies;
   sim.cores().then((cores) => {
@@ -493,6 +534,50 @@ const plan = (now, interval, wanted) => {
   return steps;
 };
 
+const readout = document.querySelector('#diagnostics');
+const heatKey = document.querySelector('#heatKey');
+let reference;
+let nextSample = 0;
+let sampling = false;
+const percent = (f) => (100 * f).toFixed(3) + '%';
+const measure = (now) => {
+  heatKey.hidden = !params.thermal;
+  readout.hidden = !params.diagnostics;
+  if (
+    readout.hidden ||
+    !reference ||
+    sampling ||
+    now < nextSample ||
+    !sim.pos ||
+    settling
+  )
+    return;
+  const run = sim.pos;
+  nextSample = now + 500;
+  sampling = true;
+  sim
+    .diagnostics()
+    .then((snapshot) => {
+      if (run !== sim.pos || !reference) return;
+      const d = driftSince(reference, snapshot);
+      const gas = snapshot.gasMass;
+      readout.textContent = [
+        'Δp ' + percent(d.momentum) + '   ΔL ' + percent(d.angularMomentum),
+        'ΔE ' + percent(d.energy) + '   outside grid ' + percent(d.outside),
+        ...(reference.gasMass
+          ? [
+              'Gas remaining ' +
+                ((100 * gas) / reference.gasMass).toFixed(1) +
+                '%   hot ' +
+                (gas ? (100 * snapshot.hotMass) / gas : 0).toFixed(1) +
+                '%',
+            ]
+          : []),
+      ].join('\n');
+    })
+    .finally(() => (sampling = false));
+};
+
 let last = performance.now();
 const loop = () => {
   const now = performance.now();
@@ -518,15 +603,21 @@ const loop = () => {
     // stars, and the same per patch of screen whatever its pixel density
     brightness: (15000 * devicePixelRatio ** 2) / shown,
     exposure: params.brightness,
+    synthesis: params.synthesis,
+    photographic: params.photographic,
+    saturation: params.thermal ? 1 : params.saturation,
     // the tone curve turns from linear to logarithmic at this fraction of white
     soft: 0.01,
     refDist: 40,
     time,
     bloom: params.bloom,
-    dust: params.dust,
+    starlight: params.thermal ? 0 : params.starlight,
+    dust: params.dust && !params.thermal,
+    thermal: params.thermal,
   });
   device.queue.submit([encoder.finish()]);
   renderer.submitted();
+  measure(now);
   const mode = params.paused
     ? ''
     : held > 1

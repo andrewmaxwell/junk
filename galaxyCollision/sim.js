@@ -23,14 +23,16 @@ fall inward. A rotating disk's flow doesn't converge, so it's left alone:
 pulling every cloud toward its cell's mean also smeared out the rotation
 near the middle, and a quiet disk's gas drained inward (20% to 57% of it
 within 3 kpc of the middle in 400 Myr).
-Each step a cloud may turn into a star cluster, with a chance set by the
-gas density around it: a fixed share of the gas is turned into stars each
-free-fall time, sqrt(3π / 32Gρ), so it happens faster where gas piles up.
+Gas carries specific internal energy in pos.w until conversion, then the
+same field holds the cluster birth time. Thermal pressure acts across grid
+faces, shocks and young clusters heat the gas, and denser gas cools faster.
+Only a temperature-dependent share converts per local free-fall time.
 
-Young stars waiting to be born don't move. At the start of each frame those
+Young stars waiting to be born don't move. At the end of each step those
 whose cloud has turned into stars take their place around it.
 */
-import {KIND} from './galaxies.js';
+import {makeDiagnostics} from './diagnostics.js';
+import {KIND, MYR_PER_TIME} from './galaxies.js';
 
 // cells along each side, and half the box's width: cells 0.5 units (1.5 kpc)
 export const GRID = 128;
@@ -67,14 +69,30 @@ struct Params {
   time: f32,
   // fixed-point units per unit of gas mass
   gasScale: f32,
+  feedback: f32,
 }
 @group(0) @binding(0) var<uniform> P: Params;
 fn wrap(i: i32) -> u32 { return u32((i + i32(N)) % i32(N)); }
 fn cell(x: i32, y: i32, z: i32) -> u32 { return wrap(x) + N * (wrap(y) + N * wrap(z)); }
 fn inBox(p: vec3f) -> bool { return all(abs(p) < vec3f(BOX - 2.0 * CELL)); }
 fn waiting(kind: u32) -> bool { return kind == ${KIND.unbornYoung}u; }
+// Specific internal energy in squared simulation velocity units.
+const FLOOR_U = 0.00018;
+const MAX_U = 0.08;
+const HEAT_SCALE = 256.0;
 const CLOUD = ${KIND.cloud}u;
 const SPENT = ${KIND.spent}u;
+// the 8 cells around p and their shares
+struct Near { c: vec3i, f: vec3f }
+fn near(p: vec3f) -> Near {
+  let u = (p + BOX) / CELL - 0.5;
+  return Near(vec3i(floor(u)), u - floor(u));
+}
+fn corner(k: i32) -> vec3i { return vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1); }
+fn share(n: Near, o: vec3i) -> f32 {
+  let w = select(1.0 - n.f, n.f, o == vec3i(1));
+  return w.x * w.y * w.z;
+}
 // a grid index from a 2D dispatch of 256-wide workgroups
 fn gridIndex(id: vec3u) -> u32 { return id.x + id.y * 65535u * 256u; }
 `;
@@ -107,6 +125,45 @@ A kick, a drift, and the particle's mass onto the grid (cloud in cell). Gas
 also collides with the gas around it, may turn into stars, and adds its
 mass and momentum to the gas grid.
 */
+  // The previous gravitational force is already on the particles. Reuse
+  // its 8 bytes per cell for gas energy and stellar heating until the FFT.
+  // Clear only corners touched by gas. Empty cells are never sampled.
+  const heatCode = (clear) => /* wgsl */ `${common}
+@group(0) @binding(1) var<storage, read> pos: array<vec4f>;
+@group(0) @binding(2) var<storage, read> colors: array<u32>;
+@group(0) @binding(3) var<storage, read> acc: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> heat: array<atomic<u32>>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= P.count) { return; }
+  let kind = colors[i] >> 24u;
+  if (kind != CLOUD && kind != SPENT) { return; }
+  let m = acc[i].w;
+  if (m <= 0.0 || !inBox(pos[i].xyz)) { return; }
+  let n = near(pos[i].xyz);
+  let age = (P.time - pos[i].w) * ${MYR_PER_TIME};
+  if (kind == SPENT && (age < 3.0 || age >= 30.0)) { return; }
+  for (var k=0; k<8; k++) {
+    let o = corner(k);
+    let c = n.c + o;
+    let at = 2u * cell(c.x,c.y,c.z);
+    ${
+      clear
+        ? `
+    atomicStore(&heat[at],0u);
+    atomicStore(&heat[at+1u],0u);`
+        : `
+    let scaled = m * share(n,o) * P.gasScale;
+    if (kind == CLOUD) {
+      atomicAdd(&heat[at],u32(round(scaled * HEAT_SCALE * max(pos[i].w,FLOOR_U))));
+    } else {
+      atomicAdd(&heat[at+1u],u32(round(scaled)));
+    }`
+    }
+  }
+}`;
+
   const driftCode = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read_write> pos: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> vel: array<vec4f>;
@@ -117,18 +174,26 @@ mass and momentum to the gas grid.
 // step, and as of the last step
 @group(0) @binding(6) var<storage, read_write> gasSum: array<atomic<i32>>;
 @group(0) @binding(7) var<storage, read> gasLast: array<vec4i>;
+@group(0) @binding(8) var<storage, read> heat: array<vec2u>;
 
-// the 8 cells around p and their shares
-struct Near { c: vec3i, f: vec3f }
-fn near(p: vec3f) -> Near {
-  let u = (p + BOX) / CELL - 0.5;
-  return Near(vec3i(floor(u)), u - floor(u));
+// Pressure times cell volume for gamma=5/3. A harmonic face pressure
+// gives opposite impulses on the two sides and vanishes at a vacuum.
+fn pressure(at: u32) -> f32 {
+  if (gasLast[at].w <= 0) { return 0.0; }
+  return (2.0/3.0) * f32(heat[at].x) / HEAT_SCALE;
 }
-fn corner(k: i32) -> vec3i { return vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1); }
-fn share(n: Near, o: vec3i) -> f32 {
-  let w = select(1.0 - n.f, n.f, o == vec3i(1));
-  return w.x * w.y * w.z;
+fn face(p: f32, at: u32) -> f32 {
+  let q = pressure(at);
+  return 2.0 * p * q / max(p+q, 1e-9);
 }
+fn pressureKick(at: u32, m: f32) -> vec3f {
+  let p = pressure(at);
+  let row = N*N;
+  return vec3f(face(p,at-1u)-face(p,at+1u),
+               face(p,at-N)-face(p,at+N),
+               face(p,at-row)-face(p,at+row)) * (P.dt / (CELL*m));
+}
+
 // how the share changes as p moves
 fn slope(n: Near, o: vec3i) -> vec3f {
   let w = select(1.0 - n.f, n.f, o == vec3i(1));
@@ -149,19 +214,30 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var kind = colors[i] >> 24u;
   if (waiting(kind)) { return; }
   let a = acc[i];
-  var v = vel[i].xyz + a.xyz * (P.dt * P.kick);
+  // gasLast contains pre-kick velocities. Mix at that same time so a
+  // converging flow never damps the gravity kick common to all clouds.
+  var v = vel[i].xyz;
   var w = pos[i].w;
   // for a cloud: which cells of the last step's gas grid to clear, plus 1
   var read = 0.0;
+  if (kind == CLOUD) { w = max(w,FLOOR_U); }
   if (kind == CLOUD && inBox(pos[i].xyz)) {
     // the gas around it as of the last step: momentum and mass
     let n = near(pos[i].xyz);
     read = f32(cell(n.c.x, n.c.y, n.c.z) + 1u);
     var around: array<vec4f, 8>;
     var g = vec4f(0);
+    var dv = vec3f(0);
+    var feedback = 0.0;
     for (var k = 0; k < 8; k++) {
       let o = corner(k);
-      around[k] = vec4f(gasLast[cell(n.c.x + o.x, n.c.y + o.y, n.c.z + o.z)]) / P.gasScale;
+      let at = cell(n.c.x + o.x, n.c.y + o.y, n.c.z + o.z);
+      let m = f32(gasLast[at].w);
+      if (m > 0.0 && P.dt > 0.0) {
+        dv += pressureKick(at,m) * share(n,o);
+        feedback += f32(heat[at].y) * share(n,o) / m;
+      }
+      around[k] = vec4f(gasLast[at]) / P.gasScale;
       g += around[k] * share(n, o);
     }
     if (g.w > 0.0) {
@@ -173,9 +249,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let flow = select(mean, c.xyz / c.w, c.w > 0.0);
         converge -= dot(flow, slope(n, corner(k)));
       }
-      v = mix(v, mean, 1.0 - exp(-max(0.0, converge) * P.dt));
       let density = g.w / (CELL * CELL * CELL);
-      let rate = ${EFFICIENCY.toFixed(4)} * sqrt(32.0 * density / (3.0 * ${PI}));
+      let relative = v - mean;
+      let retained = exp(-max(0.0,converge) * P.dt);
+      // Dissipated relative kinetic energy heats the gas. Adiabatic work,
+      // continuous thermal feedback from new clusters and a density-dependent
+      // relaxation to a cold phase are approximate below the mesh scale.
+      let shock = 0.5 * dot(relative,relative) * (1.0-retained*retained);
+      let work = exp(clamp((2.0/3.0)*converge*P.dt,-0.5,0.5));
+      let injected = feedback * P.feedback * P.dt * ${MYR_PER_TIME} / 27.0;
+      let cooling = clamp(sqrt(density / 0.001),0.2,2.0);
+      let excess = max(0.0,w*work + shock + injected - FLOOR_U);
+      w = min(MAX_U,FLOOR_U + excess * exp(-P.dt*cooling));
+      v += (mean - v)*(1.0-retained) + dv;
+      let cold = 1.0 / (1.0 + (w-FLOOR_U)/0.004);
+      let rate = cold * ${EFFICIENCY.toFixed(4)} * sqrt(32.0 * density / (3.0 * ${PI}));
       // a random number from where it is, which changes every step
       let p = bitcast<vec3u>(pos[i].xyz);
       let r = f32(hash(p.x ^ hash(p.y ^ hash(p.z ^ i))) >> 8u) / 16777216.0;
@@ -186,6 +274,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       }
     }
   }
+  v += a.xyz * (P.dt * P.kick);
   let p = pos[i].xyz + v * P.dt;
   pos[i] = vec4f(p, w);
   vel[i] = vec4f(v, read);
@@ -383,7 +472,7 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec
   const clearCode = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read> vel: array<vec4f>;
 @group(0) @binding(2) var<storage, read> colors: array<u32>;
-@group(0) @binding(3) var<storage, read_write> gasLast: array<vec4i>;
+@group(0) @binding(3) var<storage, read_write> gasLast: array<atomic<i32>>;
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -396,7 +485,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let y = i32((c / N) % N);
   let z = i32(c / (N * N));
   for (var k = 0; k < 8; k++) {
-    gasLast[cell(x + (k & 1), y + ((k >> 1) & 1), z + ((k >> 2) & 1))] = vec4i(0);
+    let at = cell(x + (k & 1), y + ((k >> 1) & 1), z + ((k >> 2) & 1));
+    for(var d=0u;d<4u;d++){ atomicStore(&gasLast[4u*at+d],0); }
   }
 }`;
 
@@ -453,7 +543,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   acc[i] = vec4f(a, acc[i].w);
 }`;
 
-  return {birthCode, driftCode, clearCode, fftCode, forceCode, pullCode};
+  return {
+    common,
+    heatCode,
+    birthCode,
+    driftCode,
+    clearCode,
+    fftCode,
+    forceCode,
+    pullCode,
+  };
 };
 
 export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
@@ -462,8 +561,16 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
     16,
     device.limits.maxComputeWorkgroupStorageSize / (GRID_SIZE * 8),
   );
-  const {birthCode, driftCode, clearCode, fftCode, forceCode, pullCode} =
-    shaders(GRID_SIZE, LINES);
+  const {
+    common,
+    heatCode,
+    birthCode,
+    driftCode,
+    clearCode,
+    fftCode,
+    forceCode,
+    pullCode,
+  } = shaders(GRID_SIZE, LINES);
   const CELLS = GRID_SIZE ** 3;
   const pipeline = (code) =>
     device.createComputePipeline({
@@ -471,6 +578,7 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
       compute: {module: device.createShaderModule({code}), entryPoint: 'main'},
     });
   const pipes = {
+    heat: [pipeline(heatCode(true)), pipeline(heatCode(false))],
     birth: pipeline(birthCode),
     drift: pipeline(driftCode),
     clear: pipeline(clearCode),
@@ -495,8 +603,9 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
   const params = uniform(32);
-  // the same, for a first step's half kick
-  const firstParams = uniform(32);
+  // Queue writes precede submission, so each drift in a batch needs its
+  // own time and kick. Reuse the buffers across frames and restarts.
+  const stepParams = [params];
   // whether the next step is the first since setParticles
   let fresh = true;
   const rho = storage(CELLS * 4);
@@ -569,6 +678,7 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
   ];
 
   const sim = {
+    feedback: 0.012,
     count: 0,
     pos: null,
     vel: null,
@@ -577,6 +687,12 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
     grid: GRID_SIZE,
     // how much the grid smooths gravity (see galaxies.js)
     softening: (0.84 * 2 * BOX) / GRID_SIZE,
+  };
+  let diagnose;
+  let lastDt = 0;
+  sim.diagnostics = () => {
+    diagnose ??= makeDiagnostics(device, common, phi);
+    return diagnose(sim, fresh ? 0 : lastDt);
   };
   let groups = {};
   let owned = [];
@@ -595,13 +711,39 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
   const writeParams = (buf, dt, kick, time) => {
     const data = new ArrayBuffer(32);
     new Uint32Array(data, 0, 1)[0] = sim.count;
-    new Float32Array(data, 4, 5).set([dt, kick, totalMass, time, gasScale]);
+    new Float32Array(data, 4, 6).set([
+      dt,
+      kick,
+      totalMass,
+      time,
+      gasScale,
+      sim.feedback,
+    ]);
     device.queue.writeBuffer(buf, 0, data);
   };
   // kick and drift, then gravity for the next kick: one step
-  const step = (pass, first = false) => {
+  const step = (pass, index = 0) => {
     const particles = Math.ceil(sim.count / 256);
-    run(pass, pipes.drift, groups.drift[first ? 1 : 0][flip], particles);
+    const drift = (groups.drift[index] ??= [0, 1].map((f) =>
+      group(pipes.drift, [
+        stepParams[index],
+        sim.pos,
+        sim.vel,
+        sim.acc,
+        sim.colors,
+        rho,
+        gasGrids[f],
+        gasGrids[1 - f],
+        force,
+      ]),
+    ));
+    if (sim.clouds.length) {
+      const heat = (groups.heat[index] ??= pipes.heat.map((pipe) =>
+        group(pipe, [stepParams[index], sim.pos, sim.colors, sim.acc, force]),
+      ));
+      for (let k = 0; k < 2; k++) run(pass, pipes.heat[k], heat[k], particles);
+    }
+    run(pass, pipes.drift, drift[flip], particles);
     run(pass, pipes.clear, groups.clear[flip], particles);
     flip = 1 - flip;
     for (const [pipe, g, size] of transforms) run(pass, pipe, g, ...size);
@@ -659,21 +801,8 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
         sim.acc,
         sim.colors,
       ]),
-      // [usual, first step][which gas grid adds up]
-      drift: [params, firstParams].map((prm) =>
-        [0, 1].map((f) =>
-          group(pipes.drift, [
-            prm,
-            sim.pos,
-            sim.vel,
-            sim.acc,
-            sim.colors,
-            rho,
-            gasGrids[f],
-            gasGrids[1 - f],
-          ]),
-        ),
-      ),
+      heat: [],
+      drift: [],
       clear: [0, 1].map((f) =>
         group(pipes.clear, [params, sim.vel, sim.colors, gasGrids[1 - f]]),
       ),
@@ -690,7 +819,6 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
     device.queue.submit([encoder.finish()]);
   };
 
-  // `steps` steps of dt, starting at `time`
   /*
   The pull on every particle where it is now, worked out by a step of no
   time, and the velocities as the GPU holds them. The next step still
@@ -703,15 +831,29 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
     fresh = true;
     return {acc: await sim.read('acc'), vel: await sim.read('vel')};
   };
-  sim.setVelocities = (vel) => device.queue.writeBuffer(sim.vel, 0, vel);
+  sim.setVelocities = (vel) => {
+    device.queue.writeBuffer(sim.vel, 0, vel);
+    // Rebuild the flow from the balanced velocities before any collisions.
+    if (sim.clouds.length) {
+      const encoder = device.createCommandEncoder();
+      sim.step(encoder, {steps: 1, dt: 0, time: 0});
+      device.queue.submit([encoder.finish()]);
+    }
+    fresh = true;
+  };
 
+  // `steps` steps of dt, starting at `time`
   sim.step = (encoder, {steps, dt, time}) => {
-    writeParams(params, dt, 1, time);
-    writeParams(firstParams, dt, 0.5, time);
     const pass = encoder.beginComputePass();
-    run(pass, pipes.birth, groups.birth, Math.ceil(sim.count / 256));
     for (let s = 0; s < steps; s++) {
-      step(pass, fresh);
+      const buf = (stepParams[s] ??= uniform(32));
+      writeParams(buf, dt, fresh ? 0.5 : 1, time + (s + 1) * dt);
+      step(pass, s);
+      // Light up immediately at the end of the conversion step. The next
+      // kick then sees the same stars however steps are grouped into frames.
+      if (dt > 0)
+        run(pass, pipes.birth, groups.birth, Math.ceil(sim.count / 256));
+      lastDt = dt;
       fresh = false;
     }
     pass.end();
@@ -789,7 +931,8 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
   // frees its GPU memory (the 256³ grid's buffers take about 0.9 GB)
   sim.destroy = () => {
     for (const b of owned) b.destroy();
-    for (const b of [rho, grid, solved, phi, force, ...gasGrids]) b.destroy();
+    for (const b of [rho, grid, solved, phi, force, ...gasGrids, ...stepParams])
+      b.destroy();
     sim.pos = null;
   };
 
