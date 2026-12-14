@@ -132,7 +132,7 @@ if (want(1)) {
   for (const {r: d, ratio} of r) {
     if (d >= 2)
       expect(
-        Math.abs(ratio - 1) < 0.08,
+        Math.abs(ratio - 1) < (d < 4 ? 0.08 : 0.02),
         `pull at ${d} units is ${ratio} × M/r²`,
       );
     else

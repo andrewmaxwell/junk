@@ -77,8 +77,11 @@ export const presets = {
     // in van der Marel et al. (2012). Across the proper motion's 1σ range the
     // Milky Way's tilt runs 90–150° and Andromeda's 40–107°. The point-mass
     // pass would be ~150 kpc apart, but these halos are cut off at 37 kpc, so
-    // they pass at 12 kpc: the widest that still merges (at 18 kpc they fly
-    // apart for good).
+    // they pass at 12 kpc and merge about 1 Gyr later. At 18 kpc they swing
+    // out to 88 kpc, half the box, where its periodic copies pull hard
+    // enough to make the orbit unreliable (they fall back at 1.8 Gyr). Before
+    // the grid's background was taken out (BACKGROUND in sim.js) that pass
+    // seemed to fly apart for good.
     massB: 1.3,
     typeB: 'spiral',
     pericenter: 4,

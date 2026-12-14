@@ -9,7 +9,9 @@ a cell (1.5 kpc), which stands in for the softening a galaxy simulation
 needs anyway.
 
 The grid wraps around (periodic), so each galaxy also feels faint copies of
-the others a box-width away (about 2% of their pull at 8 units apart).
+the others a box-width away; the even background the periodic solve assumes
+is taken back out (BACKGROUND), which leaves those copies' pull at under 1%
+of the true pull out to 16 units.
 Particles that leave the box feel the whole mass as a point at the middle.
 
 Gas is a set of cloud particles that also collide. Each step they add their
@@ -75,6 +77,16 @@ struct Params {
 fn wrap(i: i32) -> u32 { return u32((i + i32(N)) % i32(N)); }
 fn cell(x: i32, y: i32, z: i32) -> u32 { return wrap(x) + N * (wrap(y) + N * wrap(z)); }
 fn inBox(p: vec3f) -> bool { return all(abs(p) < vec3f(BOX - 2.0 * CELL)); }
+/*
+The periodic solve drops the mean density (k = 0), as if the box were filled
+with an even sea of negative mass. That sea pushes every pair apart with
+(4π/3) m / L³ times their separation: 6% of a point mass's pull at 16 units,
+13% at 20, where wide encounters swing out. Taking it back out, about the
+center of mass (the origin, where every scene is made), leaves the cubic
+images' far smaller pull. Its potential, (2π/3) M / L³ × r², is in
+diagnostics.js.
+*/
+const BACKGROUND = -4.0 * ${PI} / (3.0 * 8.0 * BOX * BOX * BOX);
 fn waiting(kind: u32) -> bool { return kind == ${KIND.unbornYoung}u; }
 // Specific internal energy in squared simulation velocity units.
 const FLOOR_U = 0.00018;
@@ -536,6 +548,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       let f = force[cell(c.x + o.x, c.y + o.y, c.z + o.z)];
       a += vec3f(unpack2x16float(f.x), unpack2x16float(f.y).x) * (w.x * w.y * w.z);
     }
+    a += BACKGROUND * P.totalMass * p;
   } else {
     let r2 = dot(p, p);
     a = -p * P.totalMass / (r2 * sqrt(r2));
@@ -692,7 +705,7 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
   let lastDt = 0;
   sim.diagnostics = () => {
     diagnose ??= makeDiagnostics(device, common, phi);
-    return diagnose(sim, fresh ? 0 : lastDt);
+    return diagnose(sim, fresh ? 0 : lastDt, totalMass);
   };
   let groups = {};
   let owned = [];

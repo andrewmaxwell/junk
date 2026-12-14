@@ -30,6 +30,10 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
         let c = n.c + o;
         potential += phi[cell(c.x,c.y,c.z)] * share(n,o);
       }
+      // the background sea sim.js takes out: (2π/3) m m' / L³ × |x - x'|²
+      // for each pair, which with the center of mass at the origin is this,
+      // halved below like the rest
+      potential -= BACKGROUND * P.totalMass * dot(p,p);
     }
     s.energy = m * vec4f(0.5*dot(v,v),0.5*potential,1.0,select(1.0,0.0,inBox(p)));
     if (colors[i] >> 24u == CLOUD) {
@@ -54,7 +58,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     layout: 'auto',
     compute: {module: device.createShaderModule({code}), entryPoint: 'main'},
   });
-  return async (sim, dt) => {
+  return async (sim, dt, totalMass) => {
     const count = Math.ceil(sim.count / 256);
     const size = count * 64;
     const params = device.createBuffer({
@@ -73,6 +77,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
       const data = new Float32Array(8);
       new Uint32Array(data.buffer)[0] = sim.count;
       data[1] = dt;
+      data[3] = totalMass;
       device.queue.writeBuffer(params, 0, data);
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass();
