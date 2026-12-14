@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BIRTH,
+  KIND,
   encounter,
   initCores,
   makeGalaxy,
@@ -19,6 +21,9 @@ const FRICTION = 0.15;
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const close = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
+// stars not born yet keep an offset from their cloud instead of a position
+const unborn = (color) =>
+  color >>> 24 === KIND.unbornYoung || color >>> 24 === KIND.unbornNebula;
 
 test('inc 0 spins with the orbit and 180 against it', () => {
   assert.ok(close(orient(0, 37, [1, 0, 0]), [0, 0, 1]));
@@ -72,13 +77,15 @@ test('an isolated disk keeps its stars’ energies at this time step', () => {
   const n = 1000;
   const pos = new Float32Array(n * 4);
   const vel = new Float32Array(n * 4);
-  makeStars(g, n, pos, vel, new Uint32Array(n), 0);
+  const colors = new Uint32Array(n);
+  makeStars(g, n, pos, vel, colors, 0);
   const energy = (p, v) =>
     -g.bulgeM / Math.sqrt(dot(p, p) + g.bulgeA ** 2) -
     g.haloM / Math.sqrt(dot(p, p) + g.haloA ** 2) +
     dot(v, v) / 2;
   const errors = [];
   for (let i = 0; i < n; i++) {
+    if (unborn(colors[i])) continue;
     let p = [...pos.slice(i * 4, i * 4 + 3)];
     let v = [...vel.slice(i * 4, i * 4 + 3)];
     const e0 = energy(p, v);
@@ -96,8 +103,10 @@ test('an isolated disk keeps its stars’ energies at this time step', () => {
     errors.push(worst);
   }
   errors.sort((a, b) => a - b);
-  assert.ok(errors[n / 2] < 1e-5, `median ${errors[n / 2]}`);
-  assert.ok(errors[n - 1] < 1e-3, `worst ${errors[n - 1]}`);
+  const m = errors.length;
+  assert.ok(m > 0.5 * n, `${m} of ${n} stars shining`);
+  assert.ok(errors[m >> 1] < 1e-5, `median ${errors[m >> 1]}`);
+  assert.ok(errors[m - 1] < 1e-3, `worst ${errors[m - 1]}`);
 });
 
 const run = (preset, until, each) => {
@@ -144,12 +153,13 @@ test('a prograde disk throws out far more stars than a retrograde one', () => {
   const stars = gals.map((g) => {
     const pos = new Float32Array(n * 4);
     const vel = new Float32Array(n * 4);
-    makeStars(g, n, pos, vel, new Uint32Array(n), 0);
+    const colors = new Uint32Array(n);
+    makeStars(g, n, pos, vel, colors, 0);
     return Array.from({length: n}, (_, i) => ({
       p: [...pos.slice(i * 4, i * 4 + 3)],
       v: [...vel.slice(i * 4, i * 4 + 3)],
       r0: Math.hypot(...[0, 1, 2].map((k) => pos[i * 4 + k] - g.pos[k])),
-    }));
+    })).filter((_, i) => !unborn(colors[i]));
   });
   for (let t = 0; t < 100; t += DT) {
     const before = gals.map((g) => ({...g, pos: [...g.pos]}));
@@ -192,4 +202,40 @@ test('the same seed makes the same stars', () => {
     return pos;
   };
   assert.deepEqual(make(), make());
+});
+
+/*
+Young clusters form over time from gas clouds. A star that isn't born yet
+keeps its birth time, its cloud, and its offset and velocity from it; once
+added to the cloud's, it should be on a nearly circular orbit like the cloud.
+*/
+test('stars waiting to be born will start out near their cloud, moving with it', () => {
+  seed(3);
+  const g = makeGalaxy({mass: 1});
+  const n = 20000;
+  const pos = new Float32Array(n * 4);
+  const vel = new Float32Array(n * 4);
+  const colors = new Uint32Array(n);
+  const clouds = makeStars(g, n, pos, vel, colors, 0);
+  let waiting = 0;
+  let young = 0;
+  for (let i = 0; i < n; i++) {
+    const kind = colors[i] >>> 24;
+    if (kind !== KIND.old) young++;
+    if (!unborn(colors[i])) continue;
+    waiting++;
+    const birth = pos[i * 4 + 3];
+    assert.ok(birth > 0 && birth <= BIRTH.last, `born at ${birth}`);
+    const c = vel[i * 4 + 3];
+    assert.ok(Number.isInteger(c) && c < clouds.pos.length / 4);
+    const offset = Math.hypot(pos[i * 4], pos[i * 4 + 1], pos[i * 4 + 2]);
+    const cloudSpeed = Math.hypot(...clouds.vel.slice(c * 4, c * 4 + 3));
+    const extra = Math.hypot(vel[i * 4], vel[i * 4 + 1], vel[i * 4 + 2]);
+    assert.ok(offset < 0.5, `${offset} from its cloud`);
+    assert.ok(extra < 0.15 * cloudSpeed, `${extra} against ${cloudSpeed}`);
+  }
+  // with births spread over 4.3 billion years, about one cluster in seven
+  // is already shining at the start
+  const shining = 1 - waiting / young;
+  assert.ok(shining > 0.08 && shining < 0.25, `${shining} shining`);
 });

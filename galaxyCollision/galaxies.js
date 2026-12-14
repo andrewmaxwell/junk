@@ -258,13 +258,48 @@ export const galaxyParams = (gals) => {
 
 // ---------- stars ----------
 
+/*
+Young stars are born in clusters, all at once, and age from then on: hot blue
+stars burn out within about 100 million years, so a cluster fades and yellows
+as the disk's differential rotation shears it into a feather. The pink glow
+of the hydrogen they light lasts only while the hottest stars live.
+
+The disk keeps making clusters at a rate that slowly runs down as its gas is
+used up (falling by e every 2 billion years). Each cluster forms where a gas
+cloud has got to: the clouds are invisible tracers on cold circular orbits,
+moved with the stars (sim.js), and a cluster's stars appear around its cloud
+at its birth time. Without real gas (no pressure, no collisions), the clouds
+go wherever gravity takes them, tails included, and an encounter doesn't
+change the rate.
+*/
+export const BIRTH = {
+  // the oldest clusters already shining at the start, and the last to form
+  first: -300 / MYR_PER_TIME,
+  last: 4000 / MYR_PER_TIME,
+  decay: 2000 / MYR_PER_TIME,
+};
+
+// the share of disk stars that are young or yet to be born: most of them
+// are waiting at any moment, so it's more than the share shining
+const YOUNG = 0.5;
+
+// what each star is, in the top byte of its color
+export const KIND = {
+  old: 255,
+  young: 1,
+  nebula: 2,
+  // waiting to be born: young or nebula once born
+  unbornYoung: 3,
+  unbornNebula: 4,
+};
+
+// one gas cloud, and so one cluster, for every 20 stars of a galaxy
+export const clusterCount = (count) => Math.max(1, Math.floor(count / 20));
+
 const COLORS = {
   // old stars: a warm white, yellower in the middle
   bulge: [1.0, 0.68, 0.36],
   disk: [1.0, 0.86, 0.68],
-  // young clusters: hot blue stars and the pink glow of hydrogen they light
-  young: [0.4, 0.58, 1.0],
-  nebula: [1.0, 0.25, 0.5],
 };
 
 const gauss = () =>
@@ -280,33 +315,81 @@ const pack = ([r, g, b]) =>
     (255 << 24)) >>>
   0;
 
+// a young star's color is worked out from its age as it's drawn; its own
+// brightness goes in the low 16 bits instead
+const packYoung = (kind, lum) =>
+  ((kind << 24) | Math.min(65535, Math.round(lum * 4096))) >>> 0;
+
+// a birth time between BIRTH.first and BIRTH.last, at a rate falling by e
+// every BIRTH.decay
+const birthTime = () => {
+  const {first, last, decay} = BIRTH;
+  const a = Math.exp(-first / decay);
+  const b = Math.exp(-last / decay);
+  return -decay * Math.log(a - random() * (a - b));
+};
+
 /*
 Fills pos (xyz, brightness) and vel (xyz, 0) starting at star `start` with
 `count` stars of galaxy g, each on an orbit that stays put in the galaxy's own
 gravity: circular orbits, plus a little random motion in the disk.
+
+Young stars keep their birth time in pos.w instead. Those not born yet keep
+their offset from their cloud in pos.xyz, their velocity relative to it in
+vel.xyz, and their cloud's index (counting from `firstCloud`) in vel.w.
+
+Returns the gas clouds, clusterCount(count) of them, as {pos, vel}.
 */
-export const makeStars = (g, count, pos, vel, colors, start) => {
+export const makeStars = (
+  g,
+  count,
+  pos,
+  vel,
+  colors,
+  start,
+  firstCloud = 0,
+) => {
   const n = g.normal;
   const e1 = normalize(cross(n, Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]));
   const e2 = cross(n, e1);
   const s = g.size;
-  // young stars are born together in clusters, which the disk's differential
-  // rotation then shears out into spiral feathers
-  const clusters = Array.from({length: Math.max(1, count / 60)}, () => {
+  const [gx, gy, gz] = g.pos;
+  const [vx0, vy0, vz0] = g.vel;
+  // disk coordinates to the galaxy's place in the world
+  const world = (x, y, z, k) => x * e1[k] + y * e2[k] + z * n[k];
+  const omega = (R) => circularSpeed(g, R) / R;
+
+  const clouds = Array.from({length: clusterCount(count)}, () => {
     const R = -1.2 * s * Math.log((1 - random()) * (1 - random()));
     const phi = random() * 2 * Math.PI;
-    return [R * Math.cos(phi), R * Math.sin(phi)];
+    const z = 0.03 * s * Math.atanh(2 * random() - 1 || 0);
+    return {
+      R,
+      x: R * Math.cos(phi),
+      y: R * Math.sin(phi),
+      z,
+      birth: birthTime(),
+    };
+  });
+  const cloudPos = new Float32Array(clouds.length * 4);
+  const cloudVel = new Float32Array(clouds.length * 4);
+  clouds.forEach(({R, x, y, z}, c) => {
+    const vc = circularSpeed(g, Math.sqrt(R * R + z * z));
+    const sigma = 0.02 * vc;
+    const ux = (-y / R) * vc + sigma * gauss();
+    const uy = (x / R) * vc + sigma * gauss();
+    const uz = 0.6 * sigma * gauss();
+    for (let k = 0; k < 3; k++) {
+      cloudPos[c * 4 + k] = world(x, y, z, k) + g.pos[k];
+      cloudVel[c * 4 + k] = world(ux, uy, uz, k) + g.vel[k];
+    }
   });
 
   // packed colors, worked out once
   const bulgeColor = pack(COLORS.bulge);
-  const youngColor = pack(COLORS.young);
-  const nebulaColor = pack(COLORS.nebula);
   const diskColors = Array.from({length: 33}, (_, j) =>
     pack(COLORS.bulge.map((c, k) => c + ((COLORS.disk[k] - c) * j) / 32)),
   );
-  const [gx, gy, gz] = g.pos;
-  const [vx0, vy0, vz0] = g.vel;
 
   // written with plain numbers rather than little arrays, which halved the
   // time (a million stars: 580 ms to 270 ms in Node)
@@ -347,46 +430,77 @@ export const makeStars = (g, count, pos, vel, colors, start) => {
       vz = tz;
       color = bulgeColor;
       lum = brightness();
-    } else {
-      const young = kind < g.disk * 0.3;
-      let x, y, R;
-      if (young) {
-        const c = clusters[Math.floor(random() * clusters.length)];
-        x = c[0] + 0.06 * s * gauss();
-        y = c[1] + 0.06 * s * gauss();
-        R = Math.sqrt(x * x + y * y);
-      } else {
-        // exponential disk with scale length s, cut off at 6 scale lengths
-        do R = -s * Math.log((1 - random()) * (1 - random()));
-        while (R > 6 * s);
-        const phi = random() * 2 * Math.PI;
-        x = R * Math.cos(phi);
-        y = R * Math.sin(phi);
-      }
-      // thickness: sech² profile
-      const h = (young ? 0.03 : 0.08) * s;
-      const z = h * Math.atanh(2 * random() - 1 || 0);
+    } else if (kind < g.disk * YOUNG) {
+      // a young star, in one of the clusters
+      const ci = Math.floor(random() * clouds.length);
+      const c = clouds[ci];
+      const nebula = random() < 0.2;
+      let x = c.x + 0.06 * s * gauss();
+      let y = c.y + 0.06 * s * gauss();
+      const z = c.z + 0.03 * s * Math.atanh(2 * random() - 1 || 0);
+      const R = Math.sqrt(x * x + y * y);
       const vc = circularSpeed(g, Math.sqrt(R * R + z * z));
-      const sigma = (young ? 0.02 : 0.07) * vc;
-      // in disk coordinates: x along e1, y along e2, z along the normal
+      const sigma = 0.02 * vc;
+      const birth = c.birth;
+      if (birth > 0) {
+        // not born yet: where it will be around its cloud, and how it moves
+        // relative to it
+        const dx = x - c.x;
+        const dy = y - c.y;
+        const ux = sigma * gauss();
+        const uy = sigma * gauss();
+        const uz = 0.6 * sigma * gauss();
+        for (let d = 0; d < 3; d++) {
+          pos[i + d] = world(dx, dy, z - c.z, d);
+          vel[i + d] = world(ux, uy, uz, d);
+        }
+        pos[i + 3] = birth;
+        vel[i + 3] = firstCloud + ci;
+        colors[start + k] = packYoung(
+          nebula ? KIND.unbornNebula : KIND.unbornYoung,
+          brightness(),
+        );
+        continue;
+      }
+      // already shining: sheared by the disk's rotation since its birth
+      const phi = Math.atan2(y, x) + (omega(R) - omega(c.R)) * -birth;
+      x = R * Math.cos(phi);
+      y = R * Math.sin(phi);
       const ux = (-y / R) * vc + sigma * gauss();
       const uy = (x / R) * vc + sigma * gauss();
       const uz = 0.6 * sigma * gauss();
-      px = x * e1[0] + y * e2[0] + z * n[0];
-      py = x * e1[1] + y * e2[1] + z * n[1];
-      pz = x * e1[2] + y * e2[2] + z * n[2];
-      vx = ux * e1[0] + uy * e2[0] + uz * n[0];
-      vy = ux * e1[1] + uy * e2[1] + uz * n[1];
-      vz = ux * e1[2] + uy * e2[2] + uz * n[2];
-      if (young) {
-        const nebula = random() < 0.2;
-        color = nebula ? nebulaColor : youngColor;
-        lum = (nebula ? 2 : 2.5) * brightness();
-      } else {
-        // the middle of the disk is older and yellower
-        color = diskColors[Math.round(32 * Math.min(1, R / (3 * s)))];
-        lum = brightness();
-      }
+      px = world(x, y, z, 0);
+      py = world(x, y, z, 1);
+      pz = world(x, y, z, 2);
+      vx = world(ux, uy, uz, 0);
+      vy = world(ux, uy, uz, 1);
+      vz = world(ux, uy, uz, 2);
+      color = packYoung(nebula ? KIND.nebula : KIND.young, brightness());
+      lum = birth;
+    } else {
+      // exponential disk with scale length s, cut off at 6 scale lengths
+      let R;
+      do R = -s * Math.log((1 - random()) * (1 - random()));
+      while (R > 6 * s);
+      const phi = random() * 2 * Math.PI;
+      const x = R * Math.cos(phi);
+      const y = R * Math.sin(phi);
+      // thickness: sech² profile
+      const z = 0.08 * s * Math.atanh(2 * random() - 1 || 0);
+      const vc = circularSpeed(g, Math.sqrt(R * R + z * z));
+      const sigma = 0.07 * vc;
+      const ux = (-y / R) * vc + sigma * gauss();
+      const uy = (x / R) * vc + sigma * gauss();
+      const uz = 0.6 * sigma * gauss();
+      px = world(x, y, z, 0);
+      py = world(x, y, z, 1);
+      pz = world(x, y, z, 2);
+      vx = world(ux, uy, uz, 0);
+      vy = world(ux, uy, uz, 1);
+      vz = world(ux, uy, uz, 2);
+      // the middle of the disk is older and yellower
+      color = diskColors[Math.round(32 * Math.min(1, R / (3 * s)))];
+      lum = brightness();
     }
     pos[i] = px + gx;
     pos[i + 1] = py + gy;
@@ -398,4 +512,5 @@ export const makeStars = (g, count, pos, vel, colors, start) => {
     vel[i + 3] = 0;
     colors[start + k] = color;
   }
+  return {pos: cloudPos, vel: cloudVel};
 };

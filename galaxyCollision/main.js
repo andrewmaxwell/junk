@@ -3,6 +3,7 @@ import {makeCamera} from './camera.js';
 import {
   MAX_GALAXIES,
   MYR_PER_TIME,
+  clusterCount,
   encounter,
   galaxyParams,
   initCores,
@@ -167,7 +168,7 @@ const readHash = () => {
 // one worker per galaxy, made as needed and reused
 const workers = [];
 let jobs = 0;
-const starsFor = (galaxy, count, s, w) =>
+const starsFor = (galaxy, count, s, w, firstCloud) =>
   new Promise((resolve) => {
     workers[w] ??= new Worker(new URL('./starsWorker.js', import.meta.url), {
       type: 'module',
@@ -179,7 +180,7 @@ const starsFor = (galaxy, count, s, w) =>
       resolve(data);
     };
     workers[w].addEventListener('message', done);
-    workers[w].postMessage({id, galaxy, count, seed: s});
+    workers[w].postMessage({id, galaxy, count, seed: s, firstCloud});
   });
 
 // the scene being made; one that's been overtaken by a newer click is dropped
@@ -208,22 +209,33 @@ const restart = async ({view} = {}) => {
   const M = gals.reduce((sum, g) => sum + g.mass, 0);
   const counts = gals.map((g) => Math.round((count * g.mass) / M));
   counts[counts.length - 1] += count - counts.reduce((x, y) => x + y, 0);
+  // each galaxy's gas clouds follow the ones before it
+  const firstClouds = counts.map((_, i) =>
+    counts.slice(0, i).reduce((sum, c) => sum + clusterCount(c), 0),
+  );
   const made = await Promise.all(
-    gals.map((g, i) => starsFor(g, counts[i], params.seed * 31 + i, i)),
+    gals.map((g, i) =>
+      starsFor(g, counts[i], params.seed * 31 + i, i, firstClouds[i]),
+    ),
   );
   if (ticket !== making) return;
 
   const pos = new Float32Array(count * 4);
   const vel = new Float32Array(count * 4);
   const colors = new Uint32Array(count);
+  const clouds = counts.reduce((sum, c) => sum + clusterCount(c), 0);
+  const cloudPos = new Float32Array(clouds * 4);
+  const cloudVel = new Float32Array(clouds * 4);
   let start = 0;
   made.forEach((m, i) => {
     pos.set(m.pos, start * 4);
     vel.set(m.vel, start * 4);
     colors.set(m.colors, start);
+    cloudPos.set(m.clouds.pos, firstClouds[i] * 4);
+    cloudVel.set(m.clouds.vel, firstClouds[i] * 4);
     start += counts[i];
   });
-  sim.setStars(pos, vel, colors);
+  sim.setStars(pos, vel, colors, {pos: cloudPos, vel: cloudVel});
   galaxies = gals;
   time = 0;
   owed = 0;
@@ -410,6 +422,7 @@ const loop = () => {
       sim.step(encoder, {
         steps,
         dt: DT,
+        time,
         numGalaxies: galaxies.length,
         galaxies: galaxyParams(galaxies),
         path,
@@ -426,6 +439,7 @@ const loop = () => {
     // the tone curve turns from linear to logarithmic at this fraction of white
     soft: 0.01,
     refDist: 40,
+    time,
     bloom: params.bloom,
   });
   device.queue.submit([encoder.finish()]);

@@ -17,12 +17,56 @@ Far behind everything is a fixed sky of faint foreground stars, at infinity, so
 they turn with the view but never move or get closer.
 */
 
+import {KIND, MYR_PER_TIME} from './galaxies.js';
+
 const starCode = /* wgsl */ `
 struct View {
   viewProj: mat4x4f,
   brightness: f32,
   refDist: f32,
+  // galaxy time, in its own units
+  time: f32,
 }
+
+const MYR_PER_TIME = ${MYR_PER_TIME};
+
+// the color of a cluster of stars all born together, by log10 of its age in
+// millions of years: blue while its hot massive stars live, white once only
+// A stars are left, then yellow like the old disk
+const AGES = array<vec3f, 6>(
+  vec3f(0.45, 0.6, 1.0),  // 3 Myr
+  vec3f(0.6, 0.72, 1.0),  // 30 Myr
+  vec3f(0.82, 0.87, 1.0), // 100 Myr
+  vec3f(1.0, 0.93, 0.85), // 300 Myr
+  vec3f(1.0, 0.86, 0.68), // 1 Gyr
+  vec3f(1.0, 0.78, 0.55), // 3 Gyr
+);
+const AGE_LOGS = array<f32, 6>(0.5, 1.5, 2.0, 2.5, 3.0, 3.5);
+
+fn clusterColor(age: f32) -> vec3f {
+  // log10, which WGSL lacks
+  let l = log2(max(age, 3.0)) * 0.30103;
+  for (var k = 1; k < 6; k++) {
+    if (l < AGE_LOGS[k]) {
+      return mix(AGES[k - 1], AGES[k], (l - AGE_LOGS[k - 1]) / (AGE_LOGS[k] - AGE_LOGS[k - 1]));
+    }
+  }
+  return AGES[5];
+}
+
+// how a cluster's light fades as its brightest stars die, about as age^-0.8
+// (Bruzual & Charlot 2003, visible light), relative to one 10 Myr old
+fn clusterFade(age: f32) -> f32 {
+  return pow(max(age, 3.0) / 10.0, -0.8);
+}
+
+// starlight of a young star, relative to an old one of the same brightness
+const YOUNG_LIGHT = 60.0;
+// the pink glow of hydrogen lit by the hottest stars, which die within
+// about 10 million years
+const NEBULA_LIGHT = 250.0;
+const NEBULA_LIFE = 12.0;
+const NEBULA = vec3f(1.0, 0.25, 0.5);
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> pos: array<vec4f>;
@@ -37,8 +81,11 @@ struct Dot {
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> Dot {
   let star = pos[i];
-  // sky stars (negative brightness) sit at infinity, with a fixed brightness
-  let sky = star.w < 0.0;
+  let packed = colors[i];
+  let kind = packed >> 24u;
+  // sky stars (old, with negative brightness) sit at infinity, with a fixed
+  // brightness
+  let sky = kind == ${KIND.old}u && star.w < 0.0;
   let clip = view.viewProj * vec4f(star.xyz, select(1.0, 0.0, sky));
   var out: Dot;
   if (clip.w < 0.05) {
@@ -47,8 +94,22 @@ fn vs(@builtin(vertex_index) i: u32) -> Dot {
   }
   out.position = vec4f(clip.xy, 0, clip.w);
   let falloff = view.refDist / clip.w;
-  let light = select(star.w * view.brightness * falloff * falloff, -star.w, sky);
-  out.color = unpack4x8unorm(colors[i]).rgb * light;
+  if (kind == ${KIND.old}u) {
+    let light = select(star.w * view.brightness * falloff * falloff, -star.w, sky);
+    out.color = unpack4x8unorm(packed).rgb * light;
+    return out;
+  }
+  // young stars keep their birth time in w and their brightness in the low bits
+  let age = (view.time - star.w) * MYR_PER_TIME;
+  let own = f32(packed & 0xffffu) / 4096.0 * view.brightness * falloff * falloff;
+  if (kind == ${KIND.young}u) {
+    out.color = clusterColor(age) * clusterFade(age) * YOUNG_LIGHT * own;
+  } else if (kind == ${KIND.nebula}u && age < NEBULA_LIFE) {
+    out.color = NEBULA * (1.0 - age / NEBULA_LIFE) * NEBULA_LIGHT * own;
+  } else {
+    // not born yet, or a nebula that has faded
+    out.position = vec4f(2, 2, 2, 1);
+  }
   return out;
 }
 
@@ -415,7 +476,7 @@ export const makeRenderer = (device, context, format) => {
     }
     const viewData = new Float32Array(20);
     viewData.set(v.viewProj, 0);
-    viewData.set([v.brightness, v.refDist], 16);
+    viewData.set([v.brightness, v.refDist, v.time], 16);
     device.queue.writeBuffer(viewBuf, 0, viewData);
     const now = performance.now();
     ease(Math.min(0.1, (now - (exposure.last || now)) / 1000));
