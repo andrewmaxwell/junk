@@ -57,7 +57,7 @@ test('seeded populations store initial ages and inherit their parent cloud metal
     if (packed >>> 24 === KIND.old) {
       const age = ((packed >>> 8) & 255) * 50;
       assert.ok(
-        i < L.bulge ? age >= 9000 && age <= 11000 : age >= 1000 && age < 9500,
+        i < L.bulge ? age >= 9000 && age <= 11000 : age >= 300 && age <= 10000,
       );
     }
     if (packed >>> 24 === KIND.unbornYoung) {

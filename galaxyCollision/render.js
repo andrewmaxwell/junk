@@ -35,7 +35,7 @@ they turn with the view but never move or get closer.
 */
 
 import {AGES, METALS, MAX_AGE, populationTable} from './populations.js';
-import {KIND, MYR_PER_TIME} from './galaxies.js';
+import {KIND, MYR_PER_TIME, TRACER_MASS} from './galaxies.js';
 
 // optical depth per unit of gas surface density (2×10¹¹ suns per (3 kpc)²)
 const DUST = 1000;
@@ -327,9 +327,8 @@ fn vs(@builtin(vertex_index) i: u32) -> Dot {
     var color = unpack4x8unorm(packed).rgb;
     if (view.synthesis > 0.5) {
       let age = f32((packed>>8u)&255u)*50.0 + view.time*MYR_PER_TIME;
-      // Relative mass per tracer: 0.15/0.15 bulge, 0.35/1 elliptical,
-      // 0.08/0.425 old disk. Use the old disk as the unit.
-      let mass = select(select(1.0,5.3125,palette==0u),1.859375,palette==34u);
+      // the mass each tracer stands for, with an old disk star's as the unit
+      let mass = select(select(1.0,${TRACER_MASS.bulge / TRACER_MASS.disk},palette==0u),${TRACER_MASS.elliptical / TRACER_MASS.disk},palette==34u);
       color = stellarLight(age,packed)*mass;
     } else {
       if (palette<=34u) {

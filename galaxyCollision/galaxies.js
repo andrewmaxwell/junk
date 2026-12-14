@@ -13,10 +13,16 @@ import {metalByte} from './populations.js';
 
 export const MYR_PER_TIME = 5.48;
 
-// mass fractions and Plummer radii (in units of the galaxy's size)
-const TYPES = {
+/*
+Mass fractions and Plummer radii (in units of the galaxy's size). A spiral's
+disk is a fifth of its mass, as the Milky Way's (5×10¹⁰ suns of 2×10¹¹ within
+the halo's cut) is: at 2.2 scale lengths it gives about a third of the pull,
+so the disk's own gravity can swing small ripples into spiral arms. With a
+tenth (and a bulge of 0.15) it gave a sixth, and disks stayed smooth ovals.
+*/
+export const TYPES = {
   // light bulge, massive extended halo: a flat rotation curve
-  spiral: {bulge: [0.15, 0.25], halo: [0.75, 2.5], disk: 0.1},
+  spiral: {bulge: [0.1, 0.25], halo: [0.7, 2.5], disk: 0.2},
   // a heavier, wider spheroid and no disk
   elliptical: {bulge: [0.35, 0.5], halo: [0.65, 2.5], disk: 0},
 };
@@ -361,9 +367,21 @@ export const BIRTH = {
 // the share of a disk's mass that is gas
 export const GAS = 0.2;
 
+// the share of a spiral's stars in its disk
+const DISK_STARS = 0.85;
+
 // the share of disk stars that are young or yet to be born: most of them
 // are waiting at any moment, so it's more than the share shining
 const YOUNG = 0.5;
+
+// the mass each kind of old star stands for, per star of its galaxy, for
+// render.js to weigh their light: a spiral's bulge stars, an elliptical's,
+// and old disk stars
+export const TRACER_MASS = {
+  bulge: TYPES.spiral.bulge[0] / (1 - DISK_STARS),
+  elliptical: TYPES.elliptical.bulge[0],
+  disk: (TYPES.spiral.disk * (1 - GAS)) / (DISK_STARS * (1 - YOUNG)),
+};
 
 // what each particle is, in the top byte of its color
 export const KIND = {
@@ -385,22 +403,30 @@ many, each 12 times a disk star's mass, their graininess heated the disk 70%
 thicker in a billion years), then one gas cloud for every 20 stars.
 */
 export const layout = (g, stars) => {
-  const disk = g.diskM ? Math.round(stars * 0.85) : 0;
+  const disk = g.diskM ? Math.round(stars * DISK_STARS) : 0;
   const bulge = stars - disk;
   const dark = Math.max(1, stars);
   const clouds = disk ? Math.max(1, Math.floor(stars / 20)) : 0;
   return {bulge, disk, dark, clouds, total: bulge + disk + dark + clouds};
 };
 
-// Old populations store a legacy palette index, initial age in 50 Myr
-// increments and log metallicity. Zero marks a spiral bulge, 34 a spheroid.
-// Scatter uses a separate hash so changing stellar ages never changes orbits.
+/*
+Old populations store a legacy palette index, initial age in 50 Myr
+increments and log metallicity. Zero marks a spiral bulge, 34 a spheroid.
+Scatter uses a separate hash so changing stellar ages never changes orbits.
+`age` is in Gyr, give or take 1, or [youngest, oldest] for stars formed
+steadily between those ages; either way the older are a little poorer in
+metals.
+*/
 function oldPopulation(index, palette, age, dex) {
   const scatter = (Math.imul(index, 0x9e3779b1) >>> 0) / 2 ** 32 - 0.5;
+  const gyr = Array.isArray(age)
+    ? age[0] + (scatter + 0.5) * (age[1] - age[0])
+    : age + 2 * scatter;
   return (
     ((KIND.old << 24) |
       (metalByte(dex - 0.16 * scatter) << 16) |
-      (Math.round(20 * (age + 2 * scatter)) << 8) |
+      (Math.min(255, Math.max(1, Math.round(20 * gyr))) << 8) |
       palette) >>>
     0
   );
@@ -502,20 +528,30 @@ export const makeParticles = (g, stars, start = 0) => {
   const diskOrbit = (R, z, cold) => {
     const vc = circularSpeed(g, Math.max(1e-3, Math.hypot(R, z)));
     if (cold) return {vphi: vc, sR: 0.02 * vc, sz: 0.012 * vc};
-    // epicycle frequency for a flat rotation curve
-    const kappa = (Math.SQRT2 * vc) / R;
+    // the epicycle frequency from the rotation curve itself, κ² = R dΩ²/dR
+    // + 4Ω²: inside a scale length the curve still rises and κ nears 2Ω,
+    // where a flat curve's √2 Ω made the inner disk 40% hotter than Q = 1.5
+    const omega2 = (r) => enclosedMass(g, Math.max(1e-3, r)) / r ** 3;
+    const h = 0.01 * s;
+    const Rk = Math.max(R, 2 * h);
+    const kappa2 =
+      (Rk * (omega2(Rk + h) - omega2(Rk - h))) / (2 * h) + 4 * omega2(Rk);
+    const kappa = Math.sqrt(Math.max(kappa2, 1e-12));
     const sR = Math.min(0.4 * vc, (1.5 * 3.36 * surface(R)) / kappa);
     const sz = Math.sqrt(Math.PI * surface(R) * z0);
+    // σφ / σR from the epicycle, and asymmetric drift with Σ σR² falling as
+    // e^(-2R/s)
+    const ratio = Math.min(1, kappa2 / (4 * omega2(Rk)));
     const vphi = Math.sqrt(
-      Math.max(0, vc * vc - sR * sR * (0.5 + (2 * R) / s)),
+      Math.max(0, vc * vc - sR * sR * (1 - ratio + (2 * R) / s)),
     );
-    return {vphi, sR, sz};
+    return {vphi, sR, sP: sR * Math.sqrt(ratio), sz};
   };
   const diskStar = (x, y, z, cold) => {
     const R = Math.hypot(x, y);
-    const {vphi, sR, sz} = diskOrbit(R, z, cold);
+    const {vphi, sR, sP = sR / Math.SQRT2, sz} = diskOrbit(R, z, cold);
     const uR = sR * gauss();
-    const up = vphi + (sR / Math.SQRT2) * gauss();
+    const up = vphi + sP * gauss();
     const uz = sz * gauss();
     const ux = (uR * x - up * y) / R;
     const uy = (uR * y + up * x) / R;
@@ -566,12 +602,20 @@ export const makeParticles = (g, stars, start = 0) => {
       const phi = random() * 2 * Math.PI;
       const z = z0 * Math.atanh(2 * random() - 1 || 0);
       const p = diskStar(R * Math.cos(phi), R * Math.sin(phi), z, false);
-      // the middle of the disk is older and yellower
+      /*
+      Formed steadily, from when the disk started there (it grew inside
+      out: 10 Gyr ago in the middle, 7 at three scale lengths) until 300
+      Myr ago, where the clusters take over. A disk's light between its
+      clusters then has the white of A stars a few hundred Myr old in it;
+      made as one burst 2.3–8 Gyr ago, it was orange (red:green:blue 1.25 :
+      1 : 0.74 against 1.19 : 1 : 0.83), so disks looked beige with blue dots
+      though young light is half their total, as in real spirals.
+      */
       const r = R / s;
       const color = oldPopulation(
         start + i,
         1 + Math.round(32 * Math.min(1, r / 3)),
-        2.3 + 6 * Math.exp(-r / 2),
+        [0.3, 6 + 4 * Math.exp(-r / 2)],
         0.05 - 0.14 * r,
       );
       put(...p, brightness(), color, diskStarMass);

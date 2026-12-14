@@ -48,8 +48,10 @@ const GAS_FIXED = 2 ** 12;
 // the share of gas turned into stars each free-fall time of the gas around it,
 // on the 128³ grid. Finer cells resolve denser gas in a thin disk, so it
 // scales with the square root of the cell size: on the 256³ grid, at 0.08 a
-// quiet disk kept 53% of its gas after 1 Gyr instead of 62%.
-export const GAS = {efficiency: 0.08};
+// quiet disk kept 53% of its gas after 1 Gyr instead of 62%. 0.06 since disks
+// weigh a fifth of their galaxy: their denser gas at 0.08 kept 53% on both
+// grids, now 61%, about two billion years to use it up.
+export const GAS = {efficiency: 0.06};
 
 // every shader, for a grid of GRID cells along each side, with Fourier
 // transforms done LINES lines to a workgroup
