@@ -1,28 +1,26 @@
 /*
-Each galaxy is a bulge and a dark matter halo, both Plummer spheres: smooth
-balls of mass whose pull is M r / (r² + a²)^1.5. Their centers ("cores") pull
-on each other and are slowed by dynamical friction: a body moving through a
-halo drags a wake of halo behind it that pulls it back, so galaxies that pass
-close enough lose orbital energy and eventually merge.
-
-The stars are tracers. They feel every galaxy's pull but pull on nothing, so
-millions can be moved at once. This is the restricted approach of Toomre &
-Toomre (1972), which first showed that tidal tails and bridges come from
-gravity alone.
+Each galaxy is a dark matter halo and a bulge, both Plummer spheres, and for
+a spiral a disk, all made of particles that pull on each other (sim.js works
+out their gravity on a grid). Nothing about how galaxies slow down, merge or
+lose their halos is put in by hand: dynamical friction, tidal stripping,
+tails, bars and spiral arms all come out of gravity.
 
 Units: G = 1, length = 3 kpc, mass = 2e11 suns. Then the unit of time is
 about 5.5 million years and of speed about 550 km/s.
 */
 
 export const MYR_PER_TIME = 5.48;
-export const MAX_GALAXIES = 8;
 
+// mass fractions and Plummer radii (in units of the galaxy's size)
 const TYPES = {
   // light bulge, massive extended halo: a flat rotation curve
-  spiral: {bulge: [0.15, 0.25], halo: [0.85, 2.5], disk: 0.85},
+  spiral: {bulge: [0.15, 0.25], halo: [0.75, 2.5], disk: 0.1},
   // a heavier, wider spheroid and no disk
   elliptical: {bulge: [0.35, 0.5], halo: [0.65, 2.5], disk: 0},
 };
+// halos are cut off at this many Plummer radii (where 94% of the mass is
+// inside), so they fit in the gravity grid
+const HALO_CUT = 5;
 
 // seeded, so that a shared link makes exactly the same galaxies (mulberry32)
 let state = 1;
@@ -37,10 +35,7 @@ export const random = () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-const plummer = (m, a, r2) => m / (r2 + a * a) ** 1.5;
-
 const add = (a, b, s = 1) => a.map((v, i) => v + b[i] * s);
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
@@ -67,24 +62,69 @@ export const makeGalaxy = ({
     mass,
     type,
     size,
-    disk: t.disk,
     bulgeM: t.bulge[0] * mass,
     bulgeA: t.bulge[1] * size,
     haloM: t.halo[0] * mass,
     haloA: t.halo[1] * size,
+    diskM: t.disk * mass,
     // the disk spins around this
     normal: normalize(normal),
     pos: [...pos],
     vel: [...vel],
-    acc: [0, 0, 0],
   };
 };
 
-// pull of a galaxy's own mass at distance r from its center, per unit r
-const pullPerR = (g, r2) =>
-  plummer(g.bulgeM, g.bulgeA, r2) + plummer(g.haloM, g.haloA, r2);
+// mass inside radius r of a Plummer sphere of mass m and radius a
+const plummerMass = (m, a, r) => (m * r ** 3) / (r * r + a * a) ** 1.5;
+const plummerDensity = (m, a, r) =>
+  ((3 * m) / (4 * Math.PI * a ** 3)) * (1 + (r * r) / (a * a)) ** -2.5;
+const haloCut = (g) => HALO_CUT * g.haloA;
 
-const circularSpeed = (g, r) => Math.sqrt(r * r * pullPerR(g, r * r));
+/*
+The gravity grid (sim.js) smooths gravity like Plummer softening of this
+length: checkPhysics.mjs measures a point mass's pull at 0.774 of M/r² at 1
+unit and 0.936 at 2, and both give 0.42. Particles start with the speeds
+that balance that softened pull; balanced against the true pull instead,
+bulges (smaller than a grid cell) were too hot and boiled off into a haze.
+*/
+export const SOFTENING = 0.42;
+
+// the galaxy's mass inside radius r, counting the disk as if it were round,
+// as far as its softened pull goes (pull = this / r²)
+export const enclosedMass = (g, r) => {
+  const e2 = SOFTENING ** 2;
+  const soft = (a) => Math.sqrt(a * a + e2);
+  const haloAll = g.haloM / plummerMass(1, g.haloA, haloCut(g));
+  return (
+    plummerMass(haloAll, soft(g.haloA), Math.min(r, haloCut(g))) +
+    plummerMass(g.bulgeM, soft(g.bulgeA), r) +
+    (g.diskM * (1 - (1 + r / g.size) * Math.exp(-r / g.size)) * r ** 3) /
+      (r * r + e2) ** 1.5
+  );
+};
+
+export const circularSpeed = (g, r) => Math.sqrt(enclosedMass(g, r) / r);
+
+/*
+A round component's velocity dispersion squared at each radius, from the
+Jeans equation for isotropic orbits in the galaxy's whole mass:
+σ²(r) = 1/ρ ∫_r^∞ ρ M(r') / r'² dr'. Worked out once on a log grid.
+*/
+const jeans = (g, m, a, rmax) => {
+  const K = 300;
+  const r0 = 1e-3 * a;
+  const at = (k) => r0 * (rmax / r0) ** (k / (K - 1));
+  const table = new Float64Array(K);
+  const f = (r) => (plummerDensity(m, a, r) * enclosedMass(g, r)) / (r * r);
+  let integral = 0;
+  for (let k = K - 1; k > 0; k--) {
+    integral += 0.5 * (f(at(k)) + f(at(k - 1))) * (at(k) - at(k - 1));
+    table[k - 1] = integral / plummerDensity(m, a, at(k - 1));
+  }
+  const scale = (K - 1) / Math.log(rmax / r0);
+  return (r) =>
+    table[Math.min(K - 1, Math.max(0, Math.round(Math.log(r / r0) * scale)))];
+};
 
 /*
 A disk's spin axis from Toomre & Toomre's (1972) angles, for an orbit that
@@ -146,117 +186,7 @@ export const encounter = (a, b, peri, startDist, angles) => {
   }
 };
 
-// ---------- core motion ----------
-
-// Abramowitz & Stegun 7.1.26, good to 1e-7
-const erf = (x) => {
-  const t = 1 / (1 + 0.3275911 * x);
-  const y =
-    1 -
-    ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) *
-      t +
-      0.254829592) *
-      t *
-      Math.exp(-x * x);
-  return y;
-};
-
-/*
-Chandrasekhar's dynamical friction on a body of mass m moving at speed u
-through a halo of local density rho whose stars move with dispersion sigma,
-divided by u³ (it multiplies the velocity vector), without the Coulomb
-logarithm: the `strength` setting stands in for it.
-*/
-const friction = (m, rho, sigma2, u) => {
-  const s = Math.sqrt(2 * sigma2);
-  const X = u / s;
-  // for slow bodies erf(X) - 2X e^-X² / √π ≈ 4X³ / (3√π), so f/u³ stays finite
-  const f =
-    X < 1e-3
-      ? 4 / (3 * Math.sqrt(Math.PI) * s ** 3)
-      : (erf(X) - (2 * X * Math.exp(-X * X)) / Math.sqrt(Math.PI)) / u ** 3;
-  return 4 * Math.PI * m * rho * f;
-};
-
-// a Plummer halo's density and (isotropic) velocity dispersion squared
-const haloDensity = (g, r2) =>
-  ((3 * g.haloM) / (4 * Math.PI * g.haloA ** 3)) *
-  (1 + r2 / g.haloA ** 2) ** -2.5;
-const haloSigma2 = (g, r2) => g.haloM / (6 * Math.sqrt(r2 + g.haloA ** 2));
-
-const accelerations = (gals, strength) => {
-  for (const g of gals) g.acc = [0, 0, 0];
-  for (let i = 0; i < gals.length; i++) {
-    const a = gals[i];
-    for (let j = i + 1; j < gals.length; j++) {
-      const b = gals[j];
-      const d = add(b.pos, a.pos, -1);
-      const r2 = dot(d, d);
-      // the pull between two Plummer spheres, component by component
-      let f = 0;
-      for (const [ma, aa] of [
-        [a.bulgeM, a.bulgeA],
-        [a.haloM, a.haloA],
-      ]) {
-        for (const [mb, ab] of [
-          [b.bulgeM, b.bulgeA],
-          [b.haloM, b.haloA],
-        ]) {
-          f += (ma * mb) / (r2 + aa * aa + ab * ab) ** 1.5;
-        }
-      }
-      // each drags a wake through the other's halo; equal and opposite
-      // forces, so momentum is kept and the center of mass stays put
-      const v = add(a.vel, b.vel, -1);
-      const u = Math.hypot(...v);
-      const drag =
-        strength *
-        (a.mass * friction(a.mass, haloDensity(b, r2), haloSigma2(b, r2), u) +
-          b.mass * friction(b.mass, haloDensity(a, r2), haloSigma2(a, r2), u));
-      const force = add(
-        d.map((x) => x * f),
-        v,
-        -drag,
-      );
-      a.acc = add(a.acc, force, 1 / a.mass);
-      b.acc = add(b.acc, force, -1 / b.mass);
-    }
-  }
-};
-
-/*
-Moves the cores `steps` steps with leapfrog, and returns where they were at
-each step boundary (steps + 1 snapshots) for the stars to follow.
-*/
-export const stepCores = (gals, steps, dt, strength) => {
-  const path = new Float32Array((steps + 1) * MAX_GALAXIES * 4);
-  const record = (s) =>
-    gals.forEach((g, i) => path.set(g.pos, (s * MAX_GALAXIES + i) * 4));
-  record(0);
-  for (let s = 1; s <= steps; s++) {
-    for (const g of gals) {
-      g.vel = add(g.vel, g.acc, dt / 2);
-      g.pos = add(g.pos, g.vel, dt);
-    }
-    accelerations(gals, strength);
-    for (const g of gals) g.vel = add(g.vel, g.acc, dt / 2);
-    record(s);
-  }
-  return path;
-};
-
-export const initCores = (gals, strength) => accelerations(gals, strength);
-
-// bulge mass, bulge a², halo mass, halo a², for the stars' shader
-export const galaxyParams = (gals) => {
-  const out = new Float32Array(MAX_GALAXIES * 4);
-  gals.forEach((g, i) =>
-    out.set([g.bulgeM, g.bulgeA ** 2, g.haloM, g.haloA ** 2], i * 4),
-  );
-  return out;
-};
-
-// ---------- stars ----------
+// ---------- particles ----------
 
 /*
 Young stars are born in clusters, all at once, and age from then on: hot blue
@@ -266,11 +196,13 @@ of the hydrogen they light lasts only while the hottest stars live.
 
 The disk keeps making clusters at a rate that slowly runs down as its gas is
 used up (falling by e every 2 billion years). Each cluster forms where a gas
-cloud has got to: the clouds are invisible tracers on cold circular orbits,
-moved with the stars (sim.js), and a cluster's stars appear around its cloud
-at its birth time. Without real gas (no pressure, no collisions), the clouds
-go wherever gravity takes them, tails included, and an encounter doesn't
-change the rate.
+cloud has got to: the clouds are invisible, massless particles on cold
+circular orbits, and a cluster's stars appear around its cloud at its birth
+time (sim.js). Without real gas (no pressure, no collisions), the clouds go
+wherever gravity takes them, tails included, and an encounter doesn't change
+the rate.
+
+Young stars and clouds carry no mass, so the disk's mass is in its old stars.
 */
 export const BIRTH = {
   // the oldest clusters already shining at the start, and the last to form
@@ -283,7 +215,7 @@ export const BIRTH = {
 // are waiting at any moment, so it's more than the share shining
 const YOUNG = 0.5;
 
-// what each star is, in the top byte of its color
+// what each particle is, in the top byte of its color
 export const KIND = {
   old: 255,
   young: 1,
@@ -291,10 +223,25 @@ export const KIND = {
   // waiting to be born: young or nebula once born
   unbornYoung: 3,
   unbornNebula: 4,
+  // dark matter and gas clouds aren't drawn
+  dark: 5,
+  cloud: 6,
 };
 
-// one gas cloud, and so one cluster, for every 20 stars of a galaxy
-export const clusterCount = (count) => Math.max(1, Math.floor(count / 20));
+/*
+How a galaxy with `stars` visible stars is laid out, in this order: bulge
+stars (a block, so sim.js can find the galaxy's middle from a few of them),
+disk stars, dark matter (as many particles as stars: with a quarter as
+many, each 12 times a disk star's mass, their graininess heated the disk 70%
+thicker in a billion years), then one gas cloud for every 20 stars.
+*/
+export const layout = (g, stars) => {
+  const disk = g.diskM ? Math.round(stars * 0.85) : 0;
+  const bulge = stars - disk;
+  const dark = Math.max(1, stars);
+  const clouds = disk ? Math.max(1, Math.floor(stars / 20)) : 0;
+  return {bulge, disk, dark, clouds, total: bulge + disk + dark + clouds};
+};
 
 const COLORS = {
   // old stars: a warm white, yellower in the middle
@@ -308,11 +255,11 @@ const gauss = () =>
 // most stars dim, a few bright: makes the disk sparkle
 const brightness = () => 0.5 - 0.5 * Math.log(1 - random());
 
-const pack = ([r, g, b]) =>
+const pack = ([r, g, b], kind = KIND.old) =>
   (Math.round(r * 255) |
     (Math.round(g * 255) << 8) |
     (Math.round(b * 255) << 16) |
-    (255 << 24)) >>>
+    (kind << 24)) >>>
   0;
 
 // a young star's color is worked out from its age as it's drawn; its own
@@ -329,37 +276,117 @@ const birthTime = () => {
   return -decay * Math.log(a - random() * (a - b));
 };
 
+// a point of a Plummer sphere, out to rmax
+const plummerRadius = (a, rmax) => {
+  let r;
+  do r = a / Math.sqrt((1 - random()) ** (-2 / 3) - 1);
+  while (r > rmax);
+  return r;
+};
+
+const direction = () => normalize([gauss(), gauss(), gauss()]);
+
 /*
-Fills pos (xyz, brightness) and vel (xyz, 0) starting at star `start` with
-`count` stars of galaxy g, each on an orbit that stays put in the galaxy's own
-gravity: circular orbits, plus a little random motion in the disk.
-
-Young stars keep their birth time in pos.w instead. Those not born yet keep
-their offset from their cloud in pos.xyz, their velocity relative to it in
-vel.xyz, and their cloud's index (counting from `firstCloud`) in vel.w.
-
-Returns the gas clouds, clusterCount(count) of them, as {pos, vel}.
+All of galaxy g's particles, laid out as in `layout`, for a galaxy whose
+first particle is number `start` of all of them:
+- pos: xyz, and brightness (old stars), birth time (young stars) or 0
+- vel: xyz, and for a star not born yet the number of its cloud
+- colors: packed color, kind in the top byte (young stars: brightness below)
+- mass: each particle's mass (0 for young stars and clouds)
+A star not born yet keeps its offset from its cloud in pos.xyz and its
+velocity relative to the cloud in vel.xyz.
 */
-export const makeStars = (
-  g,
-  count,
-  pos,
-  vel,
-  colors,
-  start,
-  firstCloud = 0,
-) => {
+export const makeParticles = (g, stars, start = 0) => {
+  const L = layout(g, stars);
+  const pos = new Float32Array(L.total * 4);
+  const vel = new Float32Array(L.total * 4);
+  const colors = new Uint32Array(L.total);
+  const mass = new Float32Array(L.total);
   const n = g.normal;
   const e1 = normalize(cross(n, Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]));
   const e2 = cross(n, e1);
   const s = g.size;
-  const [gx, gy, gz] = g.pos;
-  const [vx0, vy0, vz0] = g.vel;
   // disk coordinates to the galaxy's place in the world
   const world = (x, y, z, k) => x * e1[k] + y * e2[k] + z * n[k];
+  let i = 0;
+  const put = (px, py, pz, vx, vy, vz, w, color, m, vw = 0) => {
+    const j = i * 4;
+    pos[j] = px + g.pos[0];
+    pos[j + 1] = py + g.pos[1];
+    pos[j + 2] = pz + g.pos[2];
+    pos[j + 3] = w;
+    vel[j] = vx + g.vel[0];
+    vel[j + 1] = vy + g.vel[1];
+    vel[j + 2] = vz + g.vel[2];
+    vel[j + 3] = vw;
+    colors[i] = color;
+    mass[i] = m;
+    i++;
+  };
+
+  // round components: random directions, isotropic Gaussian velocities
+  const sphere = (count, m, a, rmax, color, visible) => {
+    const sigma2 = jeans(g, m, a, rmax);
+    for (let k = 0; k < count; k++) {
+      const r = plummerRadius(a, rmax);
+      const [dx, dy, dz] = direction();
+      const sd = Math.sqrt(sigma2(r));
+      put(
+        dx * r,
+        dy * r,
+        dz * r,
+        sd * gauss(),
+        sd * gauss(),
+        sd * gauss(),
+        visible ? brightness() : 0,
+        color,
+        m / count,
+      );
+    }
+  };
+  sphere(L.bulge, g.bulgeM, g.bulgeA, 12 * g.bulgeA, pack(COLORS.bulge), true);
+
+  /*
+  The disk: exponential, scale length s, sech² thickness. Old stars have the
+  random motions that keep a massive disk from clumping (Toomre's Q = 1.5),
+  orbit a little slower than circular to make up for it (asymmetric drift),
+  and are as thick as their vertical motions hold up. Young stars and clouds
+  are colder and thinner.
+  */
+  const z0 = 0.1 * s;
+  const surface = (R) => (g.diskM / (2 * Math.PI * s * s)) * Math.exp(-R / s);
+  const diskOrbit = (R, z, cold) => {
+    const vc = circularSpeed(g, Math.max(1e-3, Math.hypot(R, z)));
+    if (cold) return {vphi: vc, sR: 0.02 * vc, sz: 0.012 * vc};
+    // epicycle frequency for a flat rotation curve
+    const kappa = (Math.SQRT2 * vc) / R;
+    const sR = Math.min(0.4 * vc, (1.5 * 3.36 * surface(R)) / kappa);
+    const sz = Math.sqrt(Math.PI * surface(R) * z0);
+    const vphi = Math.sqrt(
+      Math.max(0, vc * vc - sR * sR * (0.5 + (2 * R) / s)),
+    );
+    return {vphi, sR, sz};
+  };
+  const diskStar = (x, y, z, cold) => {
+    const R = Math.hypot(x, y);
+    const {vphi, sR, sz} = diskOrbit(R, z, cold);
+    const uR = sR * gauss();
+    const up = vphi + (sR / Math.SQRT2) * gauss();
+    const uz = sz * gauss();
+    const ux = (uR * x - up * y) / R;
+    const uy = (uR * y + up * x) / R;
+    return [
+      world(x, y, z, 0),
+      world(x, y, z, 1),
+      world(x, y, z, 2),
+      world(ux, uy, uz, 0),
+      world(ux, uy, uz, 1),
+      world(ux, uy, uz, 2),
+    ];
+  };
   const omega = (R) => circularSpeed(g, R) / R;
 
-  const clouds = Array.from({length: clusterCount(count)}, () => {
+  const clouds = Array.from({length: L.clouds}, () => {
     const R = -1.2 * s * Math.log((1 - random()) * (1 - random()));
     const phi = random() * 2 * Math.PI;
     const z = 0.03 * s * Math.atanh(2 * random() - 1 || 0);
@@ -371,146 +398,81 @@ export const makeStars = (
       birth: birthTime(),
     };
   });
-  const cloudPos = new Float32Array(clouds.length * 4);
-  const cloudVel = new Float32Array(clouds.length * 4);
-  clouds.forEach(({R, x, y, z}, c) => {
-    const vc = circularSpeed(g, Math.sqrt(R * R + z * z));
-    const sigma = 0.02 * vc;
-    const ux = (-y / R) * vc + sigma * gauss();
-    const uy = (x / R) * vc + sigma * gauss();
-    const uz = 0.6 * sigma * gauss();
-    for (let k = 0; k < 3; k++) {
-      cloudPos[c * 4 + k] = world(x, y, z, k) + g.pos[k];
-      cloudVel[c * 4 + k] = world(ux, uy, uz, k) + g.vel[k];
-    }
-  });
+  const firstCloud = start + L.bulge + L.disk + L.dark;
 
-  // packed colors, worked out once
-  const bulgeColor = pack(COLORS.bulge);
   const diskColors = Array.from({length: 33}, (_, j) =>
     pack(COLORS.bulge.map((c, k) => c + ((COLORS.disk[k] - c) * j) / 32)),
   );
-
-  // written with plain numbers rather than little arrays, which halved the
-  // time (a million stars: 580 ms to 270 ms in Node)
-  for (let k = 0; k < count; k++) {
-    const i = (start + k) * 4;
-    let px, py, pz, vx, vy, vz, color, lum;
-    const kind = random();
-    if (kind >= g.disk) {
-      // spheroid: Plummer distributed, each on a circular orbit in a random plane
-      const a = g.type === 'elliptical' ? 0.5 * s : g.bulgeA;
-      let r;
-      do r = a / Math.sqrt((1 - random()) ** (-2 / 3) - 1);
-      while (r > 12 * a);
-      // a random direction, and a random direction across it to orbit along
-      let dx = gauss();
-      let dy = gauss();
-      let dz = gauss();
-      let l = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      dx /= l;
-      dy /= l;
-      dz /= l;
-      const ox = gauss();
-      const oy = gauss();
-      const oz = gauss();
-      let tx = oy * dz - oz * dy;
-      let ty = oz * dx - ox * dz;
-      let tz = ox * dy - oy * dx;
-      l = Math.sqrt(tx * tx + ty * ty + tz * tz);
-      const speed = circularSpeed(g, r) / l;
-      tx *= speed;
-      ty *= speed;
-      tz *= speed;
-      px = dx * r;
-      py = dy * r;
-      pz = dz * r;
-      vx = tx;
-      vy = ty;
-      vz = tz;
-      color = bulgeColor;
-      lum = brightness();
-    } else if (kind < g.disk * YOUNG) {
-      // a young star, in one of the clusters
-      const ci = Math.floor(random() * clouds.length);
-      const c = clouds[ci];
-      const nebula = random() < 0.2;
-      let x = c.x + 0.06 * s * gauss();
-      let y = c.y + 0.06 * s * gauss();
-      const z = c.z + 0.03 * s * Math.atanh(2 * random() - 1 || 0);
-      const R = Math.sqrt(x * x + y * y);
-      const vc = circularSpeed(g, Math.sqrt(R * R + z * z));
-      const sigma = 0.02 * vc;
-      const birth = c.birth;
-      if (birth > 0) {
-        // not born yet: where it will be around its cloud, and how it moves
-        // relative to it
-        const dx = x - c.x;
-        const dy = y - c.y;
-        const ux = sigma * gauss();
-        const uy = sigma * gauss();
-        const uz = 0.6 * sigma * gauss();
-        for (let d = 0; d < 3; d++) {
-          pos[i + d] = world(dx, dy, z - c.z, d);
-          vel[i + d] = world(ux, uy, uz, d);
-        }
-        pos[i + 3] = birth;
-        vel[i + 3] = firstCloud + ci;
-        colors[start + k] = packYoung(
-          nebula ? KIND.unbornNebula : KIND.unbornYoung,
-          brightness(),
-        );
-        continue;
-      }
-      // already shining: sheared by the disk's rotation since its birth
-      const phi = Math.atan2(y, x) + (omega(R) - omega(c.R)) * -birth;
-      x = R * Math.cos(phi);
-      y = R * Math.sin(phi);
-      const ux = (-y / R) * vc + sigma * gauss();
-      const uy = (x / R) * vc + sigma * gauss();
-      const uz = 0.6 * sigma * gauss();
-      px = world(x, y, z, 0);
-      py = world(x, y, z, 1);
-      pz = world(x, y, z, 2);
-      vx = world(ux, uy, uz, 0);
-      vy = world(ux, uy, uz, 1);
-      vz = world(ux, uy, uz, 2);
-      color = packYoung(nebula ? KIND.nebula : KIND.young, brightness());
-      lum = birth;
-    } else {
-      // exponential disk with scale length s, cut off at 6 scale lengths
+  const oldStars = Math.round(L.disk * (1 - YOUNG));
+  const diskStarMass = g.diskM / Math.max(1, oldStars);
+  let oldMade = 0;
+  for (let k = 0; k < L.disk; k++) {
+    // old stars first in each run, but mixed through the disk
+    const old =
+      oldMade < oldStars &&
+      (random() < 1 - YOUNG || L.disk - k <= oldStars - oldMade);
+    if (old) {
+      oldMade++;
       let R;
       do R = -s * Math.log((1 - random()) * (1 - random()));
       while (R > 6 * s);
       const phi = random() * 2 * Math.PI;
-      const x = R * Math.cos(phi);
-      const y = R * Math.sin(phi);
-      // thickness: sech² profile
-      const z = 0.08 * s * Math.atanh(2 * random() - 1 || 0);
-      const vc = circularSpeed(g, Math.sqrt(R * R + z * z));
-      const sigma = 0.07 * vc;
-      const ux = (-y / R) * vc + sigma * gauss();
-      const uy = (x / R) * vc + sigma * gauss();
-      const uz = 0.6 * sigma * gauss();
-      px = world(x, y, z, 0);
-      py = world(x, y, z, 1);
-      pz = world(x, y, z, 2);
-      vx = world(ux, uy, uz, 0);
-      vy = world(ux, uy, uz, 1);
-      vz = world(ux, uy, uz, 2);
+      const z = z0 * Math.atanh(2 * random() - 1 || 0);
+      const p = diskStar(R * Math.cos(phi), R * Math.sin(phi), z, false);
       // the middle of the disk is older and yellower
-      color = diskColors[Math.round(32 * Math.min(1, R / (3 * s)))];
-      lum = brightness();
+      const color = diskColors[Math.round(32 * Math.min(1, R / (3 * s)))];
+      put(...p, brightness(), color, diskStarMass);
+      continue;
     }
-    pos[i] = px + gx;
-    pos[i + 1] = py + gy;
-    pos[i + 2] = pz + gz;
-    pos[i + 3] = lum;
-    vel[i] = vx + vx0;
-    vel[i + 1] = vy + vy0;
-    vel[i + 2] = vz + vz0;
-    vel[i + 3] = 0;
-    colors[start + k] = color;
+    // a young star, in one of the clusters
+    const ci = Math.floor(random() * clouds.length);
+    const c = clouds[ci];
+    const nebula = random() < 0.2;
+    const x = c.x + 0.06 * s * gauss();
+    const y = c.y + 0.06 * s * gauss();
+    const z = c.z + 0.03 * s * Math.atanh(2 * random() - 1 || 0);
+    const lum = brightness();
+    if (c.birth > 0) {
+      // not born yet: where it will be around its cloud, and how it moves
+      // relative to it
+      const vc = circularSpeed(g, Math.hypot(c.R, c.z));
+      const sigma = 0.02 * vc;
+      const [ux, uy, uz] = [gauss(), gauss(), 0.6 * gauss()].map(
+        (u) => u * sigma,
+      );
+      const dx = x - c.x;
+      const dy = y - c.y;
+      const dz = z - c.z;
+      const j = i * 4;
+      for (let d = 0; d < 3; d++) {
+        pos[j + d] = world(dx, dy, dz, d);
+        vel[j + d] = world(ux, uy, uz, d);
+      }
+      pos[j + 3] = c.birth;
+      vel[j + 3] = firstCloud + ci;
+      colors[i] = packYoung(nebula ? KIND.unbornNebula : KIND.unbornYoung, lum);
+      mass[i] = 0;
+      i++;
+      continue;
+    }
+    // already shining: sheared by the disk's rotation since its birth
+    const R = Math.hypot(x, y);
+    const phi = Math.atan2(y, x) + (omega(R) - omega(c.R)) * -c.birth;
+    const p = diskStar(R * Math.cos(phi), R * Math.sin(phi), z, true);
+    put(...p, c.birth, packYoung(nebula ? KIND.nebula : KIND.young, lum), 0);
   }
-  return {pos: cloudPos, vel: cloudVel};
+
+  sphere(
+    L.dark,
+    g.haloM,
+    g.haloA,
+    haloCut(g),
+    pack([0, 0, 0], KIND.dark),
+    false,
+  );
+
+  for (const c of clouds) {
+    put(...diskStar(c.x, c.y, c.z, true), 0, pack([0, 0, 0], KIND.cloud), 0);
+  }
+  return {pos, vel, colors, mass};
 };

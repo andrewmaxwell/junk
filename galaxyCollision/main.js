@@ -1,20 +1,16 @@
 import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
 import {makeCamera} from './camera.js';
 import {
-  MAX_GALAXIES,
   MYR_PER_TIME,
-  clusterCount,
   encounter,
-  galaxyParams,
-  initCores,
+  layout,
   makeGalaxy,
   random,
   seed,
-  stepCores,
 } from './galaxies.js';
 import {presets} from './presets.js';
 import {makeRenderer} from './render.js';
-import {MAX_STEPS, makeSim} from './sim.js';
+import {makeSim} from './sim.js';
 
 let failed = false;
 const fail = (msg) => {
@@ -57,13 +53,15 @@ const timeLabel = document.querySelector('#time');
 const captionLabel = document.querySelector('#caption');
 const hint = document.querySelector('#hint');
 
-// how far the galaxies start apart (48 kpc), and the time step. Leapfrog at
-// 0.08 keeps an isolated disk's star energies within 1e-3 over 2.7 billion
-// years (median 5e-6); see galaxies.test.js.
+// how far the galaxies start apart (48 kpc), and the time step (0.88 Myr):
+// halving it changed nothing checkPhysics.mjs measures, doubling it moved
+// the Antennae's merger from 860 to 1175 Myr
 const START_DIST = 16;
-const DT = 0.08;
+const DT = 0.16;
+// steps a frame may take at most: the budget adapts to the GPU (see loop)
+const MAX_STEPS = 32;
 
-// phones get fewer stars: drawing is what costs, not moving them
+// phones get fewer stars
 const phone = matchMedia('(pointer: coarse)').matches;
 
 const encounterKeys = [
@@ -79,15 +77,10 @@ const encounterKeys = [
 const params = {
   preset: 'antennae',
   seed: 1,
-  stars: phone ? 500000 : 2000000,
+  stars: phone ? 500000 : 1000000,
   // millions of years of galaxy time per second of ours
   speed: 80,
   paused: false,
-  // how strongly dynamical friction pulls galaxies together. Chandrasekhar's
-  // formula treats each galaxy as a point, which overstates the drag between
-  // two big overlapping halos; at 0.15, equal galaxies fly apart after their
-  // first pass and fall back together to merge a billion or two years later
-  friction: 0.15,
   ...Object.fromEntries(encounterKeys.map((k) => [k, presets.antennae[k]])),
   // on top of auto exposure
   brightness: 1,
@@ -97,6 +90,8 @@ const params = {
 };
 
 let galaxies = [];
+// how many stars are drawn, which sets each one's share of the light
+let shown = 1;
 let time = 0;
 // galaxy time owed to the simulation, in its own units
 let owed = 0;
@@ -141,7 +136,6 @@ const writeHash = () => {
   if (params.preset === 'custom' || presets[params.preset]?.group) {
     q.set('seed', params.seed);
   }
-  if (params.friction !== 0.15) q.set('friction', params.friction);
   const rest = q.toString();
   history.replaceState(null, '', `#${params.preset}${rest ? `&${rest}` : ''}`);
 };
@@ -154,7 +148,7 @@ const readHash = () => {
   if (presets[name] && !presets[name].group) {
     for (const k of encounterKeys) params[k] = presets[name][k];
   }
-  for (const k of [...encounterKeys, 'seed', 'friction']) {
+  for (const k of [...encounterKeys, 'seed']) {
     if (!q.has(k)) continue;
     const v = q.get(k);
     params[k] = k === 'typeB' ? v : Number(v);
@@ -168,7 +162,7 @@ const readHash = () => {
 // one worker per galaxy, made as needed and reused
 const workers = [];
 let jobs = 0;
-const starsFor = (galaxy, count, s, w, firstCloud) =>
+const particlesFor = (galaxy, stars, s, w, start) =>
   new Promise((resolve) => {
     workers[w] ??= new Worker(new URL('./starsWorker.js', import.meta.url), {
       type: 'module',
@@ -180,7 +174,7 @@ const starsFor = (galaxy, count, s, w, firstCloud) =>
       resolve(data);
     };
     workers[w].addEventListener('message', done);
-    workers[w].postMessage({id, galaxy, count, seed: s, firstCloud});
+    workers[w].postMessage({id, galaxy, stars, seed: s, start});
   });
 
 // the scene being made; one that's been overtaken by a newer click is dropped
@@ -199,8 +193,6 @@ const restart = async ({view} = {}) => {
     encounter(a, b, params.pericenter, START_DIST, params);
     gals = [a, b];
   }
-  gals = gals.slice(0, MAX_GALAXIES);
-  initCores(gals, params.friction);
   writeHash();
   gui.controllersRecursive().forEach((c) => c.updateDisplay());
 
@@ -209,35 +201,43 @@ const restart = async ({view} = {}) => {
   const M = gals.reduce((sum, g) => sum + g.mass, 0);
   const counts = gals.map((g) => Math.round((count * g.mass) / M));
   counts[counts.length - 1] += count - counts.reduce((x, y) => x + y, 0);
-  // each galaxy's gas clouds follow the ones before it
-  const firstClouds = counts.map((_, i) =>
-    counts.slice(0, i).reduce((sum, c) => sum + clusterCount(c), 0),
+  // where each galaxy's particles start among all of them
+  const layouts = gals.map((g, i) => layout(g, counts[i]));
+  const starts = layouts.map((_, i) =>
+    layouts.slice(0, i).reduce((sum, l) => sum + l.total, 0),
   );
   const made = await Promise.all(
     gals.map((g, i) =>
-      starsFor(g, counts[i], params.seed * 31 + i, i, firstClouds[i]),
+      particlesFor(g, counts[i], params.seed * 31 + i, i, starts[i]),
     ),
   );
   if (ticket !== making) return;
 
-  const pos = new Float32Array(count * 4);
-  const vel = new Float32Array(count * 4);
-  const colors = new Uint32Array(count);
-  const clouds = counts.reduce((sum, c) => sum + clusterCount(c), 0);
-  const cloudPos = new Float32Array(clouds * 4);
-  const cloudVel = new Float32Array(clouds * 4);
-  let start = 0;
+  const total = layouts.reduce((sum, l) => sum + l.total, 0);
+  const pos = new Float32Array(total * 4);
+  const vel = new Float32Array(total * 4);
+  const colors = new Uint32Array(total);
+  const mass = new Float32Array(total);
   made.forEach((m, i) => {
-    pos.set(m.pos, start * 4);
-    vel.set(m.vel, start * 4);
-    colors.set(m.colors, start);
-    cloudPos.set(m.clouds.pos, firstClouds[i] * 4);
-    cloudVel.set(m.clouds.vel, firstClouds[i] * 4);
-    start += counts[i];
+    pos.set(m.pos, starts[i] * 4);
+    vel.set(m.vel, starts[i] * 4);
+    colors.set(m.colors, starts[i]);
+    mass.set(m.mass, starts[i]);
   });
-  sim.setStars(pos, vel, colors, {pos: cloudPos, vel: cloudVel});
+  // each galaxy's bulge comes first in its particles
+  sim.setParticles(
+    pos,
+    vel,
+    colors,
+    mass,
+    layouts.map((l, i) => [starts[i], l.bulge]),
+  );
   galaxies = gals;
+  shown = count;
   time = 0;
+  // start at this scene's pace, not eased from the last one's
+  paceNow = paceFor();
+  paceGoal = Math.log(paceNow);
   owed = 0;
   if (view) Object.assign(cam, view);
   // a fixed view that takes in the main action, set once: how far the stars
@@ -327,10 +327,6 @@ orbit
   .add(params, 'omegaB', -180, 180, 1)
   .name('B turn ω°')
   .onFinishChange(custom);
-orbit
-  .add(params, 'friction', 0, 0.5, 0.01)
-  .name('dynamical friction')
-  .onFinishChange(restart);
 orbit.close();
 
 const style = gui.addFolder('Look');
@@ -415,28 +411,63 @@ const pace = (seconds) => {
   return paceNow;
 };
 
+// where the galaxies' middles are, for pacing, read back a few times a second
+let coresAt = 0;
+const trackCores = (now) => {
+  if (now - coresAt < 100 || !sim.pos) return;
+  coresAt = now;
+  const list = galaxies;
+  sim.cores().then((cores) => {
+    if (cores && list === galaxies) cores.forEach((p, i) => (list[i].pos = p));
+  });
+};
+
+/*
+The step budget: each step solves gravity for every particle, which costs
+a few milliseconds, so a frame takes only as many steps as keep it near 60
+frames a second. A frame over 20 ms drops the budget by a step, and that
+many steps isn't tried again for 10 s; frames under 17.5 ms, when the budget
+was what held time back, let it creep up. Time the budget can't cover is
+dropped, so a slow GPU runs the galaxies slower instead of falling ever
+further behind.
+*/
+let budget = 1;
+let lastSteps = 0;
+let tooMany = Infinity;
+let tooManyAt = 0;
+let held = 0;
+const plan = (now, interval, wanted) => {
+  if (interval > 20 && lastSteps > 1) {
+    budget = lastSteps - 1;
+    tooMany = lastSteps;
+    tooManyAt = now;
+  } else if (wanted > budget && interval < 17.5) {
+    if (now - tooManyAt > 10000) tooMany = Infinity;
+    budget = Math.min(budget + 0.05, tooMany - 0.01, MAX_STEPS);
+  }
+  const steps = Math.min(Math.floor(budget), wanted);
+  // how long the GPU has been holding time back, in seconds
+  held = wanted > steps ? held + interval / 1000 : 0;
+  lastSteps = steps;
+  return steps;
+};
+
 let last = performance.now();
 const loop = () => {
   const now = performance.now();
-  const seconds = Math.min(0.1, (now - last) / 1000);
+  const interval = now - last;
+  const seconds = Math.min(0.1, interval / 1000);
   last = now;
   cam.update(seconds);
+  trackCores(now);
   const encoder = device.createCommandEncoder();
   // nothing to move until the first stars arrive from the workers
   if (!params.paused && sim.pos) {
     owed += ((params.speed * pace(seconds)) / MYR_PER_TIME) * seconds;
-    const steps = Math.min(MAX_STEPS, Math.floor(owed / DT));
+    const steps = plan(now, interval, Math.floor(owed / DT));
     owed = Math.min(owed - steps * DT, DT);
     if (steps) {
-      const path = stepCores(galaxies, steps, DT, params.friction);
-      sim.step(encoder, {
-        steps,
-        dt: DT,
-        time,
-        numGalaxies: galaxies.length,
-        galaxies: galaxyParams(galaxies),
-        path,
-      });
+      sim.step(encoder, {steps, dt: DT, time});
       time += steps * DT;
     }
   }
@@ -444,7 +475,7 @@ const loop = () => {
     viewProj: cam.viewProj(canvas.width / canvas.height),
     // each star's light, so the total is the same whatever the number of
     // stars, and the same per patch of screen whatever its pixel density
-    brightness: (15000 * devicePixelRatio ** 2) / sim.count,
+    brightness: (15000 * devicePixelRatio ** 2) / shown,
     exposure: params.brightness,
     // the tone curve turns from linear to logarithmic at this fraction of white
     soft: 0.01,
@@ -454,20 +485,33 @@ const loop = () => {
   });
   device.queue.submit([encoder.finish()]);
   renderer.submitted();
-  const mode =
-    params.paused || !params.pacing
-      ? ''
-      : paceNow < 0.6
-        ? ' · slow motion'
-        : paceNow > 1.7
-          ? ' · fast forward'
-          : '';
+  const mode = params.paused
+    ? ''
+    : held > 1
+      ? ' · as fast as this GPU can'
+      : !params.pacing
+        ? ''
+        : paceNow < 0.6
+          ? ' · slow motion'
+          : paceNow > 1.7
+            ? ' · fast forward'
+            : '';
   timeLabel.textContent = `${Math.round(time * MYR_PER_TIME).toLocaleString()} million years${mode}`;
   requestAnimationFrame(loop);
 };
 
 // for poking at it from the console
-window.galaxyCollision = {params, cam, restart, choose, gui};
+window.galaxyCollision = {
+  params,
+  cam,
+  restart,
+  choose,
+  gui,
+  sim,
+  device,
+  time: () => time,
+  budget: () => budget,
+};
 
 if (!readHash()) params.preset = 'antennae';
 restart({view: presets[params.preset]?.view});

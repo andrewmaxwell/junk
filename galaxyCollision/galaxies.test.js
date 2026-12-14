@@ -1,23 +1,18 @@
 // node --test galaxyCollision/galaxies.test.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// The gravity itself runs on the GPU: node galaxyCollision/checkPhysics.mjs
 import {
   BIRTH,
   KIND,
-  encounter,
-  initCores,
+  SOFTENING,
+  circularSpeed,
+  layout,
   makeGalaxy,
-  makeStars,
+  makeParticles,
   orient,
   seed,
-  stepCores,
 } from './galaxies.js';
-import {presets} from './presets.js';
-
-// as in main.js
-const DT = 0.08;
-const START_DIST = 16;
-const FRICTION = 0.15;
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const close = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
@@ -57,151 +52,77 @@ test('the companion rises through the disk at the ascending node, omega before p
   }
 });
 
-// the stars' leapfrog, as in sim.js, in one galaxy's or several's gravity
-const pull = (gals, p) => {
-  const a = [0, 0, 0];
-  for (const g of gals) {
-    const d = g.pos.map((x, k) => x - p[k]);
-    const r2 = dot(d, d);
-    const f =
-      g.bulgeM / (r2 + g.bulgeA ** 2) ** 1.5 +
-      g.haloM / (r2 + g.haloA ** 2) ** 1.5;
-    for (let k = 0; k < 3; k++) a[k] += d[k] * f;
-  }
-  return a;
-};
-
-test('an isolated disk keeps its stars’ energies at this time step', () => {
-  seed(1);
+const spiral = (stars = 4000, s = 1) => {
+  seed(s);
   const g = makeGalaxy({mass: 1});
-  const n = 1000;
-  const pos = new Float32Array(n * 4);
-  const vel = new Float32Array(n * 4);
-  const colors = new Uint32Array(n);
-  makeStars(g, n, pos, vel, colors, 0);
-  const energy = (p, v) =>
-    -g.bulgeM / Math.sqrt(dot(p, p) + g.bulgeA ** 2) -
-    g.haloM / Math.sqrt(dot(p, p) + g.haloA ** 2) +
-    dot(v, v) / 2;
-  const errors = [];
-  for (let i = 0; i < n; i++) {
-    if (unborn(colors[i])) continue;
-    let p = [...pos.slice(i * 4, i * 4 + 3)];
-    let v = [...vel.slice(i * 4, i * 4 + 3)];
-    const e0 = energy(p, v);
-    let worst = 0;
-    let a = pull([g], p);
-    // 500 time units: 2.7 billion years
-    for (let s = 0; s < 500 / DT; s++) {
-      v = v.map((x, k) => x + (a[k] * DT) / 2);
-      p = p.map((x, k) => x + v[k] * DT);
-      a = pull([g], p);
-      v = v.map((x, k) => x + (a[k] * DT) / 2);
-      if (s % 10 === 0)
-        worst = Math.max(worst, Math.abs(energy(p, v) / e0 - 1));
-    }
-    errors.push(worst);
-  }
-  errors.sort((a, b) => a - b);
-  const m = errors.length;
-  assert.ok(m > 0.5 * n, `${m} of ${n} stars shining`);
-  assert.ok(errors[m >> 1] < 1e-5, `median ${errors[m >> 1]}`);
-  assert.ok(errors[m - 1] < 1e-3, `worst ${errors[m - 1]}`);
-});
-
-const run = (preset, until, each) => {
-  seed(1);
-  const a = makeGalaxy({mass: 1});
-  const b = makeGalaxy({mass: preset.massB, type: preset.typeB});
-  encounter(a, b, preset.pericenter, START_DIST, preset);
-  const gals = [a, b];
-  initCores(gals, FRICTION);
-  for (let t = 0; t < until; t += DT) {
-    stepCores(gals, 1, DT, FRICTION);
-    each?.(gals, t);
-  }
-  return gals;
+  return {g, L: layout(g, stars), ...makeParticles(g, stars)};
 };
 
-test('the Antennae pass, fly apart, fall back and merge', () => {
-  const seps = [];
-  run(presets.antennae, 1000, ([a, b]) =>
-    seps.push(Math.hypot(...a.pos.map((x, k) => x - b.pos[k]))),
-  );
-  const first = seps.findIndex((d, i) => i > 0 && d > seps[i - 1]);
-  const apart = Math.max(...seps.slice(first));
-  const merged = seps.findIndex((d, i) => i > first && d < 0.3);
-  assert.ok(apart > 8, `swing out to ${apart}`);
-  assert.ok(merged > 0, 'they merge within 5.5 billion years');
+test('a galaxy’s particles add up to its mass, laid out bulge, disk, dark, clouds', () => {
+  for (const type of ['spiral', 'elliptical']) {
+    seed(2);
+    const g = makeGalaxy({mass: 0.7, type});
+    const L = layout(g, 3000);
+    const {mass, colors} = makeParticles(g, 3000);
+    const total = mass.reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(total - 0.7) < 1e-4, `${type} weighs ${total}`);
+    const kinds = Array.from(colors, (c) => c >>> 24);
+    assert.ok(kinds.slice(0, L.bulge).every((k) => k === KIND.old));
+    const dark = kinds.slice(L.bulge + L.disk, L.bulge + L.disk + L.dark);
+    assert.ok(dark.every((k) => k === KIND.dark));
+    assert.ok(kinds.slice(L.total - L.clouds).every((k) => k === KIND.cloud));
+    if (type === 'elliptical') assert.equal(L.disk + L.clouds, 0);
+  }
 });
 
 /*
-Toomre & Toomre's central result: a disk spinning with the orbit throws out
-long tails, one spinning against it hardly changes. Counts each galaxy's
-stars flung past 3 times their starting radius, 100 time units (550 Myr)
-after the start.
+A galaxy in equilibrium has twice its kinetic energy equal to minus its
+potential energy (the virial theorem). Direct sum over every massive
+particle, with the softening the grid has, but independent of the grid.
 */
-test('a prograde disk throws out far more stars than a retrograde one', () => {
-  const p = presets.retrograde;
-  seed(1);
-  const a = makeGalaxy({mass: 1});
-  const b = makeGalaxy({mass: p.massB, type: p.typeB});
-  encounter(a, b, p.pericenter, START_DIST, p);
-  const gals = [a, b];
-  initCores(gals, FRICTION);
-  const n = 600;
-  const stars = gals.map((g) => {
-    const pos = new Float32Array(n * 4);
-    const vel = new Float32Array(n * 4);
-    const colors = new Uint32Array(n);
-    makeStars(g, n, pos, vel, colors, 0);
-    return Array.from({length: n}, (_, i) => ({
-      p: [...pos.slice(i * 4, i * 4 + 3)],
-      v: [...vel.slice(i * 4, i * 4 + 3)],
-      r0: Math.hypot(...[0, 1, 2].map((k) => pos[i * 4 + k] - g.pos[k])),
-    })).filter((_, i) => !unborn(colors[i]));
-  });
-  for (let t = 0; t < 100; t += DT) {
-    const before = gals.map((g) => ({...g, pos: [...g.pos]}));
-    stepCores(gals, 1, DT, FRICTION);
-    for (const list of stars) {
-      for (const s of list) {
-        let acc = pull(before, s.p);
-        s.v = s.v.map((x, k) => x + (acc[k] * DT) / 2);
-        s.p = s.p.map((x, k) => x + s.v[k] * DT);
-        acc = pull(gals, s.p);
-        s.v = s.v.map((x, k) => x + (acc[k] * DT) / 2);
-      }
+test('a galaxy starts close to equilibrium (virial ratio near 1)', () => {
+  const {pos, vel, mass} = spiral(3000);
+  const idx = [...mass.keys()].filter((i) => mass[i] > 0);
+  let K = 0;
+  let W = 0;
+  for (const i of idx) {
+    const v = vel.slice(i * 4, i * 4 + 3);
+    K += 0.5 * mass[i] * dot(v, v);
+  }
+  for (let a = 0; a < idx.length; a++) {
+    const i = idx[a];
+    for (let b = a + 1; b < idx.length; b++) {
+      const j = idx[b];
+      const dx = pos[i * 4] - pos[j * 4];
+      const dy = pos[i * 4 + 1] - pos[j * 4 + 1];
+      const dz = pos[i * 4 + 2] - pos[j * 4 + 2];
+      W -=
+        (mass[i] * mass[j]) /
+        Math.sqrt(dx * dx + dy * dy + dz * dz + SOFTENING ** 2);
     }
   }
-  const flung = stars.map(
-    (list, i) =>
-      list.filter(
-        (s) =>
-          Math.hypot(...s.p.map((x, k) => x - gals[i].pos[k])) > 3 * s.r0 + 2,
-      ).length,
-  );
-  assert.ok(
-    flung[0] > 4 * flung[1] + 10,
-    `prograde ${flung[0]}, retrograde ${flung[1]}`,
-  );
+  const ratio = (2 * K) / -W;
+  assert.ok(Math.abs(ratio - 1) < 0.15, `2K/|W| = ${ratio}`);
 });
 
-test('the same seed makes the same stars', () => {
-  const make = () => {
-    seed(42);
-    const pos = new Float32Array(400);
-    makeStars(
-      makeGalaxy({mass: 1}),
-      100,
-      pos,
-      new Float32Array(400),
-      new Uint32Array(100),
-      0,
-    );
-    return pos;
-  };
-  assert.deepEqual(make(), make());
+test('the disk turns at about the circular speed, a little slower for its random motions', () => {
+  const {g, L, pos, vel, colors} = spiral(20000);
+  const lag = [];
+  for (let i = L.bulge; i < L.bulge + L.disk; i++) {
+    if (colors[i] >>> 24 !== KIND.old) continue;
+    const [x, y] = [pos[i * 4], pos[i * 4 + 1]];
+    const R = Math.hypot(x, y);
+    if (R < 1 || R > 3) continue;
+    const vphi = (x * vel[i * 4 + 1] - y * vel[i * 4]) / R;
+    lag.push(vphi / circularSpeed(g, R));
+  }
+  lag.sort((a, b) => a - b);
+  const mid = lag[lag.length >> 1];
+  assert.ok(mid > 0.85 && mid < 1.01, `median ${mid} of circular`);
+});
+
+test('the same seed makes the same particles', () => {
+  assert.deepEqual(spiral(500, 42).pos, spiral(500, 42).pos);
 });
 
 /*
@@ -210,26 +131,19 @@ keeps its birth time, its cloud, and its offset and velocity from it; once
 added to the cloud's, it should be on a nearly circular orbit like the cloud.
 */
 test('stars waiting to be born will start out near their cloud, moving with it', () => {
-  seed(3);
-  const g = makeGalaxy({mass: 1});
-  const n = 20000;
-  const pos = new Float32Array(n * 4);
-  const vel = new Float32Array(n * 4);
-  const colors = new Uint32Array(n);
-  const clouds = makeStars(g, n, pos, vel, colors, 0);
+  const {L, pos, vel, colors} = spiral(20000, 3);
   let waiting = 0;
   let young = 0;
-  for (let i = 0; i < n; i++) {
-    const kind = colors[i] >>> 24;
-    if (kind !== KIND.old) young++;
+  for (let i = L.bulge; i < L.bulge + L.disk; i++) {
+    if (colors[i] >>> 24 !== KIND.old) young++;
     if (!unborn(colors[i])) continue;
     waiting++;
     const birth = pos[i * 4 + 3];
     assert.ok(birth > 0 && birth <= BIRTH.last, `born at ${birth}`);
     const c = vel[i * 4 + 3];
-    assert.ok(Number.isInteger(c) && c < clouds.pos.length / 4);
+    assert.ok(Number.isInteger(c) && colors[c] >>> 24 === KIND.cloud);
     const offset = Math.hypot(pos[i * 4], pos[i * 4 + 1], pos[i * 4 + 2]);
-    const cloudSpeed = Math.hypot(...clouds.vel.slice(c * 4, c * 4 + 3));
+    const cloudSpeed = Math.hypot(...vel.slice(c * 4, c * 4 + 3));
     const extra = Math.hypot(vel[i * 4], vel[i * 4 + 1], vel[i * 4 + 2]);
     assert.ok(offset < 0.5, `${offset} from its cloud`);
     assert.ok(extra < 0.15 * cloudSpeed, `${extra} against ${cloudSpeed}`);
