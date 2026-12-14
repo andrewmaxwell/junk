@@ -259,6 +259,84 @@ if (want(4)) {
   );
 }
 
+/*
+5. Gas: a quiet disk turns its gas into stars slowly, and an encounter sets
+off a burst. Counts the clouds still gas every 50 Myr: in a disk on its own,
+and in the Antennae. Also how much of the gas left sits near a middle (within
+1 unit, 3 kpc), where colliding gas falls.
+*/
+if (want(5)) {
+  const runs = await page.evaluate(async () => {
+    const {G, load, advance} = window.check;
+    const {sim} = window.galaxyCollision;
+    const {presets} = await import('./presets.js');
+    const measure = async (gals, myr) => {
+      const {layouts, starts} = load(gals, 500000);
+      const out = [];
+      for (let t = 0; t <= myr; t += 50) {
+        if (t) await advance(50);
+        const colors = await sim.read('colors');
+        const pos = await sim.read('pos');
+        const cores = await window.check.cores();
+        let gas = 0;
+        let clouds = 0;
+        let central = 0;
+        layouts.forEach((l, g) => {
+          const first = starts[g] + l.total - l.clouds;
+          for (let i = first; i < first + l.clouds; i++) {
+            const kind = colors[i] >>> 24;
+            if (kind === G.KIND.spent && pos[i * 4 + 3] <= 0) continue;
+            clouds++;
+            if (kind !== G.KIND.cloud) continue;
+            gas++;
+            const near = cores.some(
+              (c) => Math.hypot(...c.map((x, k) => pos[i * 4 + k] - x)) < 1,
+            );
+            if (near) central++;
+          }
+        });
+        out.push([t, gas / clouds, central / Math.max(1, gas)]);
+      }
+      return out;
+    };
+    const quiet = G.makeGalaxy({mass: 1});
+    const p = presets.antennae;
+    const a = G.makeGalaxy({mass: 1});
+    const b = G.makeGalaxy({mass: p.massB});
+    G.encounter(a, b, p.pericenter, 16, p);
+    return {
+      quiet: await measure([quiet], 1000),
+      antennae: await measure([a, b], 1000),
+    };
+  });
+  const show = (run) =>
+    run
+      .map(
+        ([t, g, c]) => `${t}:${(100 * g).toFixed(0)}/${(100 * c).toFixed(0)}`,
+      )
+      .join(' ');
+  console.log(`     gas left % / near a middle %, by Myr`);
+  console.log(`     quiet    ${show(runs.quiet)}`);
+  console.log(`     antennae ${show(runs.antennae)}`);
+  // the most gas used in any 50 Myr, against the quiet disk's average
+  const rate = (run) => run.slice(1).map(([, g], k) => run[k][1] - g);
+  const quietRate = 1 - runs.quiet.at(-1)[1];
+  const burst = Math.max(...rate(runs.antennae)) / (quietRate / 20);
+  const left = runs.quiet.at(-1)[1];
+  expect(
+    // nearby spirals use up their gas by e every 2 billion years or so
+    // (Bigiel et al. 2008): 61% left after 1
+    left > 0.5 && left < 0.72,
+    `a quiet disk keeps ${(100 * left).toFixed(0)}% of its gas for 1 Gyr`,
+  );
+  // mergers in simulations at this resolution typically burst 2 to 5 times
+  // (Di Matteo et al. 2008)
+  expect(
+    burst > 2,
+    `the Antennae form stars ${burst.toFixed(1)}× as fast at their peak`,
+  );
+}
+
 await browser.close();
 server.close();
 process.exit(failed ? 1 : 0);

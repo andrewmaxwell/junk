@@ -64,7 +64,7 @@ export const presets = {
     incB: 180,
     omegaB: 0,
     caption:
-      'One pass, felt by a disk spinning with the orbit and one spinning against it. The first loses about 30% of its stars to long tails, the second about 2%: Toomre & Toomre’s key finding.',
+      'One pass, felt by a disk spinning with the orbit and one spinning against it. The first loses about a quarter of its stars to long tails, the second about 2%: Toomre & Toomre’s key finding.',
   },
   milkomeda: {
     name: 'Milky Way & Andromeda',

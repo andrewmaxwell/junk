@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 // The gravity itself runs on the GPU: node galaxyCollision/checkPhysics.mjs
 import {
   BIRTH,
+  GAS,
   KIND,
   SOFTENING,
   circularSpeed,
@@ -70,7 +71,15 @@ test('a galaxy’s particles add up to its mass, laid out bulge, disk, dark, clo
     assert.ok(kinds.slice(0, L.bulge).every((k) => k === KIND.old));
     const dark = kinds.slice(L.bulge + L.disk, L.bulge + L.disk + L.dark);
     assert.ok(dark.every((k) => k === KIND.dark));
-    assert.ok(kinds.slice(L.total - L.clouds).every((k) => k === KIND.cloud));
+    const clouds = kinds.slice(L.total - L.clouds);
+    assert.ok(clouds.every((k) => k === KIND.cloud || k === KIND.spent));
+    if (type === 'spiral') {
+      // a fifth of the disk is gas
+      const gas = mass
+        .slice(L.total - L.clouds)
+        .reduce((a, m, j) => a + (clouds[j] === KIND.cloud ? m : 0), 0);
+      assert.ok(Math.abs(gas - GAS * g.diskM) < 1e-6, `${gas} of gas`);
+    }
     if (type === 'elliptical') assert.equal(L.disk + L.clouds, 0);
   }
 });
@@ -127,7 +136,7 @@ test('the same seed makes the same particles', () => {
 
 /*
 Young clusters form over time from gas clouds. A star that isn't born yet
-keeps its birth time, its cloud, and its offset and velocity from it; once
+keeps its cloud, and its offset and velocity from it; once
 added to the cloud's, it should be on a nearly circular orbit like the cloud.
 */
 test('stars waiting to be born will start out near their cloud, moving with it', () => {
@@ -138,8 +147,6 @@ test('stars waiting to be born will start out near their cloud, moving with it',
     if (colors[i] >>> 24 !== KIND.old) young++;
     if (!unborn(colors[i])) continue;
     waiting++;
-    const birth = pos[i * 4 + 3];
-    assert.ok(birth > 0 && birth <= BIRTH.last, `born at ${birth}`);
     const c = vel[i * 4 + 3];
     assert.ok(Number.isInteger(c) && colors[c] >>> 24 === KIND.cloud);
     const offset = Math.hypot(pos[i * 4], pos[i * 4 + 1], pos[i * 4 + 2]);
@@ -148,8 +155,13 @@ test('stars waiting to be born will start out near their cloud, moving with it',
     assert.ok(offset < 0.5, `${offset} from its cloud`);
     assert.ok(extra < 0.15 * cloudSpeed, `${extra} against ${cloudSpeed}`);
   }
-  // with births spread over 4.3 billion years, about one cluster in seven
-  // is already shining at the start
+  // the clusters made before the start are shining, born up to 300 Myr ago
   const shining = 1 - waiting / young;
-  assert.ok(shining > 0.08 && shining < 0.25, `${shining} shining`);
+  assert.ok(Math.abs(shining - BIRTH.done) < 0.03, `${shining} shining`);
+  for (let i = L.bulge; i < L.bulge + L.disk; i++) {
+    const kind = colors[i] >>> 24;
+    if (kind !== KIND.young && kind !== KIND.nebula) continue;
+    const birth = pos[i * 4 + 3];
+    assert.ok(birth <= 0 && birth >= BIRTH.first, `born at ${birth}`);
+  }
 });

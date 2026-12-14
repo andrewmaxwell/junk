@@ -194,22 +194,24 @@ stars burn out within about 100 million years, so a cluster fades and yellows
 as the disk's differential rotation shears it into a feather. The pink glow
 of the hydrogen they light lasts only while the hottest stars live.
 
-The disk keeps making clusters at a rate that slowly runs down as its gas is
-used up (falling by e every 2 billion years). Each cluster forms where a gas
-cloud has got to: the clouds are invisible, massless particles on cold
-circular orbits, and a cluster's stars appear around its cloud at its birth
-time (sim.js). Without real gas (no pressure, no collisions), the clouds go
-wherever gravity takes them, tails included, and an encounter doesn't change
-the rate.
-
-Young stars and clouds carry no mass, so the disk's mass is in its old stars.
+Each cluster forms from a gas cloud: an invisible particle that carries a
+share of the disk's gas and collides with the gas around it (sim.js). How
+soon a cloud turns into stars depends on how dense the gas around it is, so
+the rate is set by what happens to the gas: it runs down as gas is used up
+and bursts where gas is squeezed together. The clusters that formed before
+the start are made here, already sheared by the disk's rotation; their mass
+is counted in the old stars. A cloud that turns into stars during the run
+stays on, unseen, carrying its cluster's mass.
 */
 export const BIRTH = {
-  // the oldest clusters already shining at the start, and the last to form
+  // the oldest clusters already shining at the start
   first: -300 / MYR_PER_TIME,
-  last: 4000 / MYR_PER_TIME,
-  decay: 2000 / MYR_PER_TIME,
+  // the share of clouds that had formed their clusters by then
+  done: 0.15,
 };
+
+// the share of a disk's mass that is gas
+export const GAS = 0.2;
 
 // the share of disk stars that are young or yet to be born: most of them
 // are waiting at any moment, so it's more than the share shining
@@ -223,9 +225,10 @@ export const KIND = {
   // waiting to be born: young or nebula once born
   unbornYoung: 3,
   unbornNebula: 4,
-  // dark matter and gas clouds aren't drawn
+  // dark matter, gas clouds and spent clouds (a cluster's mass) aren't drawn
   dark: 5,
   cloud: 6,
+  spent: 7,
 };
 
 /*
@@ -267,15 +270,6 @@ const pack = ([r, g, b], kind = KIND.old) =>
 const packYoung = (kind, lum) =>
   ((kind << 24) | Math.min(65535, Math.round(lum * 4096))) >>> 0;
 
-// a birth time between BIRTH.first and BIRTH.last, at a rate falling by e
-// every BIRTH.decay
-const birthTime = () => {
-  const {first, last, decay} = BIRTH;
-  const a = Math.exp(-first / decay);
-  const b = Math.exp(-last / decay);
-  return -decay * Math.log(a - random() * (a - b));
-};
-
 // a point of a Plummer sphere, out to rmax
 const plummerRadius = (a, rmax) => {
   let r;
@@ -292,7 +286,7 @@ first particle is number `start` of all of them:
 - pos: xyz, and brightness (old stars), birth time (young stars) or 0
 - vel: xyz, and for a star not born yet the number of its cloud
 - colors: packed color, kind in the top byte (young stars: brightness below)
-- mass: each particle's mass (0 for young stars and clouds)
+- mass: each particle's mass (0 for young stars: their cloud has it)
 A star not born yet keeps its offset from its cloud in pos.xyz and its
 velocity relative to the cloud in vel.xyz.
 */
@@ -395,7 +389,8 @@ export const makeParticles = (g, stars, start = 0) => {
       x: R * Math.cos(phi),
       y: R * Math.sin(phi),
       z,
-      birth: birthTime(),
+      // when it formed its cluster, if before the start
+      birth: random() < BIRTH.done ? BIRTH.first * random() : null,
     };
   });
   const firstCloud = start + L.bulge + L.disk + L.dark;
@@ -404,7 +399,10 @@ export const makeParticles = (g, stars, start = 0) => {
     pack(COLORS.bulge.map((c, k) => c + ((COLORS.disk[k] - c) * j) / 32)),
   );
   const oldStars = Math.round(L.disk * (1 - YOUNG));
-  const diskStarMass = g.diskM / Math.max(1, oldStars);
+  const gasClouds = clouds.filter((c) => c.birth === null).length;
+  const gasMass = gasClouds ? GAS : 0;
+  const diskStarMass = (g.diskM * (1 - gasMass)) / Math.max(1, oldStars);
+  const cloudMass = (g.diskM * gasMass) / Math.max(1, gasClouds);
   let oldMade = 0;
   for (let k = 0; k < L.disk; k++) {
     // old stars first in each run, but mixed through the disk
@@ -432,7 +430,7 @@ export const makeParticles = (g, stars, start = 0) => {
     const y = c.y + 0.06 * s * gauss();
     const z = c.z + 0.03 * s * Math.atanh(2 * random() - 1 || 0);
     const lum = brightness();
-    if (c.birth > 0) {
+    if (c.birth === null) {
       // not born yet: where it will be around its cloud, and how it moves
       // relative to it
       const vc = circularSpeed(g, Math.hypot(c.R, c.z));
@@ -448,7 +446,6 @@ export const makeParticles = (g, stars, start = 0) => {
         pos[j + d] = world(dx, dy, dz, d);
         vel[j + d] = world(ux, uy, uz, d);
       }
-      pos[j + 3] = c.birth;
       vel[j + 3] = firstCloud + ci;
       colors[i] = packYoung(nebula ? KIND.unbornNebula : KIND.unbornYoung, lum);
       mass[i] = 0;
@@ -472,7 +469,13 @@ export const makeParticles = (g, stars, start = 0) => {
   );
 
   for (const c of clouds) {
-    put(...diskStar(c.x, c.y, c.z, true), 0, pack([0, 0, 0], KIND.cloud), 0);
+    const gas = c.birth === null;
+    put(
+      ...diskStar(c.x, c.y, c.z, true),
+      gas ? 0 : c.birth,
+      pack([0, 0, 0], gas ? KIND.cloud : KIND.spent),
+      gas ? cloudMass : 0,
+    );
   }
   return {pos, vel, colors, mass};
 };

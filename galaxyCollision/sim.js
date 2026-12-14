@@ -12,8 +12,23 @@ The grid wraps around (periodic), so each galaxy also feels faint copies of
 the others a box-width away (about 2% of their pull at 8 units apart).
 Particles that leave the box feel the whole mass as a point at the middle.
 
+Gas is a set of cloud particles that also collide. Each step they add their
+mass and momentum to a gas grid, and read what was added the step before:
+there are two, used in turn. Each cloud remembers which cells it read, and
+clears just those afterwards, as gas fills only a few percent of the cells
+(going over the whole grid cost 1.75 ms a step). Where the gas's mean flow converges,
+each cloud's velocity is pulled toward the mean, as fast as the flow
+converges: streams that run into each other lose their relative motion and
+fall inward. A rotating disk's flow doesn't converge, so it's left alone:
+pulling every cloud toward its cell's mean also smeared out the rotation
+near the middle, and a quiet disk's gas drained inward (20% to 57% of it
+within 3 kpc of the middle in 400 Myr).
+Each step a cloud may turn into a star cluster, with a chance set by the
+gas density around it: a fixed share of the gas is turned into stars each
+free-fall time, sqrt(3π / 32Gρ), so it happens faster where gas piles up.
+
 Young stars waiting to be born don't move. At the start of each frame those
-whose time has come take their place around their gas cloud.
+whose cloud has turned into stars take their place around it.
 */
 import {KIND} from './galaxies.js';
 
@@ -27,6 +42,10 @@ const LOG = Math.log2(GRID);
 // masses are added up on the grid in fixed point, as atomics need integers
 const FIXED = 2 ** 28;
 const PI = '3.14159265358979';
+// gas momentum is added up in fixed point too, scaled to the clouds' mass
+const GAS_FIXED = 2 ** 12;
+// the share of gas turned into stars each free-fall time
+export const GAS = {efficiency: 0.08};
 
 const common = /* wgsl */ `
 const N = ${GRID}u;
@@ -40,17 +59,21 @@ struct Params {
   kick: f32,
   totalMass: f32,
   time: f32,
+  // fixed-point units per unit of gas mass
+  gasScale: f32,
 }
 @group(0) @binding(0) var<uniform> P: Params;
 fn wrap(i: i32) -> u32 { return u32((i + i32(N)) % i32(N)); }
 fn cell(x: i32, y: i32, z: i32) -> u32 { return wrap(x) + N * (wrap(y) + N * wrap(z)); }
 fn inBox(p: vec3f) -> bool { return all(abs(p) < vec3f(BOX - 2.0 * CELL)); }
 fn waiting(kind: u32) -> bool { return kind == ${KIND.unbornYoung}u || kind == ${KIND.unbornNebula}u; }
+const CLOUD = ${KIND.cloud}u;
+const SPENT = ${KIND.spent}u;
 // a grid index from a 2D dispatch of 256-wide workgroups
 fn gridIndex(id: vec3u) -> u32 { return id.x + id.y * 65535u * 256u; }
 `;
 
-// young stars whose birth time has come appear around their cloud, moving
+// young stars whose cloud has turned into stars appear around it, moving
 // with it and feeling what it feels
 const birthCode = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read_write> pos: array<vec4f>;
@@ -63,40 +86,117 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (i >= P.count) { return; }
   let color = colors[i];
   let kind = color >> 24u;
-  if (!waiting(kind) || P.time < pos[i].w) { return; }
+  if (!waiting(kind)) { return; }
   let cloud = u32(vel[i].w);
-  pos[i] = vec4f(pos[i].xyz + pos[cloud].xyz, pos[i].w);
+  if (colors[cloud] >> 24u != SPENT) { return; }
+  // the cloud's w is when it turned into stars
+  pos[i] = pos[cloud] + vec4f(pos[i].xyz, 0.0);
   vel[i] = vec4f(vel[i].xyz + vel[cloud].xyz, 0.0);
   acc[i] = vec4f(acc[cloud].xyz, 0.0);
   colors[i] = (color & 0xffffffu) | ((kind - 2u) << 24u);
 }`;
 
-// a kick, a drift, and the particle's mass onto the grid (cloud in cell)
+/*
+A kick, a drift, and the particle's mass onto the grid (cloud in cell). Gas
+also collides with the gas around it, may turn into stars, and adds its
+mass and momentum to the gas grid.
+*/
 const driftCode = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read_write> pos: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> vel: array<vec4f>;
 @group(0) @binding(3) var<storage, read> acc: array<vec4f>;
-@group(0) @binding(4) var<storage, read> colors: array<u32>;
+@group(0) @binding(4) var<storage, read_write> colors: array<u32>;
 @group(0) @binding(5) var<storage, read_write> rho: array<atomic<i32>>;
+// the gas's momentum and mass in each cell, in fixed point: added up this
+// step, and as of the last step
+@group(0) @binding(6) var<storage, read_write> gasSum: array<atomic<i32>>;
+@group(0) @binding(7) var<storage, read> gasLast: array<vec4i>;
+
+// the 8 cells around p and their shares
+struct Near { c: vec3i, f: vec3f }
+fn near(p: vec3f) -> Near {
+  let u = (p + BOX) / CELL - 0.5;
+  return Near(vec3i(floor(u)), u - floor(u));
+}
+fn corner(k: i32) -> vec3i { return vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1); }
+fn share(n: Near, o: vec3i) -> f32 {
+  let w = select(1.0 - n.f, n.f, o == vec3i(1));
+  return w.x * w.y * w.z;
+}
+// how the share changes as p moves
+fn slope(n: Near, o: vec3i) -> vec3f {
+  let w = select(1.0 - n.f, n.f, o == vec3i(1));
+  let s = select(vec3f(-1.0), vec3f(1.0), o == vec3i(1)) / CELL;
+  return s * vec3f(w.y * w.z, w.x * w.z, w.x * w.y);
+}
+
+fn hash(x: u32) -> u32 {
+  let s = x * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
-  if (i >= P.count || waiting(colors[i] >> 24u)) { return; }
+  if (i >= P.count) { return; }
+  var kind = colors[i] >> 24u;
+  if (waiting(kind)) { return; }
   let a = acc[i];
-  let v = vel[i].xyz + a.xyz * (P.dt * P.kick);
+  var v = vel[i].xyz + a.xyz * (P.dt * P.kick);
+  var w = pos[i].w;
+  // for a cloud: which cells of the last step's gas grid to clear, plus 1
+  var read = 0.0;
+  if (kind == CLOUD && inBox(pos[i].xyz)) {
+    // the gas around it as of the last step: momentum and mass
+    let n = near(pos[i].xyz);
+    read = f32(cell(n.c.x, n.c.y, n.c.z) + 1u);
+    var around: array<vec4f, 8>;
+    var g = vec4f(0);
+    for (var k = 0; k < 8; k++) {
+      let o = corner(k);
+      around[k] = vec4f(gasLast[cell(n.c.x + o.x, n.c.y + o.y, n.c.z + o.z)]) / P.gasScale;
+      g += around[k] * share(n, o);
+    }
+    if (g.w > 0.0) {
+      // the mean flow here, and how fast it converges (minus its divergence)
+      let mean = g.xyz / g.w;
+      var converge = 0.0;
+      for (var k = 0; k < 8; k++) {
+        let c = around[k];
+        let flow = select(mean, c.xyz / c.w, c.w > 0.0);
+        converge -= dot(flow, slope(n, corner(k)));
+      }
+      v = mix(v, mean, 1.0 - exp(-max(0.0, converge) * P.dt));
+      let density = g.w / (CELL * CELL * CELL);
+      let rate = ${GAS.efficiency.toFixed(4)} * sqrt(32.0 * density / (3.0 * ${PI}));
+      // a random number from where it is, which changes every step
+      let p = bitcast<vec3u>(pos[i].xyz);
+      let r = f32(hash(p.x ^ hash(p.y ^ hash(p.z ^ i))) >> 8u) / 16777216.0;
+      if (r < 1.0 - exp(-rate * P.dt)) {
+        kind = SPENT;
+        w = P.time;
+        colors[i] = (colors[i] & 0xffffffu) | (SPENT << 24u);
+      }
+    }
+  }
   let p = pos[i].xyz + v * P.dt;
-  pos[i] = vec4f(p, pos[i].w);
-  vel[i] = vec4f(v, 0.0);
+  pos[i] = vec4f(p, w);
+  vel[i] = vec4f(v, read);
   // mass rides in acc.w
   if (a.w == 0.0 || !inBox(p)) { return; }
-  let u = (p + BOX) / CELL - 0.5;
-  let c = vec3i(floor(u));
-  let f = u - floor(u);
+  let n = near(p);
   for (var k = 0; k < 8; k++) {
-    let o = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-    let w = select(1.0 - f, f, o == vec3i(1));
-    let share = a.w * w.x * w.y * w.z * ${FIXED.toFixed(1)};
-    atomicAdd(&rho[cell(c.x + o.x, c.y + o.y, c.z + o.z)], i32(round(share)));
+    let o = corner(k);
+    let at = cell(n.c.x + o.x, n.c.y + o.y, n.c.z + o.z);
+    let m = a.w * share(n, o);
+    atomicAdd(&rho[at], i32(round(m * ${FIXED.toFixed(1)})));
+    if (kind == CLOUD) {
+      let q = vec4f(v * m, m) * P.gasScale;
+      for (var d = 0u; d < 4u; d++) {
+        atomicAdd(&gasSum[at * 4u + d], i32(round(q[d])));
+      }
+    }
   }
 }`;
 
@@ -183,6 +283,28 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec
   }
 }`;
 
+// clouds clear the cells of the gas grid they read this step, so it can be
+// added up again next step
+const clearCode = /* wgsl */ `${common}
+@group(0) @binding(1) var<storage, read> vel: array<vec4f>;
+@group(0) @binding(2) var<storage, read> colors: array<u32>;
+@group(0) @binding(3) var<storage, read_write> gasLast: array<vec4i>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= P.count) { return; }
+  let kind = colors[i] >> 24u;
+  let read = vel[i].w;
+  if ((kind != CLOUD && kind != SPENT) || read <= 0.0) { return; }
+  let c = u32(read) - 1u;
+  let x = i32(c % N);
+  let y = i32((c / N) % N);
+  let z = i32(c / (N * N));
+  for (var k = 0; k < 8; k++) {
+    gasLast[cell(x + (k & 1), y + ((k >> 1) & 1), z + ((k >> 2) & 1))] = vec4i(0);
+  }
+}`;
+
 // the pull at each cell: minus the potential's slope
 const forceCode = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read> grid: array<vec2f>;
@@ -241,6 +363,7 @@ export const makeSim = (device) => {
   const pipes = {
     birth: pipeline(birthCode),
     drift: pipeline(driftCode),
+    clear: pipeline(clearCode),
     density: pipeline(fftCode('density')),
     fft: pipeline(fftCode('line')),
     solve: pipeline(fftCode('solve')),
@@ -268,6 +391,9 @@ export const makeSim = (device) => {
   const rho = storage(CELLS * 4);
   const grid = storage(CELLS * 8);
   const force = storage(CELLS * 16);
+  // the two gas grids, and which one this step adds up into
+  const gasGrids = [storage(CELLS * 16), storage(CELLS * 16)];
+  let flip = 0;
   // a line along each axis: step along it, then steps between lines (the
   // first is the line's x, or y for lines along x), and forward (-1) or
   // back (+1)
@@ -310,6 +436,7 @@ export const makeSim = (device) => {
   let groups = {};
   let owned = [];
   let totalMass = 0;
+  let gasScale = 1;
   // where to look for each galaxy's middle: a run of its bulge particles
   let markers = [];
   let readback = null;
@@ -323,13 +450,15 @@ export const makeSim = (device) => {
   const writeParams = (buf, dt, kick, time) => {
     const data = new ArrayBuffer(32);
     new Uint32Array(data, 0, 1)[0] = sim.count;
-    new Float32Array(data, 4, 4).set([dt, kick, totalMass, time]);
+    new Float32Array(data, 4, 5).set([dt, kick, totalMass, time, gasScale]);
     device.queue.writeBuffer(buf, 0, data);
   };
   // kick and drift, then gravity for the next kick: one step
-  const step = (pass, drift = groups.drift) => {
+  const step = (pass, first = false) => {
     const particles = Math.ceil(sim.count / 256);
-    run(pass, pipes.drift, drift, particles);
+    run(pass, pipes.drift, groups.drift[first ? 1 : 0][flip], particles);
+    run(pass, pipes.clear, groups.clear[flip], particles);
+    flip = 1 - flip;
     for (const [pipe, g] of transforms) run(pass, pipe, g, GRID, GRID);
     run(pass, pipes.force, forceGroup, ...gridDispatch);
     run(pass, pipes.pull, groups.pull, particles);
@@ -348,10 +477,14 @@ export const makeSim = (device) => {
     // the pull on each particle, and its mass in w
     const acc = new Float32Array(sim.count * 4);
     totalMass = 0;
+    // a cloud's whole mass is GAS_FIXED units
+    let cloud = 0;
     for (let i = 0; i < sim.count; i++) {
       acc[i * 4 + 3] = mass[i];
       totalMass += mass[i];
+      if (colors[i] >>> 24 === KIND.cloud) cloud = Math.max(cloud, mass[i]);
     }
+    gasScale = GAS_FIXED / (cloud || 1);
     sim.pos = make(pos);
     sim.vel = make(vel);
     sim.colors = make(colors);
@@ -372,28 +505,31 @@ export const makeSim = (device) => {
         sim.acc,
         sim.colors,
       ]),
-      drift: group(pipes.drift, [
-        params,
-        sim.pos,
-        sim.vel,
-        sim.acc,
-        sim.colors,
-        rho,
-      ]),
-      firstDrift: group(pipes.drift, [
-        firstParams,
-        sim.pos,
-        sim.vel,
-        sim.acc,
-        sim.colors,
-        rho,
-      ]),
+      // [usual, first step][which gas grid adds up]
+      drift: [params, firstParams].map((prm) =>
+        [0, 1].map((f) =>
+          group(pipes.drift, [
+            prm,
+            sim.pos,
+            sim.vel,
+            sim.acc,
+            sim.colors,
+            rho,
+            gasGrids[f],
+            gasGrids[1 - f],
+          ]),
+        ),
+      ),
+      clear: [0, 1].map((f) =>
+        group(pipes.clear, [params, sim.vel, sim.colors, gasGrids[1 - f]]),
+      ),
       pull: group(pipes.pull, [params, sim.pos, sim.acc, sim.colors, force]),
     };
     // the first pull, without moving anything
     writeParams(params, 0, 0, 0);
     fresh = true;
     const encoder = device.createCommandEncoder();
+    for (const g of gasGrids) encoder.clearBuffer(g);
     const pass = encoder.beginComputePass();
     step(pass);
     pass.end();
@@ -407,7 +543,7 @@ export const makeSim = (device) => {
     const pass = encoder.beginComputePass();
     run(pass, pipes.birth, groups.birth, Math.ceil(sim.count / 256));
     for (let s = 0; s < steps; s++) {
-      step(pass, fresh ? groups.firstDrift : groups.drift);
+      step(pass, fresh);
       fresh = false;
     }
     pass.end();
@@ -451,17 +587,19 @@ export const makeSim = (device) => {
     });
   };
 
-  // every particle's pos, vel or acc, for checks
+  // every particle's pos, vel, acc or colors, for checks
   sim.read = async (which = 'pos') => {
+    const size = sim.count * (which === 'colors' ? 4 : 16);
     const buf = device.createBuffer({
-      size: sim.count * 16,
+      size,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
     const encoder = device.createCommandEncoder();
-    encoder.copyBufferToBuffer(sim[which], 0, buf, 0, sim.count * 16);
+    encoder.copyBufferToBuffer(sim[which], 0, buf, 0, size);
     device.queue.submit([encoder.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(buf.getMappedRange().slice(0));
+    const Type = which === 'colors' ? Uint32Array : Float32Array;
+    const out = new Type(buf.getMappedRange().slice(0));
     buf.destroy();
     return out;
   };
