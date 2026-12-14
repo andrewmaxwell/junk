@@ -7,8 +7,8 @@ Toomre's (inc, omega) angles (see orient in galaxies.js).
 `view` is where the camera looks from, and `reach` how far from the center it
 takes in (units of 3 kpc); the camera stays put, so it's chosen to keep the
 first pass, the swing out and the merger in view. Without one, it's
-6 + 2 × pericenter. Captions say what each is and isn't; only the Antennae's angles come from a
-published model.
+6 + 2 × pericenter. Captions say what each is and isn't; only the Antennae's and the Milky Way
+and Andromeda's angles come from published measurements.
 */
 export const presets = {
   antennae: {
@@ -69,15 +69,25 @@ export const presets = {
   milkomeda: {
     name: 'Milky Way & Andromeda',
     view: {yaw: 0.8, pitch: 0.5},
-    massB: 1.2,
+    reach: 16,
+    // Andromeda's mass over the Milky Way's, and both disks' tilts against
+    // their orbit, from Sawala et al.'s (2025) masses (1.0 and 1.3 × 10¹²
+    // suns), Andromeda's Gaia DR3 proper motion (Salomon et al. 2021: 68
+    // km/s sideways once the Sun's motion is taken out) and the disks' spins
+    // in van der Marel et al. (2012). Across the proper motion's 1σ range the
+    // Milky Way's tilt runs 90–150° and Andromeda's 40–107°. The point-mass
+    // pass would be ~150 kpc apart, but these halos are cut off at 37 kpc, so
+    // they pass at 12 kpc: the widest that still merges (at 18 kpc they fly
+    // apart for good).
+    massB: 1.3,
     typeB: 'spiral',
-    pericenter: 1,
-    incA: 30,
-    omegaA: 45,
-    incB: 120,
-    omegaB: -60,
+    pericenter: 4,
+    incA: 120,
+    omegaA: 162,
+    incB: 72,
+    omegaB: -57,
     caption:
-      'Two big spirals of similar mass falling together almost head-on, as the Milky Way and Andromeda will in about 4 billion years. Their real tilts aren’t modeled.',
+      'The Milky Way and Andromeda (1.3 times its mass), tilted and moving as Hubble and Gaia measure them, if they merge: Sawala et al. (2025) give that even odds within 10 billion years. Their halos are smaller here than real ones, so they pass closer and sooner.',
   },
   // several galaxies falling together, different for each seed
   group: {
