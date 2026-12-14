@@ -72,7 +72,7 @@ struct Params {
 fn wrap(i: i32) -> u32 { return u32((i + i32(N)) % i32(N)); }
 fn cell(x: i32, y: i32, z: i32) -> u32 { return wrap(x) + N * (wrap(y) + N * wrap(z)); }
 fn inBox(p: vec3f) -> bool { return all(abs(p) < vec3f(BOX - 2.0 * CELL)); }
-fn waiting(kind: u32) -> bool { return kind == ${KIND.unbornYoung}u || kind == ${KIND.unbornNebula}u; }
+fn waiting(kind: u32) -> bool { return kind == ${KIND.unbornYoung}u; }
 const CLOUD = ${KIND.cloud}u;
 const SPENT = ${KIND.spent}u;
 // a grid index from a 2D dispatch of 256-wide workgroups

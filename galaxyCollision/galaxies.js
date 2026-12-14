@@ -218,7 +218,7 @@ export const balance = (gals, layouts, starts, pos, vel, acc, colors) => {
     const first = starts[gi] + L.bulge;
     for (let i = first; i < first + L.disk; i++) {
       const kind = colors[i] >>> 24;
-      if (kind !== KIND.unbornYoung && kind !== KIND.unbornNebula) disk.push(i);
+      if (kind !== KIND.unbornYoung) disk.push(i);
     }
     const firstCloud = first + L.disk + L.dark;
     for (let i = firstCloud; i < firstCloud + L.clouds; i++) disk.push(i);
@@ -336,7 +336,9 @@ export const encounter = (a, b, peri, startDist, angles) => {
 Young stars are born in clusters, all at once, and age from then on: hot blue
 stars burn out within about 100 million years, so a cluster fades and yellows
 as the disk's differential rotation shears it into a feather. The pink glow
-of the hydrogen they light lasts only while the hottest stars live.
+of the hydrogen they light, drawn by render.js around the spent cloud, lasts
+only while the hottest stars live, so each cloud keeps its cluster's total
+brightness (packed like a young star's, ×4096 → ×256 here to fit 24 bits).
 
 Each cluster forms from a gas cloud: an invisible particle that carries a
 share of the disk's gas and collides with the gas around it (sim.js). How
@@ -365,10 +367,8 @@ const YOUNG = 0.5;
 export const KIND = {
   old: 255,
   young: 1,
-  nebula: 2,
-  // waiting to be born: young or nebula once born
+  // waiting to be born: young once born
   unbornYoung: 3,
-  unbornNebula: 4,
   // dark matter, gas clouds and spent clouds (a cluster's mass) aren't drawn
   dark: 5,
   cloud: 6,
@@ -536,6 +536,7 @@ export const makeParticles = (g, stars, start = 0) => {
       z,
       // when it formed its cluster, if before the start
       birth: random() < BIRTH.done ? BIRTH.first * random() : null,
+      glow: 0,
     };
   });
   const firstCloud = start + L.bulge + L.disk + L.dark;
@@ -570,11 +571,12 @@ export const makeParticles = (g, stars, start = 0) => {
     // a young star, in one of the clusters
     const ci = Math.floor(random() * clouds.length);
     const c = clouds[ci];
-    const nebula = random() < 0.2;
     const x = c.x + 0.06 * s * gauss();
     const y = c.y + 0.06 * s * gauss();
     const z = c.z + 0.03 * s * Math.atanh(2 * random() - 1 || 0);
     const lum = brightness();
+    // the cloud's glow, once its stars light it, goes as their light
+    c.glow += lum;
     if (c.birth === null) {
       // not born yet: where it will be around its cloud, and how it moves
       // relative to it
@@ -592,7 +594,7 @@ export const makeParticles = (g, stars, start = 0) => {
         vel[j + d] = world(ux, uy, uz, d);
       }
       vel[j + 3] = firstCloud + ci;
-      colors[i] = packYoung(nebula ? KIND.unbornNebula : KIND.unbornYoung, lum);
+      colors[i] = packYoung(KIND.unbornYoung, lum);
       mass[i] = 0;
       i++;
       continue;
@@ -601,7 +603,7 @@ export const makeParticles = (g, stars, start = 0) => {
     const R = Math.hypot(x, y);
     const phi = Math.atan2(y, x) + (omega(R) - omega(c.R)) * -c.birth;
     const p = diskStar(R * Math.cos(phi), R * Math.sin(phi), z, true);
-    put(...p, c.birth, packYoung(nebula ? KIND.nebula : KIND.young, lum), 0);
+    put(...p, c.birth, packYoung(KIND.young, lum), 0);
   }
 
   sphere(
@@ -618,7 +620,11 @@ export const makeParticles = (g, stars, start = 0) => {
     put(
       ...diskStar(c.x, c.y, c.z, true),
       gas ? 0 : c.birth,
-      pack([0, 0, 0], gas ? KIND.cloud : KIND.spent),
+      // the light of its cluster's stars in the low bits, for render.js's
+      // glow of the hydrogen they light
+      (pack([0, 0, 0], gas ? KIND.cloud : KIND.spent) |
+        Math.min(0xffffff, Math.round(c.glow * 256))) >>>
+        0,
       gas ? cloudMass : 0,
     );
   }
@@ -639,7 +645,7 @@ export const makeParticles = (g, stars, start = 0) => {
   }
   for (let k = 0; k < L.total; k++) {
     const kind = colors[k] >>> 24;
-    if (kind === KIND.unbornYoung || kind === KIND.unbornNebula) continue;
+    if (kind === KIND.unbornYoung) continue;
     for (let d = 0; d < 3; d++) {
       pos[k * 4 + d] -= drift[d] / total;
       vel[k * 4 + d] -= drift[d + 3] / total;

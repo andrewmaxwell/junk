@@ -136,12 +136,21 @@ fn clusterFade(age: f32) -> f32 {
 }
 
 // starlight of a young star, relative to an old one of the same brightness
-const YOUNG_LIGHT = 60.0;
-// the pink glow of hydrogen lit by the hottest stars, which die within
-// about 10 million years
-const NEBULA_LIGHT = 250.0;
+const YOUNG_LIGHT = 48.0;
+
+/*
+The pink glow of hydrogen lit by a new cluster's hottest stars (Hα, with a
+little Hβ and [O III] blue): drawn around the cluster's cloud, as bright in
+all as its stars × NEBULA_LIGHT, and fading as those stars die within about
+12 million years. Its radius starts at 0.03 units (90 pc, about the spread
+of the cluster's stars) and grows 12 pc per million years, as lit gas
+expands at about its sound speed (10 km/s ≈ 10 pc/Myr).
+*/
+const NEBULA_LIGHT = 50.0;
 const NEBULA_LIFE = 12.0;
 const NEBULA = vec3f(1.0, 0.25, 0.5);
+const NEBULA_START = 0.03;
+const NEBULA_GROWTH = 0.004;
 
 @group(0) @binding(1) var<storage, read> pos: array<vec4f>;
 @group(0) @binding(2) var<storage, read> colors: array<u32>;
@@ -201,13 +210,57 @@ fn vs(@builtin(vertex_index) i: u32) -> Dot {
   let own = f32(packed & 0xffffu) / 4096.0 * view.brightness * falloff * falloff;
   if (kind == ${KIND.young}u) {
     out.color = clusterColor(age) * clusterFade(age) * YOUNG_LIGHT * own * through;
-  } else if (kind == ${KIND.nebula}u && age < NEBULA_LIFE) {
-    out.color = NEBULA * (1.0 - age / NEBULA_LIFE) * NEBULA_LIGHT * own * through;
   } else {
-    // not born yet, or a nebula that has faded
+    // not born yet
     out.position = vec4f(2, 2, 2, 1);
   }
   return out;
+}
+
+struct Glow {
+  @builtin(position) position: vec4f,
+  @location(0) q: vec2f,
+  @location(1) @interpolate(flat) color: vec3f,
+}
+
+const CORNERS = array<vec2f, 6>(
+  vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1),
+  vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1),
+);
+
+// a cloud that has made its cluster in the last NEBULA_LIFE million years,
+// as a soft disk of pink light
+@vertex
+fn vsNebula(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Glow {
+  var out: Glow;
+  out.position = vec4f(2, 2, 2, 1);
+  let packed = colors[i];
+  if (packed >> 24u != ${KIND.spent}u) { return out; }
+  let cloud = pos[i];
+  // a spent cloud keeps the time it made its cluster in w
+  let age = (view.time - cloud.w) * MYR_PER_TIME;
+  if (age < 0.0 || age >= NEBULA_LIFE) { return out; }
+  let clip = view.viewProj * vec4f(cloud.xyz, 1);
+  if (clip.w < 0.05) { return out; }
+  // how wide a pixel is at this depth, in world units
+  let pixel = 2.0 * clip.w / (view.focal.y * view.pixels.y);
+  let h = max(NEBULA_START + NEBULA_GROWTH * age, 1.5 * pixel);
+  let q = CORNERS[v];
+  out.position = clip + vec4f(q * h * view.focal, 0, 0);
+  out.q = q;
+  let falloff = view.refDist / clip.w;
+  let light = f32(packed & 0xffffffu) / 256.0 * NEBULA_LIGHT * (1.0 - age / NEBULA_LIFE);
+  // spread as (1 - r²) over the disk, whose pixels number π (h / pixel)²
+  let spread = 2.0 / (3.14159265 * (h / pixel) * (h / pixel));
+  out.color = NEBULA * light * spread * view.brightness * falloff * falloff * throughDust(clip);
+  return out;
+}
+
+@fragment
+fn fsNebula(in: Glow) -> @location(0) vec4f {
+  let r2 = dot(in.q, in.q);
+  if (r2 >= 1.0) { discard; }
+  return vec4f(in.color * (1.0 - r2), 1);
 }
 
 @fragment
@@ -361,6 +414,16 @@ export const makeRenderer = (device, context, format) => {
     },
   });
 
+  const nebulaPipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: {module: starModule, entryPoint: 'vsNebula'},
+    fragment: {
+      module: starModule,
+      entryPoint: 'fsNebula',
+      targets: [{format: hdrFormat, blend: add}],
+    },
+  });
+
   const skyPipeline = device.createRenderPipeline({
     layout: 'auto',
     vertex: {module: starModule, entryPoint: 'vs'},
@@ -506,7 +569,7 @@ export const makeRenderer = (device, context, format) => {
   const skyBuffers = [viewBuf, skyBuffer(skyPos), skyBuffer(skyColors)];
 
   let hdr, glowA, glowB, dust, blurGroups, toneGroup, skyGroup;
-  let starGroup, dustGroup, groupsFor;
+  let starGroup, nebulaGroup, dustGroup, groupsFor;
 
   const resize = (width, height) => {
     sampled = Math.ceil(width / 4) * Math.ceil(height / 4);
@@ -587,13 +650,18 @@ export const makeRenderer = (device, context, format) => {
     if (sim.pos && groupsFor !== sim.pos) {
       groupsFor = sim.pos;
       const buffers = [viewBuf, sim.pos, sim.colors];
-      starGroup = device.createBindGroup({
-        layout: starPipeline.getBindGroupLayout(0),
-        entries: [
-          ...buffers.map((buffer, binding) => ({binding, resource: {buffer}})),
-          {binding: 3, resource: dust.createView()},
-        ],
-      });
+      [starGroup, nebulaGroup] = [starPipeline, nebulaPipeline].map((p) =>
+        device.createBindGroup({
+          layout: p.getBindGroupLayout(0),
+          entries: [
+            ...buffers.map((buffer, binding) => ({
+              binding,
+              resource: {buffer},
+            })),
+            {binding: 3, resource: dust.createView()},
+          ],
+        }),
+      );
       dustGroup = device.createBindGroup({
         layout: dustPipeline.getBindGroupLayout(0),
         entries: [...buffers, sim.acc].map((buffer, binding) => ({
@@ -652,7 +720,12 @@ export const makeRenderer = (device, context, format) => {
     dusty.end();
 
     const stars = pass(encoder, hdr, starPipeline, sim.pos && starGroup, true);
-    if (sim.pos) stars.draw(sim.count);
+    if (sim.pos) {
+      stars.draw(sim.count);
+      stars.setPipeline(nebulaPipeline);
+      stars.setBindGroup(0, nebulaGroup);
+      for (const [first, count] of sim.clouds) stars.draw(6, count, 0, first);
+    }
     stars.end();
 
     for (const [target, group] of [

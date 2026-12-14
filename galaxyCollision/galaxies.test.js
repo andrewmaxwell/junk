@@ -18,8 +18,7 @@ import {
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const close = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
 // stars not born yet keep an offset from their cloud instead of a position
-const unborn = (color) =>
-  color >>> 24 === KIND.unbornYoung || color >>> 24 === KIND.unbornNebula;
+const unborn = (color) => color >>> 24 === KIND.unbornYoung;
 
 test('inc 0 spins with the orbit and 180 against it', () => {
   assert.ok(close(orient(0, 37, [1, 0, 0]), [0, 0, 1]));
@@ -160,7 +159,7 @@ test('stars waiting to be born will start out near their cloud, moving with it',
   assert.ok(Math.abs(shining - BIRTH.done) < 0.03, `${shining} shining`);
   for (let i = L.bulge; i < L.bulge + L.disk; i++) {
     const kind = colors[i] >>> 24;
-    if (kind !== KIND.young && kind !== KIND.nebula) continue;
+    if (kind !== KIND.young) continue;
     const birth = pos[i * 4 + 3];
     assert.ok(birth <= 0 && birth >= BIRTH.first, `born at ${birth}`);
   }
