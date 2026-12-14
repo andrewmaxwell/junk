@@ -257,8 +257,11 @@ const choose = (name) => {
 };
 
 const randomEncounter = () => {
+  // rounded, so the link reads 0.3 rather than 0.30000000000000004
   const r = (lo, hi, step) =>
-    Math.round((lo + Math.random() * (hi - lo)) / step) * step;
+    Number(
+      (Math.round((lo + Math.random() * (hi - lo)) / step) * step).toFixed(2),
+    );
   Object.assign(params, {
     preset: 'custom',
     seed: Math.floor(Math.random() * 1e6),
@@ -276,15 +279,22 @@ const randomEncounter = () => {
 // ---------- controls ----------
 
 const gui = new GUI({title: 'Galaxy Collision'});
+// on a phone the open panel covers the galaxies, so it folds away once
+// you've picked something to watch
+const narrow = () => innerWidth < 600;
+const watch = (fn) => (value) => {
+  fn(value);
+  if (narrow()) gui.close();
+};
 const names = Object.fromEntries(
   Object.entries(presets).map(([k, p]) => [p.name, k]),
 );
 gui
   .add(params, 'preset', {...names, Custom: 'custom'})
   .name('encounter')
-  .onChange((p) => (p === 'custom' ? restart() : choose(p)));
+  .onChange(watch((p) => (p === 'custom' ? restart() : choose(p))));
 gui.add({restart}, 'restart');
-gui.add({random: randomEncounter}, 'random').name('random encounter');
+gui.add({random: watch(randomEncounter)}, 'random').name('random encounter');
 gui.add(params, 'paused').listen();
 gui.add(params, 'speed', 10, 400, 10).name('speed (Myr / s)');
 gui.add(params, 'pacing').name('slow-mo close passes');
@@ -337,7 +347,7 @@ style.add(params, 'brightness', 0.1, 5);
 style.add(params, 'bloom', 0, 2);
 style.add(cam, 'spin', -0.3, 0.3, 0.01).name('camera spin');
 style.close();
-if (innerWidth < 600) gui.close();
+if (narrow()) gui.close();
 
 addEventListener('keydown', (e) => {
   if (e.key === ' ' && e.target === document.body) {
