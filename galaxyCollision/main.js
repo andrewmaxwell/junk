@@ -37,6 +37,9 @@ const device = await adapter.requestDevice({
   requiredLimits: {
     maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
     maxBufferSize: adapter.limits.maxBufferSize,
+    // room for more lines of the grid per Fourier transform workgroup
+    maxComputeWorkgroupStorageSize:
+      adapter.limits.maxComputeWorkgroupStorageSize,
   },
 });
 device.lost.then((info) => fail(`The GPU stopped: ${info.message}`));
@@ -50,7 +53,11 @@ const context = canvas.getContext('webgpu');
 const format = navigator.gpu.getPreferredCanvasFormat();
 context.configure({device, format});
 
-const sim = makeSim(device);
+let sim;
+const makeGrid = () => {
+  sim?.destroy();
+  sim = makeSim(device, {grid: params.grid});
+};
 const renderer = makeRenderer(device, context, format);
 const cam = makeCamera(canvas);
 const timeLabel = document.querySelector('#time');
@@ -82,6 +89,13 @@ const params = {
   preset: 'antennae',
   seed: 1,
   stars: phone ? 500000 : 1000000,
+  // cells along each side of the gravity grid: finer is sharper but slower,
+  // and takes about 0.9 GB of GPU memory (?grid= in the address overrides)
+  grid:
+    Number(new URLSearchParams(location.search).get('grid')) ||
+    (phone || device.limits.maxStorageBufferBindingSize < 256 ** 3 * 16
+      ? 128
+      : 256),
   // millions of years of galaxy time per second of ours
   speed: 80,
   paused: false,
@@ -94,6 +108,8 @@ const params = {
   // gas dims and reddens the light behind it
   dust: true,
 };
+
+makeGrid();
 
 let galaxies = [];
 // how many stars are drawn, which sets each one's share of the light
@@ -212,6 +228,7 @@ const restart = async ({view} = {}) => {
   const starts = layouts.map((_, i) =>
     layouts.slice(0, i).reduce((sum, l) => sum + l.total, 0),
   );
+  for (const g of gals) g.softening = sim.softening;
   const made = await Promise.all(
     gals.map((g, i) =>
       particlesFor(g, counts[i], params.seed * 31 + i, i, starts[i]),
@@ -345,6 +362,13 @@ style
     '4M': 4000000,
   })
   .onChange(restart);
+style
+  .add(params, 'grid', {'128³ (faster)': 128, '256³ (sharper)': 256})
+  .name('gravity grid')
+  .onChange(() => {
+    makeGrid();
+    restart();
+  });
 style.add(params, 'brightness', 0.1, 5);
 style.add(params, 'bloom', 0, 2);
 style.add(params, 'dust');
@@ -515,7 +539,9 @@ window.galaxyCollision = {
   restart,
   choose,
   gui,
-  sim,
+  get sim() {
+    return sim;
+  },
   device,
   time: () => time,
   budget: () => budget,

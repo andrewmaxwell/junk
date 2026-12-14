@@ -81,18 +81,19 @@ const plummerDensity = (m, a, r) =>
 const haloCut = (g) => HALO_CUT * g.haloA;
 
 /*
-The gravity grid (sim.js) smooths gravity like Plummer softening of this
-length: checkPhysics.mjs measures a point mass's pull at 0.774 of M/r² at 1
-unit and 0.936 at 2, and both give 0.42. Particles start with the speeds
-that balance that softened pull; balanced against the true pull instead,
-bulges (smaller than a grid cell) were too hot and boiled off into a haze.
+The gravity grid (sim.js) smooths gravity like Plummer softening of 0.84
+cells: on the 128³ grid checkPhysics.mjs measures a point mass's pull at
+0.774 of M/r² at 1 unit and 0.936 at 2, and both give 0.42. Particles start
+with the speeds that balance that softened pull, which `g.softening` holds
+(this one unless set); balanced against the true pull instead, bulges
+(smaller than a grid cell) were too hot and boiled off into a haze.
 */
 export const SOFTENING = 0.42;
 
 // the galaxy's mass inside radius r, counting the disk as if it were round,
 // as far as its softened pull goes (pull = this / r²)
 export const enclosedMass = (g, r) => {
-  const e2 = SOFTENING ** 2;
+  const e2 = (g.softening ?? SOFTENING) ** 2;
   const soft = (a) => Math.sqrt(a * a + e2);
   const haloAll = g.haloM / plummerMass(1, g.haloA, haloCut(g));
   return (

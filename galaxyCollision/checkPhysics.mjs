@@ -14,7 +14,7 @@ const browser = await chromium.launch({
 const page = await browser.newPage({viewport: {width: 800, height: 600}});
 page.on('pageerror', (e) => console.log('page error:', e.message));
 await page.goto(
-  `http://localhost:${server.address().port}/galaxyCollision/?dt=${process.env.DT ?? 0.16}#antennae`,
+  `http://localhost:${server.address().port}/galaxyCollision/?dt=${process.env.DT ?? 0.16}&grid=${process.env.GRID ?? ''}#antennae`,
 );
 await page.waitForFunction(() => window.galaxyCollision?.sim.pos);
 
@@ -31,6 +31,7 @@ await page.evaluate(async () => {
     steps: 0,
     dt: DT,
     load(gals, stars) {
+      for (const g of gals) g.softening = app.sim.softening;
       const M = gals.reduce((s, g) => s + g.mass, 0);
       const counts = gals.map((g) => Math.round((stars * g.mass) / M));
       const layouts = gals.map((g, i) => G.layout(g, counts[i]));
@@ -88,7 +89,9 @@ await page.evaluate(async () => {
 // ONLY=2 runs just the second check
 const only = process.env.ONLY?.split(',').map(Number);
 const want = (n) => !only || only.includes(n);
-console.log(`     time step ${await page.evaluate(() => window.check.dt)}`);
+console.log(
+  `     time step ${await page.evaluate(() => window.check.dt)}, grid ${await page.evaluate(() => window.galaxyCollision.sim.grid)}³`,
+);
 let failed = false;
 const expect = (ok, what) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);

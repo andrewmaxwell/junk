@@ -36,18 +36,24 @@ import {KIND} from './galaxies.js';
 export const GRID = 128;
 export const BOX = 32;
 
-const CELL = (2 * BOX) / GRID;
-const CELLS = GRID ** 3;
-const LOG = Math.log2(GRID);
 // masses are added up on the grid in fixed point, as atomics need integers
 const FIXED = 2 ** 28;
 const PI = '3.14159265358979';
 // gas momentum is added up in fixed point too, scaled to the clouds' mass
 const GAS_FIXED = 2 ** 12;
-// the share of gas turned into stars each free-fall time
+// the share of gas turned into stars each free-fall time of the gas around it,
+// on the 128³ grid. Finer cells resolve denser gas in a thin disk, so it
+// scales with the square root of the cell size: on the 256³ grid, at 0.08 a
+// quiet disk kept 53% of its gas after 1 Gyr instead of 62%.
 export const GAS = {efficiency: 0.08};
 
-const common = /* wgsl */ `
+// every shader, for a grid of GRID cells along each side, with Fourier
+// transforms done LINES lines to a workgroup
+const shaders = (GRID, LINES) => {
+  const CELL = (2 * BOX) / GRID;
+  // (GAS.efficiency is for 128 cells across)
+  const EFFICIENCY = GAS.efficiency * Math.sqrt(128 / GRID);
+  const common = /* wgsl */ `
 const N = ${GRID}u;
 const BOX = ${BOX.toFixed(1)};
 const CELL = ${CELL.toFixed(6)};
@@ -73,9 +79,9 @@ const SPENT = ${KIND.spent}u;
 fn gridIndex(id: vec3u) -> u32 { return id.x + id.y * 65535u * 256u; }
 `;
 
-// young stars whose cloud has turned into stars appear around it, moving
-// with it and feeling what it feels
-const birthCode = /* wgsl */ `${common}
+  // young stars whose cloud has turned into stars appear around it, moving
+  // with it and feeling what it feels
+  const birthCode = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read_write> pos: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> vel: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> acc: array<vec4f>;
@@ -96,12 +102,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   colors[i] = (color & 0xffffffu) | ((kind - 2u) << 24u);
 }`;
 
-/*
+  /*
 A kick, a drift, and the particle's mass onto the grid (cloud in cell). Gas
 also collides with the gas around it, may turn into stars, and adds its
 mass and momentum to the gas grid.
 */
-const driftCode = /* wgsl */ `${common}
+  const driftCode = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read_write> pos: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> vel: array<vec4f>;
 @group(0) @binding(3) var<storage, read> acc: array<vec4f>;
@@ -169,7 +175,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       }
       v = mix(v, mean, 1.0 - exp(-max(0.0, converge) * P.dt));
       let density = g.w / (CELL * CELL * CELL);
-      let rate = ${GAS.efficiency.toFixed(4)} * sqrt(32.0 * density / (3.0 * ${PI}));
+      let rate = ${EFFICIENCY.toFixed(4)} * sqrt(32.0 * density / (3.0 * ${PI}));
       // a random number from where it is, which changes every step
       let p = bitcast<vec3u>(pos[i].xyz);
       let r = f32(hash(p.x ^ hash(p.y ^ hash(p.z ^ i))) >> 8u) / 16777216.0;
@@ -200,92 +206,181 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 }`;
 
-/*
-Fourier transforms of every line of the grid along one axis: one workgroup
-per line, radix 2 in shared memory. The grid's memory traffic is most of the
-cost, so the first and middle passes do more than transform:
-- along x, forward, it reads the mass grid (clearing it for the next step)
-  as density;
+  /*
+The density is real, so its transform needs only half the numbers: pairs of
+cells along x, ρ(2m) + iρ(2m + 1), are packed into one complex value (M = N/2
+of them along x), transformed as a grid half as wide, and untangled into the
+true spectrum while solving Poisson's equation. Every pass then moves half
+as much memory, which is most of the cost.
+
+Fourier transforms go along one axis at a time, radix 2 in shared memory.
+Each workgroup does several neighboring lines at once, and its threads read
+and write them in the order they lie in memory: along the line for lines
+along x, across the lines (neighboring x) for lines along y and z. With one
+line per workgroup, the y and z passes read values 1 KB or 256 KB apart and
+took 3 to 4 times as long as the x passes (256³: 84 ms a step).
+
+The passes do more than transform:
+- forward along x it reads the mass grid as density (clearing it for the
+  next step) and packs it;
 - along z it transforms forward, solves Poisson's equation, and transforms
-  back, all in shared memory. Poisson's equation uses the grid's own
-  Laplacian, so the potential's finite differences come out exact:
-  φ = -4πρ / k².
+  back, all in shared memory. It reads the lines at minus its wave numbers
+  too, which untangling needs, so it writes into a second grid rather than
+  over lines another workgroup is reading. Poisson's equation uses the grid's
+  own Laplacian, so the potential's finite differences come out exact:
+  φ = -4πρ / k²;
+- back along x it unpacks the real potential.
 */
-const fftCode = (kind) => /* wgsl */ `${common}
+  const fftCode = (kind) => {
+    // values per line, lines per workgroup (the solve pass also loads as many
+    // partner lines), and threads
+    const len = kind === 'density' || kind === 'potential' ? GRID / 2 : GRID;
+    const lines = kind === 'solve' ? LINES / 2 : LINES;
+    const loaded = kind === 'solve' ? 2 * lines : lines;
+    const threads = Math.min(256, (loaded * len) / 2);
+    return /* wgsl */ `${common}
 struct Line { stride: u32, strideA: u32, strideB: u32, sign: f32 }
 @group(0) @binding(1) var<storage, read_write> grid: array<vec2f>;
 @group(0) @binding(2) var<uniform> line: Line;
 ${kind === 'density' ? `@group(0) @binding(3) var<storage, read_write> rho: array<atomic<i32>>;` : ''}
-var<workgroup> buf: array<vec2f, ${GRID}>;
-const HALF = ${GRID / 2}u;
+${kind === 'potential' ? `@group(0) @binding(3) var<storage, read_write> phi: array<f32>;` : ''}
+${kind === 'solve' ? `@group(0) @binding(3) var<storage, read_write> out: array<vec2f>;` : ''}
+const LEN = ${len}u;
+const LINES = ${lines}u;
+const LOADED = ${loaded}u;
+const THREADS = ${threads}u;
+const M = ${GRID / 2}u;
+var<workgroup> buf: array<vec2f, ${loaded * len}>;
 
-fn reversed(j: u32) -> u32 { return reverseBits(j) >> ${32 - LOG}u; }
+fn reversed(j: u32) -> u32 { return reverseBits(j) >> ${32 - Math.log2(len)}u; }
 
-// buf holds a line in bit-reversed order; leaves it transformed, in order
-fn transform(t: u32, sign: f32) {
-  workgroupBarrier();
-  for (var s = 0u; s < ${LOG}u; s++) {
-    let half = 1u << s;
-    let k = t % half;
-    let i = (t / half) * 2u * half + k;
-    let angle = sign * ${PI} * f32(k) / f32(half);
-    let w = vec2f(cos(angle), sin(angle));
-    let a = buf[i];
-    let b = buf[i + half];
-    let bw = vec2f(b.x * w.x - b.y * w.y, b.x * w.y + b.y * w.x);
-    buf[i] = a + bw;
-    buf[i + half] = a - bw;
-    workgroupBarrier();
-  }
+// the e-th of n values this thread reads or writes in lines of count lines:
+// which line, and where on it
+fn spot(t: u32, e: u32, count: u32) -> vec2u {
+  let n = e * THREADS + t;
+  return select(vec2u(n % count, n / count), vec2u(n / LEN, n % LEN), line.stride == 1u);
 }
 
-@compute @workgroup_size(${GRID / 2})
+fn mul(a: vec2f, b: vec2f) -> vec2f { return vec2f(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+fn conj(a: vec2f) -> vec2f { return vec2f(a.x, -a.y); }
+fn turn(angle: f32) -> vec2f { return vec2f(cos(angle), sin(angle)); }
+
+// buf's first lines are in bit-reversed order; leaves them transformed, in
+// order. One function for each count of lines, so its loops have fixed bounds.
+${[...new Set([lines, loaded])]
+  .map(
+    (count) => `fn transform${count}(t: u32, sign: f32) {
+  workgroupBarrier();
+  for (var s = 0u; s < ${Math.log2(len)}u; s++) {
+    let half = 1u << s;
+    for (var e = 0u; e < ${(count * len) / 2 / threads}u; e++) {
+      let n = e * THREADS + t;
+      let m = n % (LEN / 2u);
+      let k = m % half;
+      let i = (n / (LEN / 2u)) * LEN + (m / half) * 2u * half + k;
+      let bw = mul(buf[i + half], turn(sign * ${PI} * f32(k) / f32(half)));
+      let a = buf[i];
+      buf[i] = a + bw;
+      buf[i + half] = a - bw;
+    }
+    workgroupBarrier();
+  }
+}`,
+  )
+  .join('\n')}
+
+${
+  kind === 'solve'
+    ? `// -4π / k² for the grid's Laplacian, at full-grid wave numbers k
+fn green(k: vec3u) -> f32 {
+  let s = sin(${PI} * vec3f(k) / f32(N));
+  let k2 = 4.0 / (CELL * CELL) * dot(s, s);
+  return select(-4.0 * ${PI} / k2, 0.0, k2 == 0.0);
+}`
+    : ''
+}
+
+@compute @workgroup_size(${threads})
 fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec3u) {
   _ = P.count;
   let t = lid.x;
-  let base = wg.x * line.strideA + wg.y * line.strideB;
-  for (var e = 0u; e < 2u; e++) {
-    let j = t + e * HALF;
-    let at = base + j * line.stride;
-    ${
-      kind === 'density'
-        ? `let m = f32(atomicExchange(&rho[at], 0)) / ${FIXED.toFixed(1)};
-    buf[reversed(j)] = vec2f(m / (CELL * CELL * CELL), 0.0);`
-        : `buf[reversed(j)] = grid[at];`
-    }
-  }
-  transform(t, line.sign);
+  let first = wg.x * LINES;
   ${
     kind === 'solve'
-      ? `// Poisson's equation, then back into bit-reversed order to transform
-  // back. Lines run along z, so wg.x and wg.y are the x and y wave numbers.
-  var keep: array<vec2f, 2>;
-  for (var e = 0u; e < 2u; e++) {
-    let j = t + e * HALF;
-    let s = sin(${PI} * vec3f(f32(wg.x), f32(wg.y), f32(j)) / f32(N));
-    let k2 = 4.0 / (CELL * CELL) * dot(s, s);
-    keep[e] = select(buf[j] * (-4.0 * ${PI} / k2), vec2f(0.0), k2 == 0.0);
+      ? `// lines along z at packed x p and y q, and the partner lines at -p, -q
+  let q = wg.y;
+  for (var e = 0u; e < ${(loaded * len) / threads}u; e++) {
+    let s = spot(t, e, LOADED);
+    let own = s.x < LINES;
+    let p = first + s.x % LINES;
+    let at = select(vec2u((M - p) % M, (N - q) % N), vec2u(p, q), own);
+    buf[s.x * LEN + reversed(s.y)] = grid[at.x * line.strideA + at.y * line.strideB + s.y * line.stride];
+  }
+  transform${loaded}(t, -1.0);
+  // untangle: Z = E + iO from the even and odd cells' spectra, which are
+  // each Hermitian, so Z at minus the wave numbers separates them; the true
+  // spectrum at kx = p and p + M is then E ± e^(-2πip/N) O. Solve there,
+  // and tangle back.
+  var keep: array<vec2f, ${(lines * len) / threads}>;
+  for (var e = 0u; e < ${(lines * len) / threads}u; e++) {
+    let s = spot(t, e, LINES);
+    let p = first + s.x;
+    let z = buf[s.x * LEN + s.y];
+    let zc = conj(buf[(LINES + s.x) * LEN + (LEN - s.y) % LEN]);
+    let even = (z + zc) * 0.5;
+    let d = (z - zc) * 0.5;
+    let odd = vec2f(d.y, -d.x);
+    let w = turn(-2.0 * ${PI} * f32(p) / f32(N));
+    let wo = mul(w, odd);
+    let a = (even + wo) * green(vec3u(p, q, s.y));
+    let b = (even - wo) * green(vec3u(p + M, q, s.y));
+    let e2 = (a + b) * 0.5;
+    let o2 = mul((a - b) * 0.5, conj(w));
+    keep[e] = e2 + vec2f(-o2.y, o2.x);
   }
   workgroupBarrier();
-  for (var e = 0u; e < 2u; e++) {
-    buf[reversed(t + e * HALF)] = keep[e];
+  for (var e = 0u; e < ${(lines * len) / threads}u; e++) {
+    let s = spot(t, e, LINES);
+    buf[s.x * LEN + reversed(s.y)] = keep[e];
   }
-  transform(t, -line.sign);
-  for (var e = 0u; e < 2u; e++) {
-    let j = t + e * HALF;
-    grid[base + j * line.stride] = buf[j] / f32(N);
+  transform${lines}(t, 1.0);
+  for (var e = 0u; e < ${(lines * len) / threads}u; e++) {
+    let s = spot(t, e, LINES);
+    out[(first + s.x) * line.strideA + q * line.strideB + s.y * line.stride] = buf[s.x * LEN + s.y] / f32(LEN);
   }`
-      : `let scale = select(1.0, 1.0 / f32(N), line.sign > 0.0);
-  for (var e = 0u; e < 2u; e++) {
-    let j = t + e * HALF;
-    grid[base + j * line.stride] = buf[j] * scale;
+      : `let base = first * line.strideA + wg.y * line.strideB;
+  for (var e = 0u; e < ${(loaded * len) / threads}u; e++) {
+    let s = spot(t, e, LINES);
+    ${
+      kind === 'density'
+        ? `// two cells of the mass grid, x = 2m and 2m + 1, as one value
+    let at = 2u * s.y + N * (first + s.x) + N * N * wg.y;
+    let m = vec2f(f32(atomicExchange(&rho[at], 0)), f32(atomicExchange(&rho[at + 1u], 0)));
+    buf[s.x * LEN + reversed(s.y)] = m / (${FIXED.toFixed(1)} * CELL * CELL * CELL);`
+        : `buf[s.x * LEN + reversed(s.y)] = grid[base + s.x * line.strideA + s.y * line.stride];`
+    }
+  }
+  transform${lines}(t, line.sign);
+  let scale = select(1.0, 1.0 / f32(LEN), line.sign > 0.0);
+  for (var e = 0u; e < ${(loaded * len) / threads}u; e++) {
+    let s = spot(t, e, LINES);
+    let v = buf[s.x * LEN + s.y] * scale;
+    ${
+      kind === 'potential'
+        ? `// back to two real cells
+    let at = 2u * s.y + N * (first + s.x) + N * N * wg.y;
+    phi[at] = v.x;
+    phi[at + 1u] = v.y;`
+        : `grid[base + s.x * line.strideA + s.y * line.stride] = v;`
+    }
   }`
   }
 }`;
+  };
 
-// clouds clear the cells of the gas grid they read this step, so it can be
-// added up again next step
-const clearCode = /* wgsl */ `${common}
+  // clouds clear the cells of the gas grid they read this step, so it can be
+  // added up again next step
+  const clearCode = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read> vel: array<vec4f>;
 @group(0) @binding(2) var<storage, read> colors: array<u32>;
 @group(0) @binding(3) var<storage, read_write> gasLast: array<vec4i>;
@@ -305,10 +400,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 }`;
 
-// the pull at each cell: minus the potential's slope
-const forceCode = /* wgsl */ `${common}
-@group(0) @binding(1) var<storage, read> grid: array<vec2f>;
-@group(0) @binding(2) var<storage, read_write> force: array<vec4f>;
+  // the pull at each cell, minus the potential's slope, in 16-bit floats (their
+  // 0.1% rounding is far below the grid's own errors; in 32 bits this pass
+  // took longer than all the transforms)
+  const forceCode = /* wgsl */ `${common}
+@group(0) @binding(1) var<storage, read> phi: array<f32>;
+@group(0) @binding(2) var<storage, read_write> force: array<vec2u>;
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   _ = P.count;
@@ -318,20 +415,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let y = i32((i / N) % N);
   let z = i32(i / (N * N));
   let slope = vec3f(
-    grid[cell(x + 1, y, z)].x - grid[cell(x - 1, y, z)].x,
-    grid[cell(x, y + 1, z)].x - grid[cell(x, y - 1, z)].x,
-    grid[cell(x, y, z + 1)].x - grid[cell(x, y, z - 1)].x,
+    phi[cell(x + 1, y, z)] - phi[cell(x - 1, y, z)],
+    phi[cell(x, y + 1, z)] - phi[cell(x, y - 1, z)],
+    phi[cell(x, y, z + 1)] - phi[cell(x, y, z - 1)],
   );
-  force[i] = vec4f(-slope / (2.0 * CELL), 0.0);
+  let f = -slope / (2.0 * CELL);
+  force[i] = vec2u(pack2x16float(f.xy), pack2x16float(vec2f(f.z, 0.0)));
 }`;
 
-// the pull where each particle is, shared back from the same 8 cells, and
-// for the next kick
-const pullCode = /* wgsl */ `${common}
+  // the pull where each particle is, shared back from the same 8 cells, and
+  // for the next kick
+  const pullCode = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read> pos: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> acc: array<vec4f>;
 @group(0) @binding(3) var<storage, read> colors: array<u32>;
-@group(0) @binding(4) var<storage, read> force: array<vec4f>;
+@group(0) @binding(4) var<storage, read> force: array<vec2u>;
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -345,7 +443,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     for (var k = 0; k < 8; k++) {
       let o = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
       let w = select(1.0 - f, f, o == vec3i(1));
-      a += force[cell(c.x + o.x, c.y + o.y, c.z + o.z)].xyz * (w.x * w.y * w.z);
+      let f = force[cell(c.x + o.x, c.y + o.y, c.z + o.z)];
+      a += vec3f(unpack2x16float(f.x), unpack2x16float(f.y).x) * (w.x * w.y * w.z);
     }
   } else {
     let r2 = dot(p, p);
@@ -354,7 +453,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   acc[i] = vec4f(a, acc[i].w);
 }`;
 
-export const makeSim = (device) => {
+  return {birthCode, driftCode, clearCode, fftCode, forceCode, pullCode};
+};
+
+export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
+  // as many lines as fit in the workgroup's shared memory, up to 16
+  const LINES = Math.min(
+    16,
+    device.limits.maxComputeWorkgroupStorageSize / (GRID_SIZE * 8),
+  );
+  const {birthCode, driftCode, clearCode, fftCode, forceCode, pullCode} =
+    shaders(GRID_SIZE, LINES);
+  const CELLS = GRID_SIZE ** 3;
   const pipeline = (code) =>
     device.createComputePipeline({
       layout: 'auto',
@@ -366,6 +476,7 @@ export const makeSim = (device) => {
     clear: pipeline(clearCode),
     density: pipeline(fftCode('density')),
     fft: pipeline(fftCode('line')),
+    potential: pipeline(fftCode('potential')),
     solve: pipeline(fftCode('solve')),
     force: pipeline(forceCode),
     pull: pipeline(pullCode),
@@ -389,8 +500,11 @@ export const makeSim = (device) => {
   // whether the next step is the first since setParticles
   let fresh = true;
   const rho = storage(CELLS * 4);
-  const grid = storage(CELLS * 8);
-  const force = storage(CELLS * 16);
+  // the packed spectrum, and a second copy the solve pass writes into
+  const grid = storage(CELLS * 4);
+  const solved = storage(CELLS * 4);
+  const force = storage(CELLS * 8);
+  const phi = storage(CELLS * 4);
   // the two gas grids, and which one this step adds up into
   const gasGrids = [storage(CELLS * 16), storage(CELLS * 16)];
   let flip = 0;
@@ -405,9 +519,11 @@ export const makeSim = (device) => {
     device.queue.writeBuffer(buf, 0, data);
     return buf;
   };
-  const X = [1, GRID, GRID * GRID];
-  const Y = [GRID, 1, GRID * GRID];
-  const Z = [GRID * GRID, 1, GRID];
+  // strides on the packed grid, M = N/2 values along x
+  const M = GRID_SIZE / 2;
+  const X = [1, M, M * GRID_SIZE];
+  const Y = [M, 1, M * GRID_SIZE];
+  const Z = [M * GRID_SIZE, 1, M];
   const group = (pipe, buffers) =>
     device.createBindGroup({
       layout: pipe.getBindGroupLayout(0),
@@ -419,20 +535,49 @@ export const makeSim = (device) => {
   // forward along x (from the masses) and y, along z and back, back along
   // y and x
   const transforms = [
-    [pipes.density, group(pipes.density, [params, grid, line(X, -1), rho])],
-    [pipes.fft, group(pipes.fft, [params, grid, line(Y, -1)])],
-    [pipes.solve, group(pipes.solve, [params, grid, line(Z, -1)])],
-    [pipes.fft, group(pipes.fft, [params, grid, line(Y, 1)])],
-    [pipes.fft, group(pipes.fft, [params, grid, line(X, 1)])],
+    [
+      pipes.density,
+      group(pipes.density, [params, grid, line(X, -1), rho]),
+      [GRID_SIZE / LINES, GRID_SIZE],
+    ],
+    [
+      pipes.fft,
+      group(pipes.fft, [params, grid, line(Y, -1)]),
+      [M / LINES, GRID_SIZE],
+    ],
+    [
+      pipes.solve,
+      group(pipes.solve, [params, grid, line(Z, -1), solved]),
+      [M / (LINES / 2), GRID_SIZE],
+    ],
+    [
+      pipes.fft,
+      group(pipes.fft, [params, solved, line(Y, 1)]),
+      [M / LINES, GRID_SIZE],
+    ],
+    [
+      pipes.potential,
+      group(pipes.potential, [params, solved, line(X, 1), phi]),
+      [GRID_SIZE / LINES, GRID_SIZE],
+    ],
   ];
-  const forceGroup = group(pipes.force, [params, grid, force]);
+  const forceGroup = group(pipes.force, [params, phi, force]);
   const gridWorkgroups = CELLS / 256;
   const gridDispatch = [
     Math.min(gridWorkgroups, 65535),
     Math.ceil(gridWorkgroups / 65535),
   ];
 
-  const sim = {count: 0, pos: null, vel: null, colors: null, clouds: []};
+  const sim = {
+    count: 0,
+    pos: null,
+    vel: null,
+    colors: null,
+    clouds: [],
+    grid: GRID_SIZE,
+    // how much the grid smooths gravity (see galaxies.js)
+    softening: (0.84 * 2 * BOX) / GRID_SIZE,
+  };
   let groups = {};
   let owned = [];
   let totalMass = 0;
@@ -459,7 +604,7 @@ export const makeSim = (device) => {
     run(pass, pipes.drift, groups.drift[first ? 1 : 0][flip], particles);
     run(pass, pipes.clear, groups.clear[flip], particles);
     flip = 1 - flip;
-    for (const [pipe, g] of transforms) run(pass, pipe, g, GRID, GRID);
+    for (const [pipe, g, size] of transforms) run(pass, pipe, g, ...size);
     run(pass, pipes.force, forceGroup, ...gridDispatch);
     run(pass, pipes.pull, groups.pull, particles);
   };
@@ -594,6 +739,44 @@ export const makeSim = (device) => {
       at += n;
       return middle;
     });
+  };
+
+  // milliseconds each pass of the grid takes, for checks
+  sim.timeGrid = async (reps = 20) => {
+    const names = ['density x', 'y', 'solve z', 'y back', 'x back'];
+    const passes = [
+      ...transforms.map(([pipe, g, size], k) => [
+        names[k],
+        () => [pipe, g],
+        size,
+      ]),
+      ['force', () => [pipes.force, forceGroup], gridDispatch],
+    ];
+    const out = {};
+    for (const [name, get, size] of passes) {
+      const time = async () => {
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        for (let r = 0; r < reps; r++) run(pass, ...get(), ...size);
+        pass.end();
+        const t0 = performance.now();
+        device.queue.submit([encoder.finish()]);
+        await device.queue.onSubmittedWorkDone();
+        return performance.now() - t0;
+      };
+      // the quickest of a few tries, as other work on the GPU adds noise
+      let best = Infinity;
+      for (let k = 0; k < 4; k++) best = Math.min(best, await time());
+      out[name] = +(best / reps).toFixed(2);
+    }
+    return out;
+  };
+
+  // frees its GPU memory (the 256³ grid's buffers take about 0.9 GB)
+  sim.destroy = () => {
+    for (const b of owned) b.destroy();
+    for (const b of [rho, grid, solved, phi, force, ...gasGrids]) b.destroy();
+    sim.pos = null;
   };
 
   // every particle's pos, vel, acc or colors, for checks
