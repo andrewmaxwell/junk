@@ -466,17 +466,30 @@ if (want(7)) {
     const {MYR_PER_TIME} = await import('./galaxies.js');
     const spectra = populationTable();
     const out = [];
-    for (const [z, tau, dust = true, ageBin, row] of [
+    for (const [z, tau, dust = true, ageBin, row, dex, energy = 0] of [
       [-3, 0],
       [-2, 0.25],
+      // Across both pair transitions the full foreground sheet remains.
+      [-0.6, 0.5],
+      [-0.54, 0.5],
       [0, 0.5],
+      [0.54, 0.5],
+      [0.6, 0.5],
       [2, 1.25],
       [3, 2],
       [3, 0, false],
+      // The central ray is unchanged by the odd cloud texture.
+      [3, 2, true, undefined, undefined, 0],
+      [3, 2 * 10 ** -0.3, true, undefined, undefined, -0.3],
+      [3, 0.2, true, undefined, undefined, 0, 0.025],
       [0, 0.5, true, 0, 10],
       [2, 1.25, true, 116, 0],
       [-3, 0, true, 237, 12],
     ]) {
+      const structured = dex !== undefined;
+      const cloud = (KIND.cloud << 24) | (metalByte(dex ?? 0) << 16);
+      device.queue.writeBuffer(sim.colors, 0, new Uint32Array([cloud, cloud]));
+      pos[3] = pos[7] = energy;
       const synthesis = ageBin !== undefined;
       let source = [1, 1, 1];
       let brightness = 0.16;
@@ -508,6 +521,7 @@ if (want(7)) {
         saturation: 1,
         bloom: 0,
         starlight: 0,
+        structured,
         dust,
       });
       encoder.copyTextureToBuffer(
@@ -655,6 +669,137 @@ if (want(9)) {
   expect(
     r.young.u > r.old.u && Math.abs(r.old.u - r.cold.u) < 1e-7,
     'only a young cluster heats its neighbors',
+  );
+}
+
+// 10. One unresolved star at the center of a dark sky. Orthographic
+// projection clips all sky directions (w=0) for a repeatable pixel test.
+if (want(10)) {
+  const r = await page.evaluate(async () => {
+    const {device} = window.galaxyCollision;
+    const {makeRenderer} = await import('./render.js');
+    const buffer = (data) => {
+      const b = device.createBuffer({
+        size: data.byteLength,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(b, 0, data);
+      return b;
+    };
+    const sim = {
+      count: 1,
+      clouds: [],
+      vel: buffer(new Float32Array(256)),
+      pos: buffer(
+        Float32Array.from({length: 256}, (_, i) => Number(i % 4 === 3)),
+      ),
+      acc: buffer(new Float32Array(4)),
+      colors: buffer(new Uint32Array(64).fill(0xffffffff)),
+    };
+    const target = device.createTexture({
+      size: [129, 129],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const renderer = makeRenderer(
+      device,
+      {getCurrentTexture: () => target},
+      target.format,
+    );
+    renderer.resize(129, 129);
+    const line = device.createBuffer({
+      size: 512,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    async function render(starlight, bloom, brightness = 1, time = 0, pan = 0) {
+      const enc = device.createCommandEncoder();
+      renderer.draw(enc, sim, {
+        viewProj: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, pan, 0, 0, 1],
+        brightness,
+        refDist: 1,
+        time,
+        photographic: true,
+        synthesis: false,
+        soft: 0.006,
+        exposure: 1,
+        saturation: 1,
+        starlight,
+        bloom,
+        dust: false,
+      });
+      enc.copyTextureToBuffer(
+        {texture: target, origin: [64, 64]},
+        {buffer: line},
+        [64, 1],
+      );
+      device.queue.submit([enc.finish()]);
+      await line.mapAsync(GPUMapMode.READ);
+      // Positive half-floats have the same ordering as their unsigned bits.
+      const bits = new Uint16Array(line.getMappedRange());
+      const row = [bits[0], bits[4 * 6], bits[4 * 24], bits[4 * 8]];
+      line.unmap();
+      return row;
+    }
+    const result = {
+      point: await render(0, 0),
+      field: await render(1, 0),
+      wings: await render(0, 1),
+      hdr: await render(0, 0, 200),
+    };
+    // Same total luminosity, now sampled by 64 coincident tracers.
+    sim.count = 64;
+    result.dense = await render(1, 0, 1 / sim.count);
+    // A slightly fading group travels eight pixels. Only a correctly
+    // reprojected sample can contribute the brighter previous center.
+    const dx = 16 / 129;
+    const frame = async (time, x, lum, vx, pan = 0) => {
+      const write = (b, values) =>
+        device.queue.writeBuffer(
+          b,
+          0,
+          Float32Array.from({length: sim.count * 4}, (_, i) => values[i % 4]),
+        );
+      write(sim.pos, [x, 0, 0, lum]);
+      write(sim.vel, [vx, 0, 0, 0]);
+      return render(1, 0, 1 / sim.count, time, pan);
+    };
+    await frame(1, dx, 1, 0);
+    result.moving = await frame(1.16, 0, 0.85, -dx / 0.16);
+    result.paused = await frame(1.16, 0, 0.85, 0);
+    await frame(2, 0, 1, 0, dx);
+    result.panning = await frame(2.16, 0, 0.85, 0);
+    result.jump = await frame(4, 0, 0.85, 0);
+    for (const b of [line, target, sim.pos, sim.vel, sim.acc, sim.colors])
+      b.destroy();
+    return result;
+  });
+  expect(
+    r.field[0] < r.point[0] && r.field[1] > r.point[1],
+    'unresolved starlight spreads away from the center',
+  );
+  expect(
+    r.dense[0] > r.field[0] && r.dense[1] < r.field[1],
+    'neighbor counts shrink the kernel at fixed luminosity',
+  );
+  expect(
+    r.moving[0] > r.paused[0] && r.moving[0] < r.dense[0],
+    'diffuse history follows the fading group',
+  );
+  expect(
+    r.panning[0] > r.paused[0] && r.panning[0] < r.dense[0],
+    'camera motion reprojects the previous view',
+  );
+  expect(
+    r.moving[3] === r.paused[3] && r.paused[0] === r.jump[0],
+    'no trailing light and no history on pause or time jump',
+  );
+  expect(
+    r.wings[2] > r.point[2],
+    'telescope wings reach 24 pixels from a bright point',
+  );
+  expect(
+    r.hdr[0] > 0x3c00 && r.hdr[0] < 0x7c00,
+    'extended highlights exceed white and stay finite',
   );
 }
 

@@ -25,6 +25,16 @@ const fail = (msg) => {
   throw new Error(msg);
 };
 
+const timeLabel = document.querySelector('#time');
+// Keep frames flowing while Chrome delivers asynchronous WebGPU callbacks.
+let starting = true;
+function showStartup(ms) {
+  if (failed || !starting) return;
+  timeLabel.textContent =
+    'Starting WebGPU' + '.'.repeat(1 + (Math.floor(ms / 400) % 3));
+  requestAnimationFrame(showStartup);
+}
+requestAnimationFrame(showStartup);
 const adapter = await navigator.gpu?.requestAdapter();
 if (!adapter) {
   fail(
@@ -40,6 +50,7 @@ const device = await adapter.requestDevice({
       adapter.limits.maxComputeWorkgroupStorageSize,
   },
 });
+starting = false;
 device.lost.then((info) => fail(`The GPU stopped: ${info.message}`));
 // a shader or buffer mistake would otherwise just leave the screen black
 device.addEventListener('uncapturederror', (e) =>
@@ -48,8 +59,18 @@ device.addEventListener('uncapturederror', (e) =>
 
 const canvas = document.querySelector('canvas');
 const context = canvas.getContext('webgpu');
-const format = navigator.gpu.getPreferredCanvasFormat();
-context.configure({device, format});
+// Only use linear floating-point output when the canvas confirms extended range.
+let format = navigator.gpu.getPreferredCanvasFormat();
+if (matchMedia('(dynamic-range: high)').matches && context.getConfiguration) {
+  context.configure({
+    device,
+    format: 'rgba16float',
+    toneMapping: {mode: 'extended'},
+  });
+  if (context.getConfiguration()?.toneMapping?.mode === 'extended')
+    format = 'rgba16float';
+}
+if (format !== 'rgba16float') context.configure({device, format});
 
 let sim;
 const makeGrid = () => {
@@ -58,7 +79,6 @@ const makeGrid = () => {
 };
 const renderer = makeRenderer(device, context, format);
 const cam = makeCamera(canvas);
-const timeLabel = document.querySelector('#time');
 const captionLabel = document.querySelector('#caption');
 const hint = document.querySelector('#hint');
 
@@ -105,13 +125,14 @@ const params = {
   brightness: 1,
   synthesis: true,
   photographic: true,
-  saturation: 1.5,
+  saturation: 1.05,
   // slow down close passes, speed through the long quiet stretches
   pacing: true,
   bloom: 0.4,
-  starlight: 0.85,
+  starlight: 0.99,
   // gas dims and reddens the light behind it
   dust: true,
+  structured: true,
   thermal: false,
   diagnostics: false,
 };
@@ -265,6 +286,8 @@ const restart = async ({view} = {}) => {
     mass,
     layouts.map((l, i) => [starts[i], l.bulge]),
   );
+  // Bulge and disk tracers are contiguous, including future stars.
+  sim.starRanges = counts.map((count, i) => [starts[i], count]);
   galaxies = gals;
   // disks' speeds matched to the grid's real pull, with time held still
   settling = true;
@@ -398,14 +421,15 @@ if (canUseFineGrid)
     });
 style.add(params, 'synthesis').name('stellar populations');
 style
-  .add(params, 'photographic')
-  .name('photographic look')
+  .add(params, 'photographic', {Photographic: true, Natural: false})
+  .name('image style')
   .onChange((enabled) => saturation.enable(enabled));
 style.add(params, 'brightness', 0.1, 5);
 const saturation = style.add(params, 'saturation', 0, 2, 0.05);
 style.add(params, 'starlight', 0, 1, 0.01).name('diffuse starlight');
 style.add(params, 'bloom', 0, 2);
 style.add(params, 'dust');
+style.add(params, 'structured').name('gas structure');
 style.add(params, 'thermal').name('gas heat (G)').listen();
 style.add(params, 'diagnostics').name('physics readout');
 style.add(cam, 'spin', -0.3, 0.3, 0.01).name('camera spin');
@@ -604,14 +628,15 @@ const loop = () => {
     brightness: (15000 * devicePixelRatio ** 2) / shown,
     exposure: params.brightness,
     synthesis: params.synthesis,
-    photographic: params.photographic,
+    photographic: params.photographic && !params.thermal,
     saturation: params.thermal ? 1 : params.saturation,
     // the tone curve turns from linear to logarithmic at this fraction of white
-    soft: 0.01,
+    soft: params.photographic && !params.thermal ? 0.006 : 0.01,
     refDist: 40,
     time,
     bloom: params.bloom,
     starlight: params.thermal ? 0 : params.starlight,
+    structured: params.structured,
     dust: params.dust && !params.thermal,
     thermal: params.thermal,
   });

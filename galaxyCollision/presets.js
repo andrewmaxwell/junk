@@ -15,7 +15,8 @@ export const presets = {
     name: 'The Antennae',
     // turned so the galaxies swing apart across the wider side of the screen
     view: {yaw: 0.37, pitch: 1.0},
-    reach: 12,
+    // Leave room for the upper tidal arc around 300 Myr.
+    reach: 14,
     massB: 1,
     typeB: 'spiral',
     pericenter: 2.5,

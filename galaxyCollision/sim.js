@@ -700,6 +700,13 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
     colors: null,
     clouds: [],
     grid: GRID_SIZE,
+    // The renderer reads the most recent deposition after the compute pass.
+    get gasFlow() {
+      return gasGrids[1 - flip];
+    },
+    get gasDensityScale() {
+      return 1 / (gasScale * ((2 * BOX) / GRID_SIZE) ** 3);
+    },
     // how much the grid smooths gravity (see galaxies.js)
     softening: (0.84 * 2 * BOX) / GRID_SIZE,
   };

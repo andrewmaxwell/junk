@@ -1,18 +1,8 @@
 /*
-Each star is one pixel of light, added into a float texture, so a million faint
-stars sum to glowing disks and dense cores glow toward white after tone
-mapping instead of clipping.
-
-A star's light falls off with the square of its distance from the camera,
-which keeps a galaxy's surface brightness the same at any zoom, as in real
-photographs: zoomed out, the same light lands on fewer pixels.
-
-The alpha channel counts stellar tracers. Its blurred value estimates local
-sampling density independently of their color or light. Before tone mapping
-we redistribute part of their light at two scales, keeping a sharp component
-and giving sparse streams a broader footprint than well-sampled cores.
-
-A soft glow (bloom) is added around bright areas, from a blurred half-size copy.
+Stars contribute to a sharp image and a continuous field. Projected
+neighbor counts and covariance set the area and orientation of each
+unresolved tracer's footprint. Compact sources stay sharp. Both components
+share inverse-square falloff and are combined before bloom and tone mapping.
 
 The photographic look tints populations before dust absorption. After the
 asinh stretch, roll off highlights, adjust saturation and compress colors
@@ -34,6 +24,8 @@ Far behind everything is a fixed sky of faint foreground stars, at infinity, so
 they turn with the view but never move or get closer.
 */
 
+import {kernelCode, makeReconstruction} from './reconstruction.js';
+import {BOX} from './sim.js';
 import {AGES, METALS, MAX_AGE, populationTable} from './populations.js';
 import {KIND, MYR_PER_TIME, TRACER_MASS} from './galaxies.js';
 
@@ -59,8 +51,60 @@ struct View {
   dustEnabled: f32,
   dustPixels: vec2f,
   synthesis: f32,
+  grid: f32,
+  densityScale: f32,
+  structured: f32,
+  previousView: mat4x4f,
+  elapsed: f32,
 }
 @group(0) @binding(0) var<uniform> view: View;
+`;
+
+// Fit the projected strain of the surrounding flow using the same eight
+// cells as gravity. Subtract the mean before differentiating so uniform
+// translation (even at a gas boundary) cannot stretch a cloud.
+const flowCode = /* wgsl */ `
+@group(0) @binding(9) var<storage, read> flowGrid: array<vec4i>;
+struct Environment { density: f32, strain: vec2f }
+fn environment(p: vec3f) -> Environment {
+  let n = i32(view.grid);
+  let cell = ${2 * BOX}.0 / max(view.grid,1.0);
+  let u = (p + ${BOX}.0) / cell - 0.5;
+  let base = vec3i(floor(u));
+  if (n == 0 || any(base < vec3i(0)) || any(base >= vec3i(n-1))) {
+    return Environment(0.0, vec2f(0));
+  }
+  let right = vec3f(view.viewProj[0].x,view.viewProj[1].x,view.viewProj[2].x) / view.focal.x;
+  let up = vec3f(view.viewProj[0].y,view.viewProj[1].y,view.viewProj[2].y) / view.focal.y;
+  var gas = vec3f(0);
+  var dx = vec3f(0);
+  var dy = vec3f(0);
+  for (var k=0; k<8; k++) {
+    let o = vec3i(k&1,(k>>1)&1,(k>>2)&1);
+    let c = base + o;
+    let m = vec4f(flowGrid[c.x+n*(c.y+n*c.z)]);
+    let projected = vec3f(dot(m.xyz,right),dot(m.xyz,up),m.w);
+    let w = select(1.0-fract(u),fract(u),o==vec3i(1));
+    let grad = (2.0*vec3f(o)-1.0)*w.yzx*w.zxy;
+    gas += projected * w.x*w.y*w.z;
+    dx += projected * dot(grad,right);
+    dy += projected * dot(grad,up);
+  }
+  let mean = gas.xy/max(gas.z,1.0);
+  let a = (dx.xy-mean*dx.z)/(cell*max(gas.z,1.0));
+  let b = (dy.xy-mean*dy.z)/(cell*max(gas.z,1.0));
+  return Environment(gas.z*view.densityScale,vec2f(a.x-b.y,a.y+b.x));
+}
+
+// A traceless symmetric strain with unit determinant after adding the identity and normalizing.
+// Cloud area and integrated optical depth survive the stretch.
+fn stretch(q: vec2f, strain: vec2f, limit: f32) -> vec2f {
+  let s = strain * (limit / (0.14+length(strain)));
+  return (q + vec2f(s.x*q.x+s.y*q.y,s.y*q.x-s.x*q.y)) * inverseSqrt(1.0-dot(s,s));
+}
+fn metals(packed: u32) -> f32 {
+  return exp2(3.321928 * (1.5*f32((packed>>16u)&255u)/255.0 - 1.2));
+}
 `;
 
 // Four RGBA16F attachments fit the standard 32-byte color limit. Each
@@ -69,11 +113,13 @@ struct View {
 const dustGrid = /* wgsl */ `
 struct DustGrid { near: f32, step: f32 }
 fn layers(bounds: vec2f) -> DustGrid {
-  return DustGrid(bounds.x, max((-bounds.y - bounds.x) / 7.0, ${DUST_SIZE}));
+  return DustGrid(bounds.x, max((-bounds.y - bounds.x) / 7.0, ${3 * DUST_SIZE}));
 }
 `;
 
 const dustCode = /* wgsl */ `${viewCode}
+${kernelCode}
+${flowCode}
 ${dustGrid}
 @group(0) @binding(4) var boundsMap: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read> pos: array<vec4f>;
@@ -84,6 +130,8 @@ struct Blob {
   @builtin(position) position: vec4f,
   @location(0) q: vec2f,
   @location(1) @interpolate(flat) tau: f32,
+  @location(3) world: vec3f,
+  @location(4) @interpolate(flat) structure: f32,
   @location(2) @interpolate(flat) depth: f32,
 }
 
@@ -101,13 +149,34 @@ fn cloud(v: u32, i: u32, thermal: bool) -> Blob {
   if (clip.w < 0.05) { return out; }
   // Keep the projected radius at least 1.5 dust texels.
   let pixel = 2.0 * clip.w / (view.focal.y * view.dustPixels.y);
-  let h = max(select(${DUST_SIZE},0.15,thermal), 1.5 * pixel);
+  var h = max(select(${DUST_SIZE},0.15,thermal), 1.5 * pixel);
   let q = CORNERS[v];
-  out.position = clip + vec4f(q * h * view.focal, 0, 0);
+  var shape = q;
+  var opacity = 1.0;
+  if (!thermal && view.structured > 0.5) {
+    let env = environment(pos[i].xyz);
+    let k = kernelAt(clip);
+    let radius = k.x * 2.0 * clip.w / (view.focal.y * view.pixels.y);
+    // Clouds can fill gaps in a sparse lane, with a physical upper bound.
+    // Synthetic sheets without a gas grid retain their analytic profile.
+    if (view.grid > 0.0) { h = max(h,min(radius,0.30)); }
+    let resolved = smoothstep(1.5,4.5,h/pixel);
+    let shear = env.strain/(0.14+length(env.strain));
+    shape = ellipse(q,resolved*(0.68*k.yz+0.32*shear));
+    let right = vec3f(view.viewProj[0].x,view.viewProj[1].x,view.viewProj[2].x)/view.focal.x;
+    let up = vec3f(view.viewProj[0].y,view.viewProj[1].y,view.viewProj[2].y)/view.focal.y;
+    out.world = pos[i].xyz + h*(right*shape.x+up*shape.y);
+    out.structure = select(0.0,resolved,view.grid>0.0);
+    // Assume a constant fraction of metals in grains in cold gas.
+    // Hot gas is a proxy for grain destruction, not a temperature in K.
+    opacity = metals(colors[i]) * (1.0 - 0.9*smoothstep(0.002,0.02,pos[i].w));
+
+  }
+  out.position = clip + vec4f(shape * h * view.focal, 0, 0);
   out.q = q;
   // the cloud's mass (in acc.w) spread over the disk as (1 - r²)², whose
   // area is πh²/3
-  out.tau = ${DUST}.0 * acc[i].w * 3.0 / (3.14159265 * h * h);
+  out.tau = opacity * ${DUST}.0 * acc[i].w * 3.0 / (3.14159265 * h * h);
   out.depth = select(clip.w - view.origin, pos[i].w, thermal);
   return out;
 }
@@ -143,6 +212,16 @@ fn bounds(in: Blob) -> @location(0) vec2f {
   return vec2f(in.depth, -in.depth);
 }
 
+// Continuous 3-D value noise shared by overlapping grains. Sample in
+// galaxy coordinates so filaments stay in place when the camera turns.
+@group(0) @binding(5) var grains: texture_3d<f32>;
+@group(0) @binding(6) var grainSampler: sampler;
+fn cloudNoise(p: vec3f) -> f32 {
+  let f = smoothstep(vec3f(0),vec3f(1),fract(p));
+  let uv = (floor(p)+f+0.5)/vec3f(textureDimensions(grains));
+  return textureSampleLevel(grains,grainSampler,uv,0).r-0.5;
+}
+
 struct DustLayers {
   @location(0) a: vec4f,
   @location(1) b: vec4f,
@@ -154,7 +233,21 @@ struct DustLayers {
 fn fs(in: Blob) -> DustLayers {
   let r2 = dot(in.q, in.q);
   if (r2 >= 1.0) { discard; }
-  let tau = in.tau * (1.0 - r2) * (1.0 - r2);
+  var modulation = 1.0;
+  if (in.structure>0.0) {
+    let p = in.world;
+    let warp = cloudNoise(3.3*p);
+    let coarse = cloudNoise(8.0*p + 1.8*warp);
+    let fine = cloudNoise(23.0*p+2.0*coarse);
+    // Approximate unresolved column variations, with near-unit mean.
+    let contrast = 2.3*coarse+1.35*fine+0.85*warp;
+    modulation = mix(1.0,clamp(exp(contrast-0.14),0.22,3.8),in.structure);
+  }
+  // Concentrate part of a resolved cloud into a half-radius core.
+  // Four times the peak compensates for one quarter of the area.
+  let core = max(0.0,1.0-4.0*r2);
+  let profile = mix((1.0-r2)*(1.0-r2),4.0*core*core,0.38*in.structure);
+  let tau = in.tau * profile * modulation;
   let grid = layers(textureLoad(boundsMap, vec2i(in.position.xy), 0).xy);
   // Linear weights avoid popping as a cloud crosses a layer boundary.
   let z = (in.depth - grid.near) / grid.step;
@@ -170,7 +263,23 @@ fn fs(in: Blob) -> DustLayers {
 }
 `;
 
+// Pack half resolution on the left and 1/4, 1/8, 1/16 vertically
+// on the right. Integer edges keep neighboring tiles isolated at odd sizes.
+const atlasCode = /* wgsl */ `
+fn tileOrigin(level: u32, base: vec2f) -> vec2f {
+  let h = ceil(base.y*0.5);
+  return array<vec2f,4>(vec2f(0),vec2f(base.x,0),vec2f(base.x,h),
+                       vec2f(base.x,h+ceil(h*0.5)))[level];
+}
+fn atlasSize(base: vec2f) -> vec2f {
+  return vec2f(base.x+ceil(base.x*0.5),max(base.y,ceil(base.y*0.5)+ceil(base.y*0.25)+ceil(base.y*0.125)));
+}
+`;
+
 const starCode = /* wgsl */ `${viewCode}
+${atlasCode}
+${kernelCode}
+${flowCode}
 const MYR_PER_TIME = ${MYR_PER_TIME};
 
 // the color of a cluster of stars all born together, by log10 of its age in
@@ -187,9 +296,9 @@ const AGES = array<vec3f, 6>(
 // Linear RGB palette for a color-enhanced exposure. Keep the same age
 // anchors and intrinsic luminance as the original stellar populations.
 const PHOTO_AGES = array<vec3f, 6>(
-  vec3f(0.14, 0.39, 1.0),
-  vec3f(0.23, 0.49, 1.0),
-  vec3f(0.46, 0.70, 1.0),
+  vec3f(0.43, 0.62, 1.0),
+  vec3f(0.50, 0.71, 1.0),
+  vec3f(0.64, 0.80, 1.0),
   vec3f(0.92, 0.95, 1.0),
   vec3f(1.0, 0.80, 0.57),
   vec3f(1.0, 0.62, 0.32),
@@ -215,7 +324,12 @@ fn population(age: f32, packed: u32) -> vec4f {
 fn stellarLight(age: f32, packed: u32) -> vec3f {
   let rgb = population(age,packed).rgb;
   if (view.photographic < 0.5) { return rgb; }
-  return recolor(rgb, pow(rgb, vec3f(1.45)));
+  // False-color age separation at fixed pre-extinction luminance.
+  // Keep a contribution from the synthesis table, including metallicity.
+  let young = mix(vec3f(0.43,0.62,1.0),vec3f(0.68,0.82,1.0),smoothstep(8.0,220.0,age));
+  let disk = mix(young,vec3f(0.95,0.96,1.0),smoothstep(200.0,1250.0,age));
+  let warm = mix(disk,vec3f(1.0,0.73,0.38),smoothstep(1100.0,7200.0,age));
+  return mix(rgb,recolor(rgb,warm),0.84);
 }
 
 // Legacy palette for side-by-side comparisons.
@@ -259,67 +373,56 @@ const NEBULA_GROWTH = 0.004;
 @group(0) @binding(2) var<storage, read> colors: array<u32>;
 ${dustGrid}
 @group(0) @binding(3) var boundsMap: texture_2d<f32>;
-@group(0) @binding(4) var dustA: texture_2d<f32>;
-@group(0) @binding(5) var dustB: texture_2d<f32>;
-@group(0) @binding(6) var dustC: texture_2d<f32>;
-@group(0) @binding(7) var dustD: texture_2d<f32>;
+@group(0) @binding(4) var dustPairs: texture_2d_array<f32>;
+@group(0) @binding(5) var cumulative: texture_2d<f32>;
 
-// Read just the dust in front. The finite cloud thickness keeps stars
-// crossing a sheet from blinking. Empty layers add zero.
-fn foreground(bin: vec2f, center: f32, stepSize: f32, z: f32) -> f32 {
-  let mean = center + stepSize * bin.y / max(bin.x, 1e-7);
-  return bin.x / (1.0 + exp(clamp((mean - z) * ${(1.7 / DUST_SIZE).toFixed(3)}, -40.0, 40.0)));
-}
 fn throughDust(pixel: vec2f, depth: f32) -> vec3f {
   if (view.dustEnabled < 0.5) { return vec3f(1); }
   let at = vec2i(pixel * view.dustPixels / view.pixels);
   if (any(at < vec2i(0)) || any(at >= vec2i(view.dustPixels))) { return vec3f(1); }
   let bounds = textureLoad(boundsMap, at, 0).xy;
-  if (bounds.x > -bounds.y) { return vec3f(1); }
-  let grid = layers(bounds);
-  let pairs = array<vec4f, 4>(textureLoad(dustA, at, 0), textureLoad(dustB, at, 0),
-                             textureLoad(dustC, at, 0), textureLoad(dustD, at, 0));
-  var tau = 0.0;
-  for (var i = 0; i < 4; i++) {
-    let center = grid.near + f32(2 * i) * grid.step;
-    tau += foreground(pairs[i].xy, center, grid.step, depth);
-    tau += foreground(pairs[i].zw, center + grid.step, grid.step, depth);
+  if (bounds.x > -bounds.y || depth < bounds.x - 0.3) { return vec3f(1); }
+  let prefix = textureLoad(cumulative,at,0);
+  var tau = prefix.w;
+  if (depth < -bounds.y + 0.3) {
+    let grid = layers(bounds);
+    // Use the prefix for foreground pairs. Resolve the nearest four
+    // layers individually so split clouds retain their sub-layer depths.
+    let z = (depth-grid.near)/grid.step;
+    let pair = i32(clamp(floor((z-0.5)*0.5),0.0,2.0));
+    let a = textureLoad(dustPairs,at,pair,0);
+    let b = textureLoad(dustPairs,at,pair+1,0);
+    let weight = vec4f(a.xz,b.xz);
+    let offset = vec4f(a.yw,b.yw)/max(weight,vec4f(1e-7));
+    let delta = (z-f32(2*pair)-vec4f(0,1,2,3)-offset)*grid.step;
+    // Limit the transition to half the minimum layer spacing so a
+    // change of pair never drops a partly obscuring layer.
+    let partial = smoothstep(vec4f(-${1.5 * DUST_SIZE}),vec4f(${1.5 * DUST_SIZE}),delta);
+    tau = vec3f(0,prefix.xy)[pair]+dot(weight,partial);
   }
-  return exp(-tau * vec3f(0.75, 1.0, 1.3));
+  return exp(-tau*vec3f(0.75,1.0,1.3));
 }
 
 struct Dot {
   @builtin(position) position: vec4f,
   @location(0) color: vec3f,
+  @location(1) resolved: f32,
 }
 
-// each star lights one pixel; the tone pass softens them a little
-@vertex
-fn vs(@builtin(vertex_index) i: u32) -> Dot {
+fn starLight(i: u32, point: bool) -> Dot {
   let star = pos[i];
   let packed = colors[i];
   let kind = packed >> 24u;
-  // sky stars (old, with negative brightness) sit at infinity, with a fixed
-  // brightness
-  let sky = kind == ${KIND.old}u && star.w < 0.0;
-  let clip = view.viewProj * vec4f(star.xyz, select(1.0, 0.0, sky));
   var out: Dot;
-  if (clip.w < 0.05) {
-    out.position = vec4f(2, 2, 2, 1);
-    return out;
-  }
+  out.position = vec4f(2,2,2,1);
+  if (kind != ${KIND.old}u && kind != ${KIND.young}u) { return out; }
+  let clip = view.viewProj * vec4f(star.xyz,1);
+  if (clip.w < 0.05 || any(abs(clip.xy) > vec2f(clip.w))) { return out; }
   out.position = vec4f(clip.xy, 0, clip.w);
   let falloff = view.refDist / clip.w;
-  if (sky) {
-    out.color = unpack4x8unorm(packed).rgb * -star.w;
-    return out;
-  }
-  if (kind != ${KIND.old}u && kind != ${KIND.young}u) {
-    out.position = vec4f(2, 2, 2, 1);
-    return out;
-  }
   let pixel = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * view.pixels;
-  let through = throughDust(pixel, clip.w - view.origin);
+  var through = vec3f(1);
+  if(point) { through = throughDust(pixel, clip.w - view.origin); }
   if (kind == ${KIND.old}u) {
     let palette = packed & 255u;
     let disk = clamp((f32(palette)-1.0)/32.0,0.0,1.0);
@@ -336,15 +439,19 @@ fn vs(@builtin(vertex_index) i: u32) -> Dot {
       }
       if (view.photographic > 0.5) {
         let tint = clamp((color.b - 0.36) / (0.68 - 0.36), 0.0, 1.0);
-        color = recolor(color, mix(vec3f(1.0, 0.51, 0.18), vec3f(1.0, 0.92, 0.82), tint));
+        color = recolor(color, mix(vec3f(1.0, 0.73, 0.38), vec3f(1.0, 0.92, 0.82), tint));
       }
     }
+    // Keep the bright tail of the tracer luminosity distribution sharp.
+    out.resolved = smoothstep(2.1,3.7,star.w);
     out.color = color * star.w * view.brightness * falloff * falloff * through;
     return out;
   }
   // young stars keep their birth time in w and their brightness in the low bits
   let age = (view.time - star.w) * MYR_PER_TIME;
-  let own = f32(packed & 0xffffu) / 4096.0 * view.brightness * falloff * falloff;
+  let weight = f32(packed & 0xffffu) / 4096.0;
+  out.resolved = max(smoothstep(1.8,3.5,weight),0.38*(1.0-smoothstep(8.0,150.0,age)));
+  let own = weight * view.brightness * falloff * falloff;
   if (view.synthesis > 0.5) {
     // Equal numbers of old and young disk tracers. 15% already formed.
     out.color = stellarLight(age,packed) * (0.2 / (0.8*0.85)) * own * through;
@@ -354,11 +461,83 @@ fn vs(@builtin(vertex_index) i: u32) -> Dot {
   return out;
 }
 
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Dot {
+  return starLight(i,true);
+}
+
+@group(0) @binding(11) var<storage,read> velocity: array<vec4f>;
+struct Field {
+  @builtin(position) position: vec4f,
+  @location(0) q: vec2f,
+  @location(1) @interpolate(flat) light: vec3f,
+  @location(2) @interpolate(flat) depth: f32,
+  @location(3) @interpolate(flat) tile: vec3f,
+  @location(4) @interpolate(flat) motion: vec3f,
+}
+@vertex fn vsField(@builtin(vertex_index) v: u32,@builtin(instance_index) i: u32) -> Field {
+  var out: Field;
+  let star = starLight(i,false);
+  let clip = star.position;
+  out.position = vec4f(2,2,2,1);
+  if(clip.z > 1.0 || star.resolved >= 1.0) { return out; }
+  let k = kernelAt(clip);
+  let q = vec2f(f32(v&1u),f32(v>>1u))*2.0-1.0;
+  var radius = clamp(k.x,4.0,min(224.0,max(5.0,0.14*min(view.pixels.x,view.pixels.y))));
+  // A newborn association is still compact even far from the disk.
+  // Gradually let its light join the surrounding stellar population.
+  if (colors[i] >> 24u == ${KIND.young}u) {
+    let age = (view.time-pos[i].w)*MYR_PER_TIME;
+    let association = clamp(0.045*view.focal.y*view.pixels.y/(2.0*clip.w),4.0,12.0);
+    radius = mix(min(radius,association),radius,smoothstep(60.0,350.0,age));
+  }
+  let shape = ellipse(q,k.yz*smoothstep(4.0,12.0,radius));
+  // Stratify the continuous LOD blend across tracers. A fixed hash of
+  // the particle ID keeps the choice stable without drawing a second quad.
+  let lod = clamp(log2(radius/9.0),0.0,3.0);
+  let phase = f32((i*2654435769u)>>8u)/16777216.0;
+  let level = min(3u,u32(lod+phase));
+  let spacing = f32(2u<<level);
+  let base = ceil(0.5*view.pixels);
+  let origin = tileOrigin(level,base);
+  let pixel = (clip.xy/clip.w*0.5+0.5)*view.pixels+shape*radius;
+  let raster = vec2f(pixel.x,view.pixels.y-pixel.y);
+  let uv = (origin+raster/spacing)/atlasSize(base);
+  out.position = vec4f((uv-0.5)*vec2f(2,-2),0,1);
+  out.tile = vec3f(origin,spacing);
+  out.q = q;
+  out.depth = clip.w-view.origin;
+  // The integrator drifts by the stored velocity. Backtrack to the
+  // previous view in half-resolution pixels (approximate for batched steps).
+  if (view.elapsed > 0.0) {
+    let old = view.previousView*vec4f(pos[i].xyz-velocity[i].xyz*view.elapsed,1);
+    let delta = (old.xy/max(old.w,0.05)-clip.xy/clip.w)*view.pixels*vec2f(0.25,-0.25);
+    let newborn = colors[i]>>24u == ${KIND.young}u && pos[i].w >= view.time-view.elapsed;
+    let valid = !newborn && old.w>0.05 && dot(delta,delta)<1024.0;
+    out.motion = select(vec3f(0,0,1024),vec3f(delta,dot(delta,delta)),valid);
+  }
+  // Unit-area biweight kernel normalized in full-resolution pixel units.
+  out.light = star.color*(1.0-star.resolved)*(3.0/(3.14159265*radius*radius));
+  return out;
+}
+struct SampleField { @location(0) light: vec4f, @location(1) moments: vec4f }
+@fragment fn fsField(in: Field) -> SampleField {
+  let w = 1.0-dot(in.q,in.q);
+  if(w<=0.0) { discard; }
+  // Extinction belongs to the destination sightline, at the source depth.
+  let local = in.position.xy-in.tile.xy;
+  if(any(local<vec2f(0)) || any(local>=ceil(view.pixels/in.tile.z))) {discard;}
+  let pixel = min(local*in.tile.z,view.pixels-0.5);
+  let light = in.light*w*w*throughDust(pixel,in.depth);
+  let weight = dot(light,vec3f(0.2126,0.7152,0.0722));
+  return SampleField(vec4f(light,0),vec4f(in.motion,1)*weight);
+}
+
 struct Glow {
   @builtin(position) position: vec4f,
   @location(0) q: vec2f,
   @location(1) @interpolate(flat) color: vec3f,
   @location(2) @interpolate(flat) depth: f32,
+  @location(3) @interpolate(flat) gas: vec3f,
 }
 
 const CORNERS = array<vec2f, 6>(
@@ -382,9 +561,19 @@ fn vsNebula(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> G
   if (clip.w < 0.05) { return out; }
   // how wide a pixel is at this depth, in world units
   let pixel = 2.0 * clip.w / (view.focal.y * view.pixels.y);
-  let h = max(NEBULA_START + NEBULA_GROWTH * age, 1.5 * pixel);
   let q = CORNERS[v];
-  out.position = clip + vec4f(q * h * view.focal, 0, 0);
+  var radius = NEBULA_START + NEBULA_GROWTH * age;
+  var shape = q;
+  if (view.structured > 0.5) {
+    let env = environment(cloud.xyz);
+    let dense = env.density / (0.001 + env.density);
+    radius *= mix(1.85,1.05,dense);
+    shape = stretch(q,env.strain,0.4*smoothstep(1.5,5.0,radius/pixel));
+    let excitation = (1.0-smoothstep(1.0,7.0,age))/(1.0+metals(packed));
+    out.gas = vec3f(smoothstep(0.0,6.0,age),excitation,dense);
+  }
+  let h = max(radius, 1.5*pixel);
+  out.position = clip + vec4f(shape * h * view.focal, 0, 0);
   out.q = q;
   let falloff = view.refDist / clip.w;
   var ionizing = 1.0 - age / NEBULA_LIFE;
@@ -400,23 +589,79 @@ fn vsNebula(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> G
   return out;
 }
 
+// Preserve a separate image of compact sources even where they overlap
+// the unresolved field. The first attachment always carries total light.
+struct Sources {
+  @location(0) total: vec4f,
+  @location(1) compact: vec4f,
+}
 @fragment
-fn fsNebula(in: Glow) -> @location(0) vec4f {
+fn fsNebula(in: Glow) -> Sources {
   let r2 = dot(in.q, in.q);
   if (r2 >= 1.0) { discard; }
-  return vec4f(in.color * (1.0 - r2) * throughDust(in.position.xy, in.depth), 0);
+  var light = in.color * (1.0-r2);
+  if (view.structured > 0.5) {
+    // Projected profiles each integrate to pi/2 on the unit disk.
+    let core = 1.5*(1.0-r2)*(1.0-r2);
+    let shell = 3.0*r2*(1.0-r2);
+    let hydrogen = mix(1.0-r2,shell,0.22+0.63*in.gas.x);
+    let oxygen = 0.33*in.gas.y;
+    let reflection = 0.11*in.gas.z;
+    let balmer = vec3f(1.0,0.045,0.19)*(1.0-oxygen-reflection);
+    let oiii = vec3f(0.04,0.85,1.0)*oxygen;
+    let reflected = vec3f(0.22,0.46,1.0)*reflection;
+    let lines = balmer*hydrogen + oiii*core + reflected*shell;
+    let tint = balmer + oiii + reflected;
+    let y = vec3f(0.2126,0.7152,0.0722);
+    light = lines * (dot(in.color,y)/dot(tint,y));
+  }
+  if (view.photographic > 0.5) {
+    let red = vec3f(1.0,0.055,0.19);
+    let cyan = vec3f(0.50,0.86,0.9);
+    let tint = mix(red,cyan,smoothstep(0.18,0.58,in.gas.y)*(1.0-r2));
+    light = 2.6*mix(light,recolor(light,tint),0.85);
+  }
+  let emission = vec4f(light * throughDust(in.position.xy, in.depth), 0);
+  return Sources(emission,emission);
 }
 
 @fragment
-fn fs(in: Dot) -> @location(0) vec4f {
-  return vec4f(in.color, 1);
+fn fs(in: Dot) -> Sources {
+  return Sources(vec4f(in.color, 1),vec4f(in.color*in.resolved,0));
 }
 
-// sky stars go straight onto the finished image, so the black point and
-// exposure meant for galaxy light leave them alone
+// A separate optical footprint for foreground stars. Only the brightest
+// have visible diffraction spikes. They never enter the exposure meter.
+struct Sky {
+  @builtin(position) position: vec4f,
+  @location(0) offset: vec2f,
+  @location(1) color: vec3f,
+  @location(2) strength: f32,
+}
+@vertex
+fn vsSky(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Sky {
+  var out: Sky;
+  out.position = vec4f(2,2,2,1);
+  let clip = view.viewProj * vec4f(pos[i].xyz,0);
+  if (clip.w < 0.05) { return out; }
+  let flux = -pos[i].w;
+  let bright = smoothstep(0.056,0.064,flux)*view.photographic;
+  let d = CORNERS[v]*(2.0+20.0*bright);
+  out.position = vec4f(clip.xy + 2.0*d*clip.w/view.pixels,0,clip.w);
+  out.offset = d;
+  out.color = unpack4x8unorm(colors[i]).rgb*flux*(1.0+bright*16.0);
+  out.strength = bright;
+  return out;
+}
 @fragment
-fn fsSky(in: Dot) -> @location(0) vec4f {
-  return vec4f(pow(in.color, vec3f(1.0 / 2.2)), 0);
+fn fsSky(in: Sky) -> @location(0) vec4f {
+  let d = abs(in.offset);
+  let r2 = dot(d,d);
+  let axis = min(d.x,d.y);
+  let spikes = 0.09*exp(-2.0*axis*axis - 0.16*sqrt(r2));
+  let core = exp(-r2/(0.55+1.1*in.strength));
+  let light = in.color*(core+in.strength*(spikes+0.18/(1.0+r2)));
+  return vec4f(select(pow(light,vec3f(1.0/2.2)),light,EXTENDED),0);
 }
 `;
 
@@ -425,6 +670,23 @@ const fullscreen = /* wgsl */ `
 fn vs(@builtin(vertex_index) v: u32) -> @builtin(position) vec4f {
   let p = vec2f(f32((v << 1u) & 2u), f32(v & 2u));
   return vec4f(p * 2.0 - 1.0, 0, 1);
+}
+`;
+
+// Prefix sums at the ends of layer pairs, shared by every source on a ray.
+const prefixCode = /* wgsl */ `
+${fullscreen}
+@group(0) @binding(0) var pairs: texture_2d_array<f32>;
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  let at = vec2i(p.xy);
+  let a = textureLoad(pairs,at,0,0).xz;
+  let b = textureLoad(pairs,at,1,0).xz;
+  let c = textureLoad(pairs,at,2,0).xz;
+  let d = textureLoad(pairs,at,3,0).xz;
+  let ab = a+b;
+  let abc = ab+c;
+  let allPairs = abc+d;
+  return vec4f(a.x+ a.y,ab.x+ab.y,abc.x+abc.y,allPairs.x+allPairs.y);
 }
 `;
 
@@ -469,44 +731,83 @@ struct Tone {
   // subtracted from every pixel's luminance, like a photo's sky background
   black: f32,
   starlight: f32,
-  // approximate flux of a typical disk particle at the origin
-  unitLight: f32,
+  _pad: f32,
   saturation: f32,
   photographic: f32,
+  persistence: f32,
 }
 `;
 
-// Split at the source, so the same light removed from point samples lands
-// in the continuous field. A block is 2x2 image pixels, like the bloom map.
-const splitCode = /* wgsl */ `
+// Combine the two populations for the telescope pass, keeping the
+// reconstructed field separate for the sharp, full-resolution image.
+const combineCode = /* wgsl */ `
 ${fullscreen}
 ${toneUniform}
-@group(0) @binding(0) var hdr: texture_2d<f32>;
-@group(0) @binding(1) var glow: texture_2d<f32>;
-@group(0) @binding(2) var samp: sampler;
-@group(0) @binding(3) var<uniform> tone: Tone;
-struct Layers {
-  @location(0) narrow: vec4f,
-  @location(1) wide: vec4f,
+@group(0) @binding(0) var field: texture_2d<f32>;
+@group(0) @binding(1) var history: texture_2d<f32>;
+@group(0) @binding(2) var hdr: texture_2d<f32>;
+@group(0) @binding(3) var compact: texture_2d<f32>;
+@group(0) @binding(4) var samp: sampler;
+@group(0) @binding(5) var<uniform> tone: Tone;
+${atlasCode}
+@group(0) @binding(6) var motion: texture_2d<f32>;
+fn levelUV(p: vec2f, level: u32, base: vec2f) -> vec2f {
+  let scale = f32(1u<<level);
+  let local = clamp(p/scale,vec2f(0.5),ceil(base/scale)-0.5);
+  let uv = (tileOrigin(level,base)+local)/vec2f(textureDimensions(field));
+  return uv;
 }
+struct Combined { @location(0) light: vec4f, @location(1) total: vec4f }
+@fragment fn fs(@builtin(position) p: vec4f) -> Combined {
+  let at = vec2i(p.xy);
+  let uv = 2.0*p.xy/vec2f(textureDimensions(hdr));
+  let raw = textureSampleLevel(hdr,samp,uv,0).rgb;
+  var light = vec3f(0);
+  if(tone.starlight > 0.0) {
+    let base = vec2f(textureDimensions(history));
+    let uv1 = levelUV(p.xy,1u,base);
+    let uv2 = levelUV(p.xy,2u,base);
+    let uv3 = levelUV(p.xy,3u,base);
+    light = textureLoad(field,at,0).rgb + textureSampleLevel(field,samp,uv1,0).rgb
+          + textureSampleLevel(field,samp,uv2,0).rgb + textureSampleLevel(field,samp,uv3,0).rgb;
+    if(tone.persistence>0.0 && any(light>vec3f(0))) {
+      let m = textureLoad(motion,at,0) + textureSampleLevel(motion,samp,uv1,0)
+            + textureSampleLevel(motion,samp,uv2,0) + textureSampleLevel(motion,samp,uv3,0);
+      let mean = m.xyz/max(m.w,1e-7);
+      let prior = p.xy+mean.xy;
+      // Crossed streams cannot be represented by a single motion vector.
+      let variance = max(0.0,mean.z-dot(mean.xy,mean.xy));
+      if(m.w>1e-7 && variance<9.0 && all(prior>=vec2f(0.5)) && all(prior<=base-0.5)) {
+        let prev = textureSampleLevel(history,samp,prior/base,0).rgb;
+        let change = length(prev-light)/max(length(prev+light),1e-7);
+        let confidence = (1.0-smoothstep(0.4,9.0,variance))*(1.0-smoothstep(0.08,0.32,change));
+        // Limit trails when an obscuring lane or fresh cluster crosses the ray.
+        light = mix(light,clamp(prev,0.75*light,1.25*light),tone.persistence*confidence);
+      }
+    }
+  }
+  let sharp = textureSampleLevel(compact,samp,uv,0).rgb;
+  return Combined(vec4f(light,0),vec4f(mix(raw,sharp+light,tone.starlight),0));
+}
+`;
+
+// Each level doubles the angular width of the telescope wings.
+const reduceCode = /* wgsl */ `
+${fullscreen}
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var samp: sampler;
 @fragment
-fn fs(@builtin(position) p: vec4f) -> Layers {
-  let uv = 2.0 * p.xy / vec2f(textureDimensions(hdr));
-  let block = textureSampleLevel(hdr, samp, uv, 0.0);
-  let density = textureLoad(glow, vec2i(p.xy), 0).a;
-  // In a dense core a pixel already contains several tracers. In the
-  // outskirts let the broad kernel take over as spacing grows beyond 4 px.
-  let broad = 1.0 / (1.0 + 16.0 * density);
-  let flux = max(block.r, max(block.g, block.b));
-  let typical = max(block.a, 0.25) * tone.unitLight;
-  // Protect unusually bright clusters and emission knots.
-  let resolved = smoothstep(1.4 * typical, 4.0 * typical, flux);
-  // A lone point contributes about 0.0045 at the peak of the normalized
-  // density kernel. Only reconstruct a field where neighbors support it.
-  let support = smoothstep(0.005, 0.023, density);
-  let fraction = tone.starlight * support * (1.0 - 0.8 * resolved) / (1.0 + 0.65 * density);
-  let light = block.rgb * fraction;
-  return Layers(vec4f(light * (1.0 - broad), fraction), vec4f(light * broad, 0));
+fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  let px = 1.0/vec2f(textureDimensions(src));
+  let uv = 2.0*p.xy*px;
+  var sum = vec4f(0);
+  for (var y=-1;y<=1;y++) {
+    for (var x=-1;x<=1;x++) {
+      let w = f32((2-abs(x))*(2-abs(y)))/16.0;
+      sum += w*textureSampleLevel(src,samp,uv+1.5*vec2f(f32(x),f32(y))*px,0);
+    }
+  }
+  return sum;
 }
 `;
 
@@ -520,8 +821,15 @@ ${toneUniform}
 // how many pixels fall in each quarter-stop of brightness, for auto exposure
 @group(0) @binding(4) var<storage, read_write> histogram: array<atomic<u32>, ${BINS}>;
 
-@group(0) @binding(5) var narrow: texture_2d<f32>;
+
 @group(0) @binding(6) var wide: texture_2d<f32>;
+@group(0) @binding(7) var compact: texture_2d<f32>;
+@group(0) @binding(8) var nearWing: texture_2d<f32>;
+@group(0) @binding(9) var midWing: texture_2d<f32>;
+@group(0) @binding(10) var farWing: texture_2d<f32>;
+@group(0) @binding(11) var outerWing: texture_2d<f32>;
+
+
 
 // A gentle contrast curve followed by a shoulder with matching slope.
 // Super-white knots retain gradation instead of hitting a hard cutoff.
@@ -542,32 +850,34 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
   // a small tent filter turns one-pixel stars into soft dots
   let at = vec2i(p.xy);
   var c = vec3f(0);
-  for (var dy = -1; dy <= 1; dy++) {
-    for (var dx = -1; dx <= 1; dx++) {
-      let w = f32((2 - abs(dx)) * (2 - abs(dy))) / 16.0;
-      let source = at + vec2i(dx, dy);
-      var fraction = 0.0;
-      if (tone.starlight > 0.0) {
-        fraction = textureLoad(narrow, source / 2, 0).a;
-      }
-      c += textureLoad(hdr, source, 0).rgb * (w * (1.0 - fraction));
-    }
+  // Four bilinear samples give the same separable [1,2,1] tent.
+  let size = vec2f(textureDimensions(hdr));
+  for (var i=0u;i<4u;i++) {
+    let tap = (vec2f(at)+vec2f(f32(i&1u),f32(i>>1u)))/size;
+    let raw = textureSampleLevel(hdr,samp,tap,0).rgb;
+    let sharp = textureSampleLevel(compact,samp,tap,0).rgb;
+    c += 0.25*mix(raw,sharp,tone.starlight);
   }
-  if (tone.starlight > 0.0) {
-    // Four bilinear taps give the narrow layer a soft, normalized tent.
-    let offset = 0.5 / vec2f(textureDimensions(narrow));
-    for (var y = -1; y <= 1; y += 2) {
-      for (var x = -1; x <= 1; x += 2) {
-        c += 0.25 * textureSampleLevel(narrow, samp, uv + vec2f(f32(x), f32(y)) * offset, 0.0).rgb;
-      }
-    }
-    c += textureSampleLevel(wide, samp, uv, 0.0).rgb;
-  }
+  c += tone.starlight*textureSampleLevel(wide,samp,uv,0.0).rgb;
   // Keep the glow of dense streams and star-forming knots, but avoid
   // giving every isolated tracer in the outskirts a visible round halo.
   let halo = textureSampleLevel(glow, samp, uv, 0.0).rgb;
   let intensity = dot(halo, vec3f(0.2126, 0.7152, 0.0722));
-  c += halo * tone.bloom * (intensity / (intensity + 0.08 * tone.soft));
+  var contrast = 1.0;
+  if (tone.photographic > 0.5) {
+    let near = textureSampleLevel(nearWing,samp,uv,0).rgb;
+    let mid = textureSampleLevel(midWing,samp,uv,0).rgb;
+    let far = textureSampleLevel(farWing,samp,uv,0).rgb;
+    let outer = textureSampleLevel(outerWing,samp,uv,0).rgb;
+    let wings = 0.42*halo + 0.26*near + 0.17*mid + 0.10*far + 0.05*outer;
+    let y = vec3f(0.2126,0.7152,0.0722);
+    let floorLight = 0.07*tone.soft;
+    let detail = (dot(c,y)+floorLight)/(dot(mid,y)+floorLight);
+    contrast = clamp(pow(detail,0.18),0.67,1.52);
+    c += tone.bloom*wings;
+  } else {
+    c += halo * tone.bloom * (intensity / (intensity + 0.08 * tone.soft));
+  }
   var lum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-9);
 
   // one pixel in 16 is enough to measure
@@ -581,7 +891,9 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
   // cut). Even at 2% of white, haze shows as gray on screen.
   // (written as a ratio below 1 where it matters, so it can't overflow:
   // lum / black to the 4th overflowed to NaN, which shows as black)
-  let lit = max(lum / (1.0 + pow(tone.black / lum, 4.0)), 1e-9);
+  let floorRatio = tone.black / lum;
+  let fade = select(pow(floorRatio,4.0),0.25*floorRatio,tone.photographic>0.5);
+  let lit = max(lum / (1.0 + fade), 1e-9);
   c *= lit / lum;
   lum = lit;
 
@@ -589,7 +901,7 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
   // 2004): linear for faint light, logarithmic for bright, so a core a
   // thousand times brighter than the disk still shows its shape. It scales
   // all three channels alike, so colors keep their hue.
-  let x = asinh(lum / tone.soft) / asinh(tone.white / tone.soft);
+  let x = asinh(contrast * lum / tone.soft) / asinh(tone.white / tone.soft);
   if (tone.photographic > 0.5) {
     // Adjust channel ratios at constant luminance. Compress highlights
     // toward white only as they approach the display gamut.
@@ -602,7 +914,9 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let excess = y * (peak - 1.0);
     let headroom = max(1.0 - y, 1e-6);
     let scale = inverseSqrt(1.0 + (excess / headroom) * (excess / headroom));
-    return vec4f(srgb(clamp(y * mix(vec3f(1.0), tint, scale), vec3f(0), vec3f(1))), 1);
+    let color = clamp(y * mix(vec3f(1.0), tint, scale), vec3f(0), vec3f(1));
+    if (EXTENDED) { return vec4f(color*(1.0+2.2*smoothstep(0.68,1.45,x)),1); }
+    return vec4f(srgb(color),1);
   }
   // Original exposure for comparing the same encounter.
   let mappedLum = min(x, 1.0);
@@ -611,7 +925,7 @@ fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
   if (top > 1.0) {
     mapped = mix(vec3f(mappedLum), mapped, (1.0 - mappedLum) / (top - mappedLum));
   }
-  return vec4f(pow(mapped, vec3f(1.0 / 2.2)), 1);
+  return vec4f(select(pow(mapped, vec3f(1.0 / 2.2)),mapped,EXTENDED), 1);
 }
 `;
 
@@ -622,18 +936,47 @@ export const makeRenderer = (device, context, format) => {
     alpha: {srcFactor: 'one', dstFactor: 'one', operation: 'add'},
   };
 
-  const starModule = device.createShaderModule({code: starCode});
+  const outputMode = `const EXTENDED = ${format === 'rgba16float'};\n`;
+  const starModule = device.createShaderModule({code: outputMode + starCode});
   const starPipeline = device.createRenderPipeline({
     layout: 'auto',
     vertex: {module: starModule, entryPoint: 'vs'},
     fragment: {
       module: starModule,
       entryPoint: 'fs',
-      targets: [{format: hdrFormat, blend: add}],
+      targets: Array(2).fill({format: hdrFormat, blend: add}),
     },
     primitive: {topology: 'point-list'},
   });
 
+  // A seeded, repeating lattice lets the texture unit interpolate the
+  // eight corners of each octave instead of hashing them per fragment.
+  const grainSize = 128;
+  const grains = device.createTexture({
+    size: [grainSize, grainSize, grainSize],
+    dimension: '3d',
+    format: 'r8unorm',
+    usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const noise = new Uint8Array(grainSize ** 3);
+  let seed = 19;
+  for (let i = 0; i < noise.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    noise[i] = seed >>> 24;
+  }
+  device.queue.writeTexture(
+    {texture: grains},
+    noise,
+    {bytesPerRow: grainSize, rowsPerImage: grainSize},
+    [grainSize, grainSize, grainSize],
+  );
+  const grainSampler = device.createSampler({
+    minFilter: 'linear',
+    magFilter: 'linear',
+    addressModeU: 'repeat',
+    addressModeV: 'repeat',
+    addressModeW: 'repeat',
+  });
   const dustModule = device.createShaderModule({code: dustCode});
   const minimum = {operation: 'min', srcFactor: 'one', dstFactor: 'one'};
   const heatPipeline = device.createRenderPipeline({
@@ -664,27 +1007,46 @@ export const makeRenderer = (device, context, format) => {
     },
   });
 
+  const prefixModule = device.createShaderModule({code: prefixCode});
+  const prefixPipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: {module: prefixModule, entryPoint: 'vs'},
+    fragment: {
+      module: prefixModule,
+      entryPoint: 'fs',
+      targets: [{format: hdrFormat}],
+    },
+  });
   const nebulaPipeline = device.createRenderPipeline({
     layout: 'auto',
     vertex: {module: starModule, entryPoint: 'vsNebula'},
     fragment: {
       module: starModule,
       entryPoint: 'fsNebula',
-      targets: [{format: hdrFormat, blend: add}],
+      targets: Array(2).fill({format: hdrFormat, blend: add}),
     },
   });
 
   const skyPipeline = device.createRenderPipeline({
     layout: 'auto',
-    vertex: {module: starModule, entryPoint: 'vs'},
+    vertex: {module: starModule, entryPoint: 'vsSky'},
     fragment: {
       module: starModule,
       entryPoint: 'fsSky',
       targets: [{format, blend: add}],
     },
-    primitive: {topology: 'point-list'},
   });
 
+  const reduceModule = device.createShaderModule({code: reduceCode});
+  const reducePipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: {module: reduceModule, entryPoint: 'vs'},
+    fragment: {
+      module: reduceModule,
+      entryPoint: 'fs',
+      targets: [{format: hdrFormat}],
+    },
+  });
   const blurModule = device.createShaderModule({code: blurCode});
   const blurPipeline = device.createRenderPipeline({
     layout: 'auto',
@@ -696,17 +1058,27 @@ export const makeRenderer = (device, context, format) => {
     },
   });
 
-  const splitModule = device.createShaderModule({code: splitCode});
-  const splitPipeline = device.createRenderPipeline({
+  const fieldPipeline = device.createRenderPipeline({
     layout: 'auto',
-    vertex: {module: splitModule, entryPoint: 'vs'},
+    primitive: {topology: 'triangle-strip'},
+    vertex: {module: starModule, entryPoint: 'vsField'},
     fragment: {
-      module: splitModule,
-      entryPoint: 'fs',
-      targets: [{format: hdrFormat}, {format: hdrFormat}],
+      module: starModule,
+      entryPoint: 'fsField',
+      targets: Array(2).fill({format: hdrFormat, blend: add}),
     },
   });
-  const toneModule = device.createShaderModule({code: toneCode});
+  const combineModule = device.createShaderModule({code: combineCode});
+  const combinePipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: {module: combineModule, entryPoint: 'vs'},
+    fragment: {
+      module: combineModule,
+      entryPoint: 'fs',
+      targets: Array(2).fill({format: hdrFormat}),
+    },
+  });
+  const toneModule = device.createShaderModule({code: outputMode + toneCode});
   const tonePipeline = device.createRenderPipeline({
     layout: 'auto',
     vertex: {module: toneModule, entryPoint: 'vs'},
@@ -722,7 +1094,7 @@ export const makeRenderer = (device, context, format) => {
       size,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-  const viewBuf = uniform(128);
+  const viewBuf = uniform(208);
   const toneBuf = uniform(48);
   const histogram = device.createBuffer({
     size: BINS * 4,
@@ -743,21 +1115,28 @@ export const makeRenderer = (device, context, format) => {
   or however many cores pile up. It eases in two stages, like the camera, so
   the brightness never visibly jumps.
   */
-  const exposure = {
+  // Gas heat and starlight have unrelated brightness scales. Keep their
+  // histories separate even when G is pressed during a GPU readback.
+  const makeExposure = () => ({
     measured: 0,
     goal: 0,
     white: 0,
     black: 0,
     blackGoal: 0,
     blackMeasured: 0,
-    reading: false,
+    initialized: false,
     last: 0,
-  };
+  });
+  const starsExposure = makeExposure();
+  const gasExposure = makeExposure();
+  let exposure = starsExposure;
+  // Both modes share one GPU readback buffer.
+  let reading = false;
   // how many pixels the tone pass samples
   let sampled = 1;
   let measuring = false;
-  const readHistogram = async () => {
-    exposure.reading = true;
+  const readHistogram = async (target, sampleCount) => {
+    reading = true;
     try {
       await histogramRead.mapAsync(GPUMapMode.READ);
       const counts = new Uint32Array(histogramRead.getMappedRange().slice(0));
@@ -767,12 +1146,12 @@ export const makeRenderer = (device, context, format) => {
       // the black point: the luminance 70% of the screen is darker than, so
       // a screen-filling haze fades to black, but a scene with at least 70%
       // of the screen empty, where that's zero, changes nothing
-      let below = sampled - total;
-      exposure.blackMeasured = 0;
-      for (let b = 0; b < BINS && below < sampled * 0.7; b++) {
+      let below = sampleCount - total;
+      target.blackMeasured = 0;
+      for (let b = 0; b < BINS && below < sampleCount * 0.7; b++) {
         below += counts[b];
-        if (below >= sampled * 0.7)
-          exposure.blackMeasured = 2 ** (b / 4 - BIN_LOW);
+        if (below >= sampleCount * 0.7)
+          target.blackMeasured = 2 ** (b / 4 - BIN_LOW);
       }
       let seen = 0;
       let bin = BINS - 1;
@@ -784,13 +1163,15 @@ export const makeRenderer = (device, context, format) => {
         }
       }
       // log2 of the luminance at the top of that bin
-      exposure.measured = (bin + 1) / 4 - BIN_LOW;
+      target.measured = (bin + 1) / 4 - BIN_LOW;
       // the first reading is taken as is, rather than faded into
-      if (!exposure.white) {
-        exposure.goal = exposure.white = exposure.measured;
+      if (!target.initialized) {
+        target.initialized = true;
+        target.blackGoal = target.black = target.blackMeasured;
+        target.goal = target.white = target.measured;
       }
     } finally {
-      exposure.reading = false;
+      reading = false;
     }
   };
   const ease = (seconds) => {
@@ -800,7 +1181,15 @@ export const makeRenderer = (device, context, format) => {
     exposure.blackGoal += (exposure.blackMeasured - exposure.blackGoal) * k;
     exposure.black += (exposure.blackGoal - exposure.black) * k;
   };
-  const blurBufs = [uniform(16), uniform(16), uniform(16)];
+  const blurBufs = [uniform(16), uniform(16)];
+  const reconstruction = makeReconstruction(
+    device,
+    viewCode,
+    fullscreen,
+    add,
+    sampler,
+  );
+  let stellarInput, gasInput;
 
   // the sky: random directions, faint, in star colors from red to blue-white
   const SKY_STARS = 5000;
@@ -837,32 +1226,63 @@ export const makeRenderer = (device, context, format) => {
   ];
 
   let hdr, glowA, glowB, bounds, blurGroups, toneGroup, skyGroup;
-  let narrow, wide, splitGroup;
-  let dust = [];
-  let dustInputs, boundsGroup, heatGroup;
-  let starGroup, nebulaGroup, dustGroup, groupsFor;
+  let combined, wide, combineGroup, scratch;
+  let compact, history, previous, motion;
+  let scales = [];
+  let reductions = [];
+  let dust, prefix, prefixGroup;
+  let dustInputs, groupsFor;
+  const flowGroups = new Map();
 
   const resize = (width, height) => {
     sampled = Math.ceil(width / 4) * Math.ceil(height / 4);
-    for (const t of [hdr, glowA, glowB, bounds, ...dust, narrow, wide])
+    for (const t of [
+      hdr,
+      glowA,
+      glowB,
+      bounds,
+      dust,
+      prefix,
+      combined,
+      scratch,
+      wide,
+      motion,
+      compact,
+      history,
+      ...scales,
+    ])
       t?.destroy();
-    groupsFor = null;
-    const tex = (w, h, format = hdrFormat) =>
+    flowGroups.clear();
+    const tex = (w, h, format = hdrFormat, extra = 0) =>
       device.createTexture({
         size: [Math.max(1, w), Math.max(1, h)],
         format,
         usage:
-          GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+          GPUTextureUsage.RENDER_ATTACHMENT |
+          GPUTextureUsage.TEXTURE_BINDING |
+          extra,
       });
+    previous = null;
     hdr = tex(width, height);
-    // At 36 bytes per sightline, cap the maps at about 144 MB on
+    compact = tex(width, height);
+    // At 44 bytes per sightline, cap the maps at about 176 MB on
     // high-DPI displays. Keep the stars at native resolution.
     const scale = Math.min(1, Math.sqrt(4e6 / (width * height)));
     const dw = Math.ceil(width * scale);
     const dh = Math.ceil(height * scale);
     bounds = tex(dw, dh, 'rg16float');
-    dust = Array.from({length: 4}, () => tex(dw, dh));
-    dustInputs = [bounds, ...dust].map((t, i) => ({
+    dust = device.createTexture({
+      size: [dw, dh, 4],
+      format: hdrFormat,
+      usage:
+        GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    prefix = tex(dw, dh);
+    prefixGroup = device.createBindGroup({
+      layout: prefixPipeline.getBindGroupLayout(0),
+      entries: [{binding: 0, resource: dust.createView()}],
+    });
+    dustInputs = [bounds, dust, prefix].map((t, i) => ({
       binding: 3 + i,
       resource: t.createView(),
     }));
@@ -874,25 +1294,42 @@ export const makeRenderer = (device, context, format) => {
           binding,
           resource: {buffer},
         })),
-        ...dustInputs,
-        spectraInput,
       ],
     });
     const gw = Math.ceil(width / 2);
     const gh = Math.ceil(height / 2);
-    glowA = tex(gw, gh);
+    glowA = tex(gw, gh, hdrFormat, GPUTextureUsage.COPY_SRC);
+    history = tex(gw, gh, hdrFormat, GPUTextureUsage.COPY_DST);
     glowB = tex(gw, gh);
-    narrow = tex(gw, gh);
-    wide = tex(gw, gh);
-    // across, from the full image into glowA (scale 2: a glow pixel covers
-    // two image pixels), then down, from glowA into glowB
-    device.queue.writeBuffer(blurBufs[0], 0, new Float32Array([2, 0, 2, 0]));
+    combined = tex(gw, gh);
+    scratch = tex(gw, gh);
+    [stellarInput, gasInput] = reconstruction.resize(width, height);
+    wide = tex(
+      gw + Math.ceil(gw / 2),
+      Math.max(gh, Math.ceil(gh / 2) + Math.ceil(gh / 4) + Math.ceil(gh / 8)),
+    );
+    motion = tex(wide.width, wide.height);
+    scales = [];
+    reductions = [];
+    let src = glowB;
+    for (let i = 0; i < 4; i++) {
+      const target = tex(Math.ceil(src.width / 2), Math.ceil(src.height / 2));
+      const group = device.createBindGroup({
+        layout: reducePipeline.getBindGroupLayout(0),
+        entries: [
+          {binding: 0, resource: src.createView()},
+          {binding: 1, resource: sampler},
+        ],
+      });
+      reductions.push({target, group});
+      scales.push(target);
+      src = target;
+    }
+    device.queue.writeBuffer(blurBufs[0], 0, new Float32Array([1, 0, 1, 0]));
     device.queue.writeBuffer(blurBufs[1], 0, new Float32Array([0, 1, 1, 0]));
-    device.queue.writeBuffer(blurBufs[2], 0, new Float32Array([1, 0, 1, 0]));
     blurGroups = [
-      [hdr, blurBufs[0]],
-      [glowA, blurBufs[1]],
-      [wide, blurBufs[2]],
+      [combined, blurBufs[0]],
+      [scratch, blurBufs[1]],
     ].map(([src, buffer]) =>
       device.createBindGroup({
         layout: blurPipeline.getBindGroupLayout(0),
@@ -909,17 +1346,29 @@ export const makeRenderer = (device, context, format) => {
       {binding: 2, resource: sampler},
       {binding: 3, resource: {buffer: toneBuf}},
     ];
-    splitGroup = device.createBindGroup({
-      layout: splitPipeline.getBindGroupLayout(0),
-      entries: inputs,
+    combineGroup = device.createBindGroup({
+      layout: combinePipeline.getBindGroupLayout(0),
+      entries: [
+        ...[wide, history, hdr, compact].map((t, binding) => ({
+          binding,
+          resource: t.createView(),
+        })),
+        {binding: 4, resource: sampler},
+        {binding: 5, resource: {buffer: toneBuf}},
+        {binding: 6, resource: motion.createView()},
+      ],
     });
     toneGroup = device.createBindGroup({
       layout: tonePipeline.getBindGroupLayout(0),
       entries: [
         ...inputs,
         {binding: 4, resource: {buffer: histogram}},
-        {binding: 5, resource: narrow.createView()},
-        {binding: 6, resource: wide.createView()},
+
+        {binding: 6, resource: glowA.createView()},
+        ...[compact, ...scales].map((t, i) => ({
+          binding: i + 7,
+          resource: t.createView(),
+        })),
       ],
     });
   };
@@ -950,8 +1399,20 @@ export const makeRenderer = (device, context, format) => {
   const draw = (encoder, sim, v) => {
     if (sim.pos && groupsFor !== sim.pos) {
       groupsFor = sim.pos;
+      flowGroups.clear();
+    }
+    // The simulation alternates between two flow grids. Synthetic test
+    // scenes without a flow grid never sample this binding.
+    const flow = sim.gasFlow ?? sim.pos;
+    if (sim.pos && !flowGroups.has(flow)) {
+      const flowInput = {binding: 9, resource: {buffer: flow}};
       const buffers = [viewBuf, sim.pos, sim.colors];
-      [starGroup, nebulaGroup] = [starPipeline, nebulaPipeline].map((p) =>
+      const countGroup = reconstruction.inputs(buffers);
+      const [starGroup, nebulaGroup, fieldGroup] = [
+        starPipeline,
+        nebulaPipeline,
+        fieldPipeline,
+      ].map((p) =>
         device.createBindGroup({
           layout: p.getBindGroupLayout(0),
           entries: [
@@ -960,7 +1421,14 @@ export const makeRenderer = (device, context, format) => {
               resource: {buffer},
             })),
             ...dustInputs,
+            ...(p === fieldPipeline
+              ? [
+                  stellarInput,
+                  {binding: 11, resource: {buffer: sim.vel ?? sim.pos}},
+                ]
+              : []),
             spectraInput,
+            ...(p === nebulaPipeline ? [flowInput] : []),
           ],
         }),
       );
@@ -968,22 +1436,54 @@ export const makeRenderer = (device, context, format) => {
         binding,
         resource: {buffer},
       }));
-      heatGroup = device.createBindGroup({
+      cloudInputs.push(flowInput, gasInput);
+      const heatGroup = device.createBindGroup({
         layout: heatPipeline.getBindGroupLayout(0),
         entries: cloudInputs,
       });
-      boundsGroup = device.createBindGroup({
+      const boundsGroup = device.createBindGroup({
         layout: boundsPipeline.getBindGroupLayout(0),
         entries: cloudInputs,
       });
-      dustGroup = device.createBindGroup({
+      const dustGroup = device.createBindGroup({
         layout: dustPipeline.getBindGroupLayout(0),
-        entries: [...cloudInputs, {binding: 4, resource: bounds.createView()}],
+        entries: [
+          ...cloudInputs,
+          {binding: 4, resource: bounds.createView()},
+          {binding: 5, resource: grains.createView()},
+          {binding: 6, resource: grainSampler},
+        ],
+      });
+      flowGroups.set(flow, {
+        countGroup,
+        fieldGroup,
+        starGroup,
+        nebulaGroup,
+        heatGroup,
+        boundsGroup,
+        dustGroup,
       });
     }
+    const {
+      countGroup,
+      fieldGroup,
+      starGroup,
+      nebulaGroup,
+      heatGroup,
+      boundsGroup,
+      dustGroup,
+    } = flowGroups.get(flow) ?? {};
     const m = v.viewProj;
-    const viewData = new Float32Array(32);
-    viewData[28] = v.synthesis ? 1 : 0;
+    const viewData = new Float32Array(52);
+    viewData.set(
+      [
+        Number(!!v.synthesis),
+        sim.gasFlow ? sim.grid : 0,
+        sim.gasDensityScale ?? 0,
+        Number(!!v.structured),
+      ],
+      28,
+    );
     viewData.set(m, 0);
     viewData.set([v.brightness, v.refDist, v.time, Number(v.photographic)], 16);
     // the view's rows are unit vectors, so the projection's scales are the
@@ -1001,16 +1501,49 @@ export const makeRenderer = (device, context, format) => {
       ],
       20,
     );
-    device.queue.writeBuffer(viewBuf, 0, viewData);
+
     const now = performance.now();
+    const next = v.thermal ? gasExposure : starsExposure;
+    const switched = exposure !== next;
+    exposure = next;
     ease(Math.min(0.1, (now - (exposure.last || now)) / 1000));
-    measuring = !exposure.reading && now - (exposure.measuredAt ?? 0) > 250;
+    measuring =
+      !reading && (switched || now - (exposure.measuredAt ?? -Infinity) > 250);
     if (measuring) {
       exposure.measuredAt = now;
       encoder.clearBuffer(histogram);
     }
-    // until the first reading, a guess
-    const white = exposure.white ? 2 ** exposure.white : 4;
+    // Reproject short forward steps across both particle and camera motion.
+    // A pause must converge to the exact snapshot, including after a scrub.
+    const accumulate =
+      !!sim.vel && v.photographic && v.starlight > 0 && !v.thermal;
+    const key = [
+      sim.pos,
+      v.dust,
+      v.structured,
+      v.synthesis,
+      v.starlight,
+      v.brightness,
+      sim.vel,
+    ];
+    const persistence =
+      accumulate &&
+      previous &&
+      key.every((x, i) => previous.key[i] === x) &&
+      v.time > previous.time &&
+      v.time - previous.time < 0.5
+        ? 0.72
+        : 0;
+    if (persistence) {
+      viewData.set(previous.matrix, 32);
+      viewData[48] = v.time - previous.time;
+    }
+    device.queue.writeBuffer(viewBuf, 0, viewData);
+    previous = accumulate
+      ? {key, time: v.time, matrix: viewData.subarray(0, 16)}
+      : null;
+    // Until the first reading, a guess.
+    const white = exposure.initialized ? 2 ** exposure.white : 4;
     device.queue.writeBuffer(
       toneBuf,
       0,
@@ -1022,13 +1555,17 @@ export const makeRenderer = (device, context, format) => {
         measuring ? 1 : 0,
         exposure.black,
         v.starlight,
-        v.brightness * (v.refDist / m[15]) ** 2,
+        0,
         v.saturation,
         Number(v.photographic),
+        persistence,
       ]),
     );
     exposure.last = now;
 
+    if (sim.pos && (v.starlight > 0 || (v.dust && v.structured))) {
+      reconstruction.draw(encoder, countGroup, sim);
+    }
     if (sim.pos && v.dust) {
       const drawClouds = (p) => {
         for (const [first, count] of sim.clouds) p.draw(6, count, 0, first);
@@ -1044,12 +1581,28 @@ export const makeRenderer = (device, context, format) => {
           [65504, 65504, 0, 0],
         ),
       );
-      drawClouds(pass(encoder, dust, dustPipeline, dustGroup, true));
+      const layers = encoder.beginRenderPass({
+        colorAttachments: Array.from({length: 4}, (_, baseArrayLayer) => ({
+          view: dust.createView({
+            dimension: '2d',
+            baseArrayLayer,
+            arrayLayerCount: 1,
+          }),
+          loadOp: 'clear',
+          storeOp: 'store',
+        })),
+      });
+      layers.setPipeline(dustPipeline);
+      layers.setBindGroup(0, dustGroup);
+      drawClouds(layers);
+      const sum = pass(encoder, prefix, prefixPipeline, prefixGroup, true);
+      sum.draw(3);
+      sum.end();
     }
 
     const stars = pass(
       encoder,
-      hdr,
+      v.thermal ? hdr : [hdr, compact],
       v.thermal ? heatPipeline : starPipeline,
       sim.pos && (v.thermal ? heatGroup : starGroup),
       true,
@@ -1057,7 +1610,8 @@ export const makeRenderer = (device, context, format) => {
     if (sim.pos && v.thermal) {
       for (const [first, count] of sim.clouds) stars.draw(6, count, 0, first);
     } else if (sim.pos) {
-      stars.draw(sim.count);
+      for (const [start, n] of sim.starRanges ?? [[0, sim.count]])
+        stars.draw(n, 1, start);
       stars.setPipeline(nebulaPipeline);
       stars.setBindGroup(0, nebulaGroup);
       for (const [first, count] of sim.clouds) stars.draw(6, count, 0, first);
@@ -1069,22 +1623,42 @@ export const makeRenderer = (device, context, format) => {
       p.draw(3);
       p.end();
     };
-    blur(glowA, blurGroups[0]);
-    blur(glowB, blurGroups[1]);
-
     if (v.starlight > 0) {
-      const split = pass(
+      const field = pass(
         encoder,
-        [narrow, wide],
-        splitPipeline,
-        splitGroup,
+        [wide, motion],
+        fieldPipeline,
+        fieldGroup,
         true,
       );
-      split.draw(3);
-      split.end();
-      // Reuse the bloom scratch texture and vertical pass.
-      blur(glowA, blurGroups[2]);
-      blur(wide, blurGroups[1]);
+      if (sim.pos)
+        for (const [start, n] of sim.starRanges ?? [[0, sim.count]])
+          field.draw(4, n, 0, start);
+      field.end();
+    }
+    const combine = pass(
+      encoder,
+      [glowA, combined],
+      combinePipeline,
+      combineGroup,
+      true,
+    );
+    combine.draw(3);
+    combine.end();
+    blur(scratch, blurGroups[0]);
+    blur(glowB, blurGroups[1]);
+    if (accumulate) {
+      encoder.copyTextureToTexture({texture: glowA}, {texture: history}, [
+        glowA.width,
+        glowA.height,
+      ]);
+    }
+    if (v.photographic) {
+      for (const {target, group} of reductions) {
+        const p = pass(encoder, target, reducePipeline, group, true);
+        p.draw(3);
+        p.end();
+      }
     }
     const screen = pass(
       encoder,
@@ -1097,7 +1671,7 @@ export const makeRenderer = (device, context, format) => {
     if (!v.thermal) {
       screen.setPipeline(skyPipeline);
       screen.setBindGroup(0, skyGroup);
-      screen.draw(SKY_STARS);
+      screen.draw(6, SKY_STARS);
     }
     screen.end();
     if (measuring)
@@ -1106,7 +1680,7 @@ export const makeRenderer = (device, context, format) => {
 
   // call after submitting the frame that draw() encoded
   const submitted = () => {
-    if (measuring) readHistogram();
+    if (measuring) readHistogram(exposure, sampled);
   };
 
   return {resize, draw, submitted};
