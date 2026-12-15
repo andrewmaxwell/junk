@@ -39,6 +39,8 @@ const SKY_HAZE = 253;
 const DUST = 1000;
 // how wide a gas cloud's dust is drawn, in world units (150 pc)
 const DUST_SIZE = 0.05;
+// how wide a sparse cloud's dust may grow to fill gaps between clouds
+const HOLE_FILL = 0.12;
 
 const viewCode = /* wgsl */ `
 struct View {
@@ -62,6 +64,8 @@ struct View {
   structured: f32,
   previousView: mat4x4f,
   elapsed: f32,
+  // dust per gas mass, in units of the Milky Way's
+  dustAmount: f32,
 }
 @group(0) @binding(0) var<uniform> view: View;
 `;
@@ -127,6 +131,7 @@ const dustCode = /* wgsl */ `${viewCode}
 ${kernelCode}
 ${flowCode}
 ${dustGrid}
+const HOLE_FILL = ${HOLE_FILL};
 @group(0) @binding(4) var boundsMap: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read> pos: array<vec4f>;
 @group(0) @binding(2) var<storage, read> colors: array<u32>;
@@ -136,9 +141,25 @@ struct Blob {
   @builtin(position) position: vec4f,
   @location(0) q: vec2f,
   @location(1) @interpolate(flat) tau: f32,
-  @location(3) world: vec3f,
+  // the streak's long axis in q, and where along the noise its beads start
+  @location(3) @interpolate(flat) axis: vec4f,
   @location(4) @interpolate(flat) structure: f32,
   @location(2) @interpolate(flat) depth: f32,
+}
+
+// two uniform numbers in [0, 1) from a particle's index
+fn hash2(i: u32) -> vec2f {
+  var x = i * 747796405u + 2891336453u;
+  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+  let y = x * 1664525u + 1013904223u;
+  return vec2f(f32(x >> 8u), f32(y >> 8u)) / 16777216.0;
+}
+
+// Stretch the unit disk by I + S, S = [[a.x, a.y], [a.y, -a.x]], divided by
+// √det, so its area (and so its integrated opacity) is unchanged. Its long
+// axis is at half the angle of a.
+fn streak(q: vec2f, a: vec2f) -> vec2f {
+  return (q + vec2f(a.x*q.x+a.y*q.y,a.y*q.x-a.x*q.y)) * inverseSqrt(1.0-dot(a,a));
 }
 
 const CORNERS = array<vec2f, 6>(
@@ -165,24 +186,38 @@ fn cloud(v: u32, i: u32, thermal: bool) -> Blob {
     let radius = k.x * 2.0 * clip.w / (view.focal.y * view.pixels.y);
     // Clouds can fill gaps in a sparse lane, with a physical upper bound.
     // Synthetic sheets without a gas grid retain their analytic profile.
-    if (view.grid > 0.0) { h = max(h,min(radius,0.30)); }
+    if (view.grid > 0.0) { h = max(h,min(radius,HOLE_FILL)); }
     let resolved = smoothstep(1.5,4.5,h/pixel);
     let shear = env.strain/(0.14+length(env.strain));
-    shape = ellipse(q,resolved*(0.68*k.yz+0.32*shear));
-    let right = vec3f(view.viewProj[0].x,view.viewProj[1].x,view.viewProj[2].x)/view.focal.x;
-    let up = vec3f(view.viewProj[0].y,view.viewProj[1].y,view.viewProj[2].y)/view.focal.y;
-    out.world = pos[i].xyz + h*(right*shape.x+up*shape.y);
+    // Sheared gas is drawn out into lanes along the gas's own elongation
+    // (the projected cloud counts) and the flow's stretching axis.
+    let toward = 0.6*k.yz+0.4*shear;
+    var a = 0.68*k.yz+0.32*shear;
+    a /= max(1.0,length(a)/0.55);
+    if (view.grid > 0.0 && length(toward) > 1e-4) {
+      // from 2:1 in quiet gas to 8:1 in strongly elongated, sheared lanes
+      var stretchBy = 0.33 + 0.6*length(toward);
+      // never thinner than 1.2 dust texels: width = h √((1-s)/(1+s))
+      let r = min(1.0,(1.2*pixel/h)*(1.2*pixel/h));
+      stretchBy = min(min(stretchBy,0.78),(1.0-r)/(1.0+r));
+      a = normalize(toward)*stretchBy;
+    }
+    a *= resolved;
+    shape = streak(q,a);
+    let angle = 0.5*atan2(a.y,a.x);
+    out.axis = vec4f(cos(angle),sin(angle),hash2(i)*64.0);
     out.structure = select(0.0,resolved,view.grid>0.0);
     // Assume a constant fraction of metals in grains in cold gas.
-    // Hot gas is a proxy for grain destruction, not a temperature in K.
-    opacity = metals(colors[i]) * (1.0 - 0.9*smoothstep(0.002,0.02,pos[i].w));
-
+    // Only the hottest gas (yellow in the gas view) stands in for grain
+    // destruction: shocked gas in a merger is dense and cools fast, and
+    // fading dust from 0.002 erased the lanes along bridges and overlaps.
+    opacity = metals(colors[i]) * (1.0 - 0.9*smoothstep(0.006,0.03,pos[i].w));
   }
   out.position = clip + vec4f(shape * h * view.focal, 0, 0);
   out.q = q;
   // the cloud's mass (in acc.w) spread over the disk as (1 - r²)², whose
   // area is πh²/3
-  out.tau = opacity * ${DUST}.0 * acc[i].w * 3.0 / (3.14159265 * h * h);
+  out.tau = opacity * view.dustAmount * ${DUST}.0 * acc[i].w * 3.0 / (3.14159265 * h * h);
   out.depth = select(clip.w - view.origin, pos[i].w, thermal);
   return out;
 }
@@ -218,8 +253,8 @@ fn bounds(in: Blob) -> @location(0) vec2f {
   return vec2f(in.depth, -in.depth);
 }
 
-// Continuous 3-D value noise shared by overlapping grains. Sample in
-// galaxy coordinates so filaments stay in place when the camera turns.
+// Continuous 3-D value noise, sampled in each cloud's own frame, so its
+// pattern travels and turns with the cloud.
 @group(0) @binding(5) var grains: texture_3d<f32>;
 @group(0) @binding(6) var grainSampler: sampler;
 fn cloudNoise(p: vec3f) -> f32 {
@@ -241,13 +276,14 @@ fn fs(in: Blob) -> DustLayers {
   if (r2 >= 1.0) { discard; }
   var modulation = 1.0;
   if (in.structure>0.0) {
-    let p = in.world;
-    let warp = cloudNoise(3.3*p);
-    let coarse = cloudNoise(8.0*p + 1.8*warp);
-    let fine = cloudNoise(23.0*p+2.0*coarse);
-    // Approximate unresolved column variations, with near-unit mean.
-    let contrast = 2.3*coarse+1.35*fine+0.85*warp;
-    modulation = mix(1.0,clamp(exp(contrast-0.14),0.22,3.8),in.structure);
+    // Beads along the streak: dense knots and thin stretches of one lane.
+    let along = dot(in.q,in.axis.xy);
+    let across = dot(in.q,vec2f(-in.axis.y,in.axis.x));
+    let p = vec3f(2.2*along+in.axis.z, 0.6*across, in.axis.w);
+    let n = 1.6*cloudNoise(p) + 0.8*cloudNoise(2.3*p+17.0);
+    // exp of the noise over its mean (1.24, measured by sampling this
+    // smoothed lattice noise), clamped so a knot can't take a whole cloud
+    modulation = mix(1.0,clamp(exp(2.0*n)/1.24,0.15,4.0),in.structure);
   }
   // Concentrate part of a resolved cloud into a half-radius core.
   // Four times the peak compensates for one quarter of the area.
@@ -1645,6 +1681,7 @@ export const makeRenderer = (device, context, format) => {
     const key = [
       sim.pos,
       v.dust,
+      v.dustAmount,
       v.structured,
       v.synthesis,
       v.starlight,
@@ -1663,6 +1700,7 @@ export const makeRenderer = (device, context, format) => {
       viewData.set(previous.matrix, 32);
       viewData[48] = v.time - previous.time;
     }
+    viewData[49] = v.dustAmount ?? 1;
     device.queue.writeBuffer(viewBuf, 0, viewData);
     previous = accumulate
       ? {key, time: v.time, matrix: viewData.subarray(0, 16)}

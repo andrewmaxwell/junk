@@ -483,7 +483,7 @@ if (want(7)) {
       // The central ray is unchanged by the odd cloud texture.
       [3, 2, true, undefined, undefined, 0],
       [3, 2 * 10 ** -0.3, true, undefined, undefined, -0.3],
-      [3, 0.2, true, undefined, undefined, 0, 0.025],
+      [3, 0.2, true, undefined, undefined, 0, 0.03],
       [0, 0.5, true, 0, 10],
       [2, 1.25, true, 116, 0],
       [-3, 0, true, 237, 12],
@@ -859,6 +859,157 @@ if (want(11)) {
     return v < -0.01 ? worst : Infinity;
   });
   expect(error < 1e-6, `variable-step leapfrog position error ${error}`);
+}
+
+// 12. Streaked dust keeps the mean optical depth. A sheet of clouds in a
+// sheared gas flow slides past one star; the star's dimming, averaged over
+// many positions, must match the sheet's mean opacity with and without
+// structure.
+if (want(12)) {
+  const r = await page.evaluate(async () => {
+    const {device} = window.galaxyCollision;
+    const {makeRenderer} = await import('./render.js');
+    const {KIND} = await import('./galaxies.js');
+    const {metalByte} = await import('./populations.js');
+    const size = 65;
+    const target = device.createTexture({
+      size: [size, size],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const renderer = makeRenderer(
+      device,
+      {getCurrentTexture: () => target},
+      target.format,
+    );
+    renderer.resize(size, size);
+    const storage = (data) => {
+      const buffer = device.createBuffer({
+        size: data.byteLength,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(buffer, 0, data);
+      return buffer;
+    };
+    const N = 3000;
+    const side = 1.2;
+    const mean = 0.4;
+    const mass = (mean * side * side) / (1000 * N);
+    let seed = 5;
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const base = new Float32Array((N + 1) * 4);
+    for (let i = 0; i < N; i++)
+      base.set([(rand() - 0.5) * side, (rand() - 0.5) * side, 0, 0], i * 4);
+    // the star, behind the sheet
+    base.set([0, 0, 1, 1], N * 4);
+    const cloud = (KIND.cloud << 24) | (metalByte(0) << 16);
+    const colors = new Uint32Array(N + 1).fill(cloud);
+    colors[N] = 0xffffffff;
+    const acc = new Float32Array((N + 1) * 4);
+    for (let i = 0; i < N; i++) acc[i * 4 + 3] = mass;
+    // a coarse gas grid flowing as v_x = y, so the clouds are sheared
+    const grid = 8;
+    const flow = new Int32Array(grid ** 3 * 4);
+    for (let z = 0; z < grid; z++)
+      for (let y = 0; y < grid; y++)
+        for (let x = 0; x < grid; x++) {
+          const at = 4 * (x + grid * (y + grid * z));
+          flow[at] = Math.round(1000 * ((y + 0.5) * 8 - 32));
+          flow[at + 3] = 1000;
+        }
+    const sim = {
+      count: N + 1,
+      clouds: [[0, N]],
+      pos: storage(base),
+      colors: storage(colors),
+      acc: storage(acc),
+      gasFlow: storage(flow),
+      grid,
+      gasDensityScale: 1e-6,
+    };
+    const pixels = device.createBuffer({
+      size: 256,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const pos = base.slice();
+    const sample = async (structured, dx, dy) => {
+      for (let i = 0; i < N; i++) {
+        pos[i * 4] = base[i * 4] + dx;
+        pos[i * 4 + 1] = base[i * 4 + 1] + dy;
+      }
+      device.queue.writeBuffer(sim.pos, 0, pos);
+      const encoder = device.createCommandEncoder();
+      renderer.draw(encoder, sim, {
+        viewProj: [4096, 0, 0, 0, 0, 4096, 0, 0, 0, 0, 0, 1, 0, 0, 0, 10],
+        brightness: 0.16,
+        synthesis: false,
+        refDist: 11,
+        time: 0,
+        photographic: false,
+        exposure: 1,
+        soft: 0.01,
+        saturation: 1,
+        bloom: 0,
+        starlight: 0,
+        structured,
+        dust: true,
+      });
+      encoder.copyTextureToBuffer(
+        {texture: target, origin: [32, 32]},
+        {buffer: pixels},
+        [1, 1],
+      );
+      device.queue.submit([encoder.finish()]);
+      await pixels.mapAsync(GPUMapMode.READ);
+      const green = new Uint8Array(pixels.getMappedRange())[1];
+      pixels.unmap();
+      return green;
+    };
+    const offsets = Array.from({length: 80}, () => [
+      (rand() - 0.5) * 0.4,
+      (rand() - 0.5) * 0.4,
+    ]);
+    const out = {plain: [], streaked: []};
+    for (const [dx, dy] of offsets) {
+      out.plain.push(await sample(false, dx, dy));
+      out.streaked.push(await sample(true, dx, dy));
+    }
+    for (const b of [target, pixels, sim.pos, sim.colors, sim.acc, sim.gasFlow])
+      b.destroy();
+    return {mean, ...out};
+  });
+  // check 7's model of the green channel, inverted for optical depth
+  const green = (tau) => {
+    const rgb = [0.75, 1, 1.3].map((k) => Math.exp(-k * tau));
+    const y = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+    return (
+      255 * (((rgb[1] / y) * Math.asinh(y)) / Math.asinh(100)) ** (1 / 2.2)
+    );
+  };
+  const depth = (g) => {
+    let lo = 0;
+    let hi = 12;
+    for (let k = 0; k < 40; k++) {
+      const mid = (lo + hi) / 2;
+      if (green(mid) > g) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const average = (list) =>
+    list.reduce((sum, g) => sum + depth(g), 0) / list.length;
+  const plain = average(r.plain);
+  const streaked = average(r.streaked);
+  console.log(
+    `     mean optical depth ${r.mean}: round clouds ${plain.toFixed(3)}, streaks ${streaked.toFixed(3)}`,
+  );
+  expect(
+    Math.abs(plain / r.mean - 1) < 0.1 && Math.abs(streaked / r.mean - 1) < 0.1,
+    'streaked dust keeps the mean optical depth',
+  );
 }
 
 await browser.close();

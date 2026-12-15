@@ -135,6 +135,8 @@ const params = {
   starlight: 0.99,
   // gas dims and reddens the light behind it
   dust: true,
+  // dust per gas mass, in units of the Milky Way's
+  dustAmount: 1,
   structured: true,
   thermal: false,
   diagnostics: false,
@@ -435,6 +437,9 @@ const saturation = style.add(params, 'saturation', 0, 2, 0.05);
 style.add(params, 'starlight', 0, 1, 0.01).name('diffuse starlight');
 style.add(params, 'bloom', 0, 2);
 style.add(params, 'dust');
+style
+  .add(params, 'dustAmount', 0.25, 4, 0.25)
+  .name('dust amount (× Milky Way)');
 style.add(params, 'structured').name('gas structure');
 style.add(params, 'thermal').name('gas heat (G)').listen();
 style.add(params, 'diagnostics').name('physics readout');
@@ -653,6 +658,7 @@ const loop = () => {
     starlight: params.thermal ? 0 : params.starlight,
     structured: params.structured,
     dust: params.dust && !params.thermal,
+    dustAmount: params.dustAmount,
     thermal: params.thermal,
   });
   device.queue.submit([encoder.finish()]);
