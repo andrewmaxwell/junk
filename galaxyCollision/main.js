@@ -283,6 +283,7 @@ const restart = async ({view} = {}) => {
   });
   // each star's share of the light, before its first frame
   shown = count;
+  revealedAt = 0;
   // each galaxy's bulge comes first in its particles
   sim.setParticles(
     pos,
@@ -307,6 +308,7 @@ const restart = async ({view} = {}) => {
     if (run === sim.pos) reference = snapshot;
   });
   settling = false;
+  renderer.resetExposure();
   time = 0;
   // start at this scene's pace, not eased from the last one's
   paceNow = paceFor();
@@ -607,18 +609,21 @@ const measure = (now) => {
 };
 
 let last = performance.now();
-// when the first scene's galaxies started to fade in
+// when the current scene started to fade in
 let revealedAt = 0;
 const loop = () => {
   const now = performance.now();
   const interval = now - last;
   const seconds = Math.min(0.1, interval / 1000);
   last = now;
-  cam.update(seconds);
-  trackCores(now);
+  // Meter the settled scene at its fitted camera position before advancing.
+  if (!revealedAt && sim.pos && !settling && renderer.exposed(params.thermal))
+    revealedAt = now;
+  const playing = revealedAt && !params.paused && sim.pos && !settling;
+  cam.update(playing ? seconds : 0);
   const encoder = device.createCommandEncoder();
-  // nothing to move until the first stars arrive from the workers
-  if (!params.paused && sim.pos && !settling) {
+  if (playing) {
+    trackCores(now);
     owed += ((params.speed * pace(seconds)) / MYR_PER_TIME) * seconds;
     const steps = plan(now, interval, Math.ceil(owed / DT - 1e-6));
     if (steps) {
@@ -629,9 +634,6 @@ const loop = () => {
     }
     owed = Math.min(owed, DT);
   }
-  // The galaxies fade in once auto exposure has measured them.
-  if (!revealedAt && sim.pos && !settling && renderer.exposed())
-    revealedAt = now;
   const reveal = revealedAt ? Math.min(1, (now - revealedAt) / 700) ** 2 : 0;
   renderer.draw(encoder, sim, {
     viewProj: cam.viewProj(canvas.width / canvas.height),
@@ -684,6 +686,7 @@ window.galaxyCollision = {
     return sim;
   },
   device,
+  ready: () => !!revealedAt,
   time: () => time,
   budget: () => budget,
 };

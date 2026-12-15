@@ -14,9 +14,9 @@ const browser = await chromium.launch({
 const page = await browser.newPage({viewport: {width: 800, height: 600}});
 page.on('pageerror', (e) => console.log('page error:', e.message));
 await page.goto(
-  `http://localhost:${server.address().port}/galaxyCollision/?dt=${process.env.DT ?? 0.16}&grid=${process.env.GRID ?? ''}#antennae`,
+  `http://localhost:${server.address().port}/galaxyCollision/?dt=${process.env.DT ?? 0.08}&grid=${process.env.GRID ?? ''}#antennae`,
 );
-await page.waitForFunction(() => window.galaxyCollision?.sim.pos);
+await page.waitForFunction(() => window.galaxyCollision?.ready());
 
 // helpers inside the page: lay out galaxies' particles as main.js does, and
 // step the simulation with the app's own loop paused
@@ -24,6 +24,8 @@ await page.evaluate(async () => {
   const G = await import('./galaxies.js');
   const app = window.galaxyCollision;
   app.params.paused = true;
+  // The test scenes have their own particle layouts.
+  app.sim.starRanges = undefined;
   const DT = Number(new URLSearchParams(location.search).get('dt'));
   let t = 0;
   window.check = {
@@ -711,14 +713,22 @@ if (want(10)) {
       size: 512,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
-    async function render(starlight, bloom, brightness = 1, time = 0, pan = 0) {
+    async function render(
+      starlight,
+      bloom,
+      brightness = 1,
+      time = 0,
+      pan = 0,
+      thermal = false,
+    ) {
       const enc = device.createCommandEncoder();
       renderer.draw(enc, sim, {
         viewProj: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, pan, 0, 0, 1],
         brightness,
         refDist: 1,
         time,
-        photographic: true,
+        thermal,
+        photographic: !thermal,
         synthesis: false,
         soft: 0.006,
         exposure: 1,
@@ -769,10 +779,24 @@ if (want(10)) {
     await frame(2, 0, 1, 0, dx);
     result.panning = await frame(2.16, 0, 0.85, 0);
     result.jump = await frame(4, 0, 0.85, 0);
+    // No clouds in this scene. Even an empty heat map must finish loading.
+    renderer.resetExposure();
+    await render(0, 0, 1, 0, 0, true);
+    await renderer.submitted();
+    result.gasReady = renderer.exposed(true) && !renderer.exposed(false);
+    await render(0, 0);
+    const pending = renderer.submitted();
+    renderer.resetExposure();
+    await pending;
+    result.reset = !renderer.exposed(true) && !renderer.exposed(false);
     for (const b of [line, target, sim.pos, sim.vel, sim.acc, sim.colors])
       b.destroy();
     return result;
   });
+  expect(
+    r.gasReady && r.reset,
+    'gas-first startup and scene reset during exposure readback',
+  );
   expect(
     r.field[0] < r.point[0] && r.field[1] > r.point[1],
     'unresolved starlight spreads away from the center',
@@ -801,6 +825,40 @@ if (want(10)) {
     r.hdr[0] > 0x3c00 && r.hdr[0] < 0x7c00,
     'extended highlights exceed white and stay finite',
   );
+}
+
+// 11. Check the half-step velocity against the measured acceleration
+// when the frame scheduler changes the step length in either direction.
+if (want(11)) {
+  const error = await page.evaluate(async () => {
+    const {sim, device} = window.galaxyCollision;
+    sim.setParticles(
+      new Float32Array([0, 0, 0, 1, 2, 0, 0, 1]),
+      new Float32Array(8),
+      new Uint32Array(2).fill(0xff000000),
+      new Float32Array([1, 0]),
+      [[0, 1]],
+    );
+    let oldDt = 0,
+      time = 0,
+      v = 0,
+      x = 2,
+      worst = 0;
+    for (const dt of [0.08, 0.02, 0.05, 0.08]) {
+      const a = (await sim.read('acc'))[4];
+      v += (a * (oldDt + dt)) / 2;
+      x += v * dt;
+      const encoder = device.createCommandEncoder();
+      sim.step(encoder, {steps: 1, dt, time});
+      device.queue.submit([encoder.finish()]);
+      const actual = (await sim.read('pos'))[4];
+      worst = Math.max(worst, Math.abs(actual - x));
+      oldDt = dt;
+      time += dt;
+    }
+    return v < -0.01 ? worst : Infinity;
+  });
+  expect(error < 1e-6, `variable-step leapfrog position error ${error}`);
 }
 
 await browser.close();

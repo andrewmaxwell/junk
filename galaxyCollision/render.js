@@ -1184,10 +1184,11 @@ export const makeRenderer = (device, context, format) => {
     blackGoal: 0,
     blackMeasured: 0,
     initialized: false,
+    sampled: false,
     last: 0,
   });
-  const starsExposure = makeExposure();
-  const gasExposure = makeExposure();
+  let starsExposure = makeExposure();
+  let gasExposure = makeExposure();
   let exposure = starsExposure;
   // Both modes share one GPU readback buffer.
   let reading = false;
@@ -1201,6 +1202,9 @@ export const makeRenderer = (device, context, format) => {
       const counts = new Uint32Array(histogramRead.getMappedRange().slice(0));
       histogramRead.unmap();
       const total = counts.reduce((a, b) => a + b, 0);
+      // An empty gas view or a tiny canvas may never reach 50 samples.
+      // Allow reveal with the default exposure, but keep trying to meter.
+      target.sampled = true;
       if (total < 50) return;
       // the black point: the luminance 70% of the screen is darker than, so
       // a screen-filling haze fades to black, but a scene with at least 70%
@@ -1801,10 +1805,17 @@ export const makeRenderer = (device, context, format) => {
 
   // call after submitting the frame that draw() encoded
   const submitted = () => {
-    if (measuring) readHistogram(exposure, sampled);
+    if (measuring) return readHistogram(exposure, sampled);
   };
 
-  // whether auto exposure has read the starlight yet
-  const exposed = () => starsExposure.initialized;
-  return {resize, draw, submitted, exposed};
+  const exposed = (thermal = false) =>
+    !!(thermal ? gasExposure : starsExposure).sampled;
+  // A pending GPU readback still targets its old object and cannot
+  // accidentally reveal a replacement scene.
+  const resetExposure = () => {
+    starsExposure = makeExposure();
+    gasExposure = makeExposure();
+    previous = null;
+  };
+  return {resize, draw, submitted, exposed, resetExposure};
 };
