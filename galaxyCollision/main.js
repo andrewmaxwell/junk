@@ -136,7 +136,7 @@ const params = {
   // gas dims and reddens the light behind it
   dust: true,
   // dust per gas mass, in units of the Milky Way's
-  dustAmount: 1,
+  dustAmount: 3,
   structured: true,
   thermal: false,
   diagnostics: false,
