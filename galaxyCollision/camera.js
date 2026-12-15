@@ -27,7 +27,7 @@ const multiply = (a, b) => {
 };
 
 export const makeCamera = (canvas) => {
-  const cam = {yaw: 0.5, pitch: 0.6, dist: 45, spin: 0};
+  const cam = {yaw: 0.5, pitch: 0.6, dist: 45, spin: 0.1};
   const pointers = new Map();
   let spread = 0;
   const pinch = () => {

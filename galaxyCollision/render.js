@@ -20,14 +20,20 @@ optical depth of 1 (visible light) per 22 suns of gas per square parsec
 light is dimmed 1.3 times as much as green, red 0.75 times (Cardelli et al.
 1989), so dusty light turns brown.
 
-Far behind everything is a fixed sky of faint foreground stars, at infinity, so
-they turn with the view but never move or get closer.
+Far behind everything is a fixed sky at infinity, so it turns with the view
+but never moves or gets closer: faint foreground stars, a band of fainter ones
+like our own galaxy's plane, and small distant galaxies.
 */
 
 import {kernelCode, makeReconstruction} from './reconstruction.js';
 import {BOX} from './sim.js';
 import {AGES, METALS, MAX_AGE, populationTable} from './populations.js';
 import {KIND, MYR_PER_TIME, TRACER_MASS} from './galaxies.js';
+
+// the top byte of a distant galaxy's color in the sky, and of a patch of
+// the band's glow (stars have 255)
+const SKY_GALAXY = 254;
+const SKY_HAZE = 253;
 
 // optical depth per unit of gas surface density (2×10¹¹ suns per (3 kpc)²)
 const DUST = 1000;
@@ -637,6 +643,8 @@ struct Sky {
   @location(0) offset: vec2f,
   @location(1) color: vec3f,
   @location(2) strength: f32,
+  // distant galaxies: bulge share, or 0 for a star
+  @location(3) @interpolate(flat) galaxy: f32,
 }
 @vertex
 fn vsSky(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Sky {
@@ -645,6 +653,32 @@ fn vsSky(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Sky 
   let clip = view.viewProj * vec4f(pos[i].xyz,0);
   if (clip.w < 0.05) { return out; }
   let flux = -pos[i].w;
+  let packed = colors[i];
+  if (packed >> 24u == ${SKY_HAZE}u) {
+    // a soft patch, its size an angle, so it turns with the sky
+    let h = vec4f(unpack4x8unorm(packed ^ (i * 2654435769u)));
+    let radius = (0.04 + 0.08 * h.x) * 0.5 * view.focal.y * view.pixels.y;
+    let q = CORNERS[v];
+    out.position = vec4f(clip.xy + 2.0*q*radius*clip.w/view.pixels,0,clip.w);
+    out.offset = q;
+    out.galaxy = -1.0;
+    out.color = mix(vec3f(0.8,0.85,1.0),vec3f(1.0,0.86,0.7),h.y) * flux;
+    return out;
+  }
+  if (packed >> 24u == ${SKY_GALAXY}u) {
+    // radius in pixels, axis ratio, angle and bulge from the low bits
+    let h = vec4f(unpack4x8unorm(packed ^ (i * 2654435769u)));
+    let radius = 5.0 + 14.0 * h.x * h.x;
+    let shape = vec2f(radius, radius * (0.2 + 0.8 * h.y));
+    let a = 6.2832 * h.z;
+    let q = CORNERS[v];
+    let d = mat2x2f(cos(a), sin(a), -sin(a), cos(a)) * (q * shape);
+    out.position = vec4f(clip.xy + 2.0*d*clip.w/view.pixels,0,clip.w);
+    out.offset = q;
+    out.galaxy = 0.1 + 0.6 * h.w;
+    out.color = mix(vec3f(0.75,0.85,1.0),vec3f(1.0,0.82,0.6),h.w) * flux;
+    return out;
+  }
   let bright = smoothstep(0.056,0.064,flux)*view.photographic;
   let d = CORNERS[v]*(2.0+20.0*bright);
   out.position = vec4f(clip.xy + 2.0*d*clip.w/view.pixels,0,clip.w);
@@ -655,12 +689,32 @@ fn vsSky(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Sky 
 }
 @fragment
 fn fsSky(in: Sky) -> @location(0) vec4f {
+  if (in.galaxy < 0.0) {
+    let r2 = dot(in.offset,in.offset);
+    let light = in.color*exp(-3.0*r2)*max(0.0,1.0-r2);
+    // Patches overlap, so add them as light, not gamma-encoded values,
+    // which would sum to gray. 16 is the encoding's slope at the band's
+    // typical brightness, about 0.006 of white.
+    return vec4f(light*select(16.0,1.0,EXTENDED),0);
+  }
+  if (in.galaxy > 0.0) {
+    let r2 = dot(in.offset,in.offset);
+    if (r2 >= 1.0) { discard; }
+    let r = sqrt(r2);
+    let disk = exp(-4.0*r) * (1.0-r2);
+    let bulge = exp(-40.0*r2);
+    let light = in.color*mix(disk,3.0*bulge,in.galaxy);
+    return vec4f(select(pow(light,vec3f(1.0/2.2)),light,EXTENDED),0);
+  }
   let d = abs(in.offset);
   let r2 = dot(d,d);
   let axis = min(d.x,d.y);
   let spikes = 0.09*exp(-2.0*axis*axis - 0.16*sqrt(r2));
   let core = exp(-r2/(0.55+1.1*in.strength));
-  let light = in.color*(core+in.strength*(spikes+0.18/(1.0+r2)));
+  // fades out before the edge of its square
+  let size = 2.0 + 20.0*in.strength;
+  let edge = 1.0 - smoothstep(0.55*size, size, max(d.x,d.y));
+  let light = in.color*(core+in.strength*(spikes+0.18/(1.0+r2))*edge);
   return vec4f(select(pow(light,vec3f(1.0/2.2)),light,EXTENDED),0);
 }
 `;
@@ -731,7 +785,8 @@ struct Tone {
   // subtracted from every pixel's luminance, like a photo's sky background
   black: f32,
   starlight: f32,
-  _pad: f32,
+  // galaxy light fades in from black at the start (sky stars don't)
+  reveal: f32,
   saturation: f32,
   photographic: f32,
   persistence: f32,
@@ -846,6 +901,10 @@ fn srgb(linear: vec3f) -> vec3f {
 
 @fragment
 fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  return vec4f(tone.reveal * toneMap(p).rgb, 1);
+}
+
+fn toneMap(p: vec4f) -> vec4f {
   let uv = p.xy / (2.0 * vec2f(textureDimensions(glow)));
   // a small tent filter turns one-pixel stars into soft dots
   let at = vec2i(p.xy);
@@ -1192,20 +1251,82 @@ export const makeRenderer = (device, context, format) => {
   let stellarInput, gasInput;
 
   // the sky: random directions, faint, in star colors from red to blue-white
-  const SKY_STARS = 5000;
+  /*
+  The sky, the same on every visit (its own seed): field stars in random
+  directions, a band of fainter ones along a tilted great circle, clumped
+  like the Milky Way's star clouds, and small distant galaxies, enough
+  landmarks that the view's turning shows.
+  */
+  const FIELD_STARS = 14000;
+  const BAND_STARS = 30000;
+  const SKY_GALAXIES = 500;
+  const BAND_HAZE = 4000;
+  const SKY_STARS = FIELD_STARS + BAND_STARS + SKY_GALAXIES + BAND_HAZE;
   const skyPos = new Float32Array(SKY_STARS * 4);
   const skyColors = new Uint32Array(SKY_STARS);
+  let skySeed = 7;
+  const rand = () => {
+    skySeed = (Math.imul(skySeed, 1664525) + 1013904223) >>> 0;
+    return skySeed / 2 ** 32;
+  };
+  const gauss = () =>
+    Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+  // the band's plane, tilted across the starting views
+  const tilt = 1.35;
+  const toSky = (lon, lat) => {
+    const [x, y, z] = [
+      Math.cos(lat) * Math.cos(lon),
+      Math.cos(lat) * Math.sin(lon),
+      Math.sin(lat),
+    ];
+    return [
+      x,
+      y * Math.cos(tilt) - z * Math.sin(tilt),
+      y * Math.sin(tilt) + z * Math.cos(tilt),
+    ];
+  };
+  const starColor = (t) =>
+    (255 | ((191 + 64 * t) << 8) | ((128 + 127 * t) << 16) | (255 << 24)) >>> 0;
+  // where the band's star clouds are, and how wide
+  const clouds = Array.from({length: 9}, () => [
+    2 * Math.PI * rand(),
+    0.15 + 0.35 * rand(),
+  ]);
   for (let i = 0; i < SKY_STARS; i++) {
-    const z = 2 * Math.random() - 1;
-    const a = 2 * Math.PI * Math.random();
-    const r = Math.sqrt(1 - z * z);
-    // mostly very faint, a few brighter
-    const light = 0.004 + 0.06 * Math.random() ** 6;
-    skyPos.set([r * Math.cos(a), r * Math.sin(a), z, -light], i * 4);
-    const t = Math.random();
-    const [cr, cg, cb] = [1, 0.75 + 0.25 * t, 0.5 + 0.5 * t];
-    skyColors[i] =
-      ((cr * 255) | ((cg * 255) << 8) | ((cb * 255) << 16) | (255 << 24)) >>> 0;
+    let dir, light, color;
+    if (i < FIELD_STARS) {
+      dir = toSky(2 * Math.PI * rand(), Math.asin(2 * rand() - 1));
+      // mostly very faint, a few brighter
+      light = 0.006 + 0.054 * rand() ** 6;
+      color = starColor(rand());
+    } else if (i < FIELD_STARS + BAND_STARS) {
+      // half in clouds, half spread along the whole band
+      const [center, width] = clouds[Math.floor(rand() * clouds.length)];
+      const lon =
+        rand() < 0.5 ? center + width * gauss() : 2 * Math.PI * rand();
+      dir = toSky(lon, 0.09 * gauss());
+      light = 0.005 + 0.016 * rand() ** 3;
+      color = starColor(0.3 + 0.7 * rand());
+    } else if (i >= FIELD_STARS + BAND_STARS + SKY_GALAXIES) {
+      // glow along the band, thickest in its star clouds
+      const [center, width] = clouds[Math.floor(rand() * clouds.length)];
+      const lon =
+        rand() < 0.7 ? center + width * gauss() : 2 * Math.PI * rand();
+      dir = toSky(lon, 0.06 * gauss());
+      light = 0.0003 + 0.0004 * rand();
+      color = (Math.floor(rand() * 2 ** 24) | (SKY_HAZE << 24)) >>> 0;
+    } else {
+      // away from the band, where real galaxies are seen
+      let lat;
+      do lat = Math.asin(2 * rand() - 1);
+      while (Math.abs(lat) < 0.25);
+      dir = toSky(2 * Math.PI * rand(), lat);
+      // peak brightness of its middle
+      light = 0.05 + 0.15 * rand() ** 2;
+      color = (Math.floor(rand() * 2 ** 24) | (SKY_GALAXY << 24)) >>> 0;
+    }
+    skyPos.set([...dir, -light], i * 4);
+    skyColors[i] = color;
   }
   const storageBuffer = (data) => {
     const buf = device.createBuffer({
@@ -1555,7 +1676,7 @@ export const makeRenderer = (device, context, format) => {
         measuring ? 1 : 0,
         exposure.black,
         v.starlight,
-        0,
+        v.reveal ?? 1,
         v.saturation,
         Number(v.photographic),
         persistence,
@@ -1683,5 +1804,7 @@ export const makeRenderer = (device, context, format) => {
     if (measuring) readHistogram(exposure, sampled);
   };
 
-  return {resize, draw, submitted};
+  // whether auto exposure has read the starlight yet
+  const exposed = () => starsExposure.initialized;
+  return {resize, draw, submitted, exposed};
 };

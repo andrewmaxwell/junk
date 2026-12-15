@@ -82,11 +82,14 @@ const cam = makeCamera(canvas);
 const captionLabel = document.querySelector('#caption');
 const hint = document.querySelector('#hint');
 
-// how far the galaxies start apart (48 kpc), and the time step (0.88 Myr):
-// halving it changed nothing checkPhysics.mjs measures, doubling it moved
-// the Antennae's merger from 860 to 1175 Myr
+// how far the galaxies start apart (48 kpc), and the longest time step
+// (0.44 Myr). Each frame takes steps of equal length that cover the time
+// it owes, so motion stays smooth in slow motion. checkPhysics.mjs measured
+// the same results at 0.08 and 0.16; 0.32 moved the Antennae's merger from
+// 860 to 1175 Myr. The cap also sets the top speed on a slow GPU: one step a
+// frame at 60 fps is 26 Myr/s.
 const START_DIST = 16;
-const DT = 0.16;
+const DT = 0.08;
 // steps a frame may take at most: the budget adapts to the GPU (see loop)
 const MAX_STEPS = 32;
 
@@ -118,7 +121,7 @@ const params = {
       ? 256
       : 128,
   // millions of years of galaxy time per second of ours
-  speed: 80,
+  speed: 40,
   paused: false,
   ...Object.fromEntries(encounterKeys.map((k) => [k, presets.antennae[k]])),
   // on top of auto exposure
@@ -278,6 +281,8 @@ const restart = async ({view} = {}) => {
     colors.set(m.colors, starts[i]);
     mass.set(m.mass, starts[i]);
   });
+  // each star's share of the light, before its first frame
+  shown = count;
   // each galaxy's bulge comes first in its particles
   sim.setParticles(
     pos,
@@ -302,7 +307,6 @@ const restart = async ({view} = {}) => {
     if (run === sim.pos) reference = snapshot;
   });
   settling = false;
-  shown = count;
   time = 0;
   // start at this scene's pace, not eased from the last one's
   paceNow = paceFor();
@@ -603,6 +607,8 @@ const measure = (now) => {
 };
 
 let last = performance.now();
+// when the first scene's galaxies started to fade in
+let revealedAt = 0;
 const loop = () => {
   const now = performance.now();
   const interval = now - last;
@@ -614,19 +620,26 @@ const loop = () => {
   // nothing to move until the first stars arrive from the workers
   if (!params.paused && sim.pos && !settling) {
     owed += ((params.speed * pace(seconds)) / MYR_PER_TIME) * seconds;
-    const steps = plan(now, interval, Math.floor(owed / DT));
-    owed = Math.min(owed - steps * DT, DT);
+    const steps = plan(now, interval, Math.ceil(owed / DT - 1e-6));
     if (steps) {
-      sim.step(encoder, {steps, dt: DT, time});
-      time += steps * DT;
+      const dt = Math.min(DT, owed / steps);
+      sim.step(encoder, {steps, dt, time});
+      time += steps * dt;
+      owed -= steps * dt;
     }
+    owed = Math.min(owed, DT);
   }
+  // The galaxies fade in once auto exposure has measured them.
+  if (!revealedAt && sim.pos && !settling && renderer.exposed())
+    revealedAt = now;
+  const reveal = revealedAt ? Math.min(1, (now - revealedAt) / 700) ** 2 : 0;
   renderer.draw(encoder, sim, {
     viewProj: cam.viewProj(canvas.width / canvas.height),
     // each star's light, so the total is the same whatever the number of
     // stars, and the same per patch of screen whatever its pixel density
     brightness: (15000 * devicePixelRatio ** 2) / shown,
     exposure: params.brightness,
+    reveal,
     synthesis: params.synthesis,
     photographic: params.photographic && !params.thermal,
     saturation: params.thermal ? 1 : params.saturation,
@@ -654,7 +667,9 @@ const loop = () => {
           : paceNow > 1.7
             ? ' · fast forward'
             : '';
-  timeLabel.textContent = `${Math.round(time * MYR_PER_TIME).toLocaleString()} million years${mode}`;
+  timeLabel.textContent = revealedAt
+    ? `${Math.round(time * MYR_PER_TIME).toLocaleString()} million years${mode}`
+    : `Making ${(params.stars / 1e6).toLocaleString()} million stars…`;
   requestAnimationFrame(loop);
 };
 

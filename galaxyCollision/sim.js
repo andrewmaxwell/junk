@@ -869,7 +869,14 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
     const pass = encoder.beginComputePass();
     for (let s = 0; s < steps; s++) {
       const buf = (stepParams[s] ??= uniform(32));
-      writeParams(buf, dt, fresh ? 0.5 : 1, time + (s + 1) * dt);
+      // Velocities sit half a step behind, so a change of step length
+      // kicks by the mean of the old and new steps.
+      const kick = fresh
+        ? 0.5
+        : dt > 0 && lastDt > 0
+          ? (lastDt + dt) / (2 * dt)
+          : 1;
+      writeParams(buf, dt, kick, time + (s + 1) * dt);
       step(pass, s);
       // Light up immediately at the end of the conversion step. The next
       // kick then sees the same stars however steps are grouped into frames.
