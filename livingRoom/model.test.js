@@ -17,10 +17,14 @@ test('the baseline uses measured tweeters and enforces the stated walkway minimu
       );
     }
   }
-  assert.equal(room.walkwayMinimum, 30);
-  assert.equal(baseline.wk.width, room.walkwayMinimum);
-  assert.equal(baseline.hard, 0);
-  const stricter = HT.evaluate({...room, walkwayMinimum: 31}, baseline.L);
+  // the measured path is 30 in. wide; with walkways weighted, a 31 in. minimum fails it
+  const walking = {...room, weights: {...room.weights, space: 15}};
+  assert.equal(baseline.wk.width, 30);
+  assert.equal(
+    HT.evaluate({...walking, walkwayMinimum: 30}, baseline.L).hard,
+    0,
+  );
+  const stricter = HT.evaluate({...walking, walkwayMinimum: 31}, baseline.L);
   assert.equal(stricter.hard, 1);
   assert.ok(
     stricter.issues.some((issue) => issue.msg.includes('31 in. minimum')),
@@ -34,14 +38,62 @@ test('an off-center listener facing the picture sees a centered speaker straight
   assert.equal(HT.speakerAngles(L, ear).C.az, 0);
 });
 
+test('sitting in line with the screen beats turning to face it', () => {
+  const L = HT.current(room).L;
+  const centered = HT.evaluate(room, L).seatScores.find(
+    (s) => s.seat === 'Your seat',
+  );
+  const p = {
+    ...L.p,
+    seatAt: (L.p.seatAt ?? room.listener.mlpFromCouchLeft) - 20,
+  };
+  const L2 = HT.build(room, room.displays[0], p);
+  const off = HT.evaluate(room, L2).seatScores.find(
+    (s) => s.seat === 'Your seat',
+  );
+  assert.ok(
+    Math.abs(L2.seats[L2.mlp].x - L2.screen.cx) >
+      Math.abs(L.seats[L.mlp].x - L.screen.cx),
+  );
+  assert.ok(off.sound < centered.sound);
+});
+
 test('optimized sub positions reproduce the winning acoustic and walkway metrics', async () => {
   const r = await HT.optimize(room, room.displays[1], {n: 12, refine: 8});
   assert.equal(r.L.subs.length, 2);
   assert.deepEqual(r.L.subs, r.subs);
-  const bass = HT.bassMetrics(room, r.L.seatsR, r.L.mlp, r.L.subs, 5);
+  const bass = HT.bassMetrics(room, r.L.seatsR, r.L.mlp, r.L.subs, room.bass.q);
   assert.equal(r.bass.flat, bass.flat);
   assert.equal(r.bass.seatStd, bass.seatStd);
   assert.equal(HT.walkway(room, r.L, r.L.subRects).width, r.wk.width);
+});
+
+test('the bass model matches the measured sub responses at your seat', () => {
+  const calib = readJSON('calib_summary.json'),
+    mic = room.calibration.trilateratedMLP,
+    spots = [-6, 6].flatMap((dx) =>
+      [-6, 6].map((dy) => ({x: mic.x + dx, y: mic.y + dy, z: mic.z})),
+    ),
+    freqs = Array.from({length: 22}, (_, i) => 20 * 2 ** (i / 12)); // 20 to 70 Hz and up, the model's grid below 100 Hz
+  room.subs.current.forEach((sub, k) => {
+    const m = HT.bassMetrics(room, spots, 0, [sub], room.bass.q),
+      pred = freqs.map(
+        (_, i) =>
+          10 * Math.log10(m.db.reduce((a, r) => a + 10 ** (r[i] / 10), 0) / 4),
+      ),
+      meas = freqs.map((f) => {
+        const j = calib.freqs.findIndex((g, n) => calib.freqs[n + 1] > f),
+          t = (f - calib.freqs[j]) / (calib.freqs[j + 1] - calib.freqs[j]),
+          mag = calib.mag['SW' + (k + 1)];
+        return mag[j] * (1 - t) + mag[j + 1] * t;
+      }),
+      off = meas.reduce((a, v, i) => a + v - pred[i], 0) / freqs.length,
+      rms = Math.sqrt(
+        meas.reduce((a, v, i) => a + (v - pred[i] - off) ** 2, 0) /
+          freqs.length,
+      );
+    assert.ok(rms < 5, 'SW' + (k + 1) + ' is off by ' + rms.toFixed(1) + ' dB');
+  });
 });
 
 test('speaker locks preserve physical positions and aim when the screen frame changes', () => {
@@ -65,6 +117,26 @@ test('speaker locks preserve physical positions and aim when the screen frame ch
     world.forEach((v, axis) =>
       assert.ok(Math.abs(v - baseline.L.aim[key][axis]) < 1e-9),
     );
+  }
+});
+
+test('equilateral fronts and the R2 shelf hold in every searched layout', () => {
+  const results = readJSON('results.json'),
+    d = room.displays.find((x) => x.id === 'aeth120');
+  assert.ok(room.equilateralFronts && d.centerOnShelf);
+  const {spk, seats, mlp} = results.scenarios.aeth120.layout,
+    you = seats[mlp],
+    span = Math.hypot(spk.FR.x - spk.FL.x, spk.FR.y - spk.FL.y);
+  for (const k of ['FL', 'FR'])
+    assert.ok(
+      Math.abs(Math.hypot(spk[k].x - you.x, spk[k].y - you.y) - span) < 2,
+    );
+  assert.equal(spk.C.mount, 'open shelf in the console');
+  const {panels} = results.scenarios.aeth120.layout;
+  for (const pn of room.panels.current.filter((q) => q.behind)) {
+    const placed = panels.find((q) => q.id === pn.id);
+    assert.equal(placed.wall, 'A');
+    assert.ok(Math.abs(placed.c - spk[pn.behind].x) < pn.w / 2);
   }
 });
 
@@ -152,10 +224,30 @@ test('category weights in room.json change the total', () => {
 
 test('with walkways weighted 0, a narrow doorway path is not a failed requirement', () => {
   const baseline = HT.current(room);
-  const stricter = {...room, walkwayMinimum: 31};
+  const stricter = {
+    ...room,
+    walkwayMinimum: 31,
+    weights: {...room.weights, space: 15},
+  };
   assert.equal(HT.evaluate(stricter, baseline.L).hard, 1);
   const noWalkways = {...stricter, weights: {...room.weights, space: 0}};
   const r = HT.evaluate(noWalkways, baseline.L);
   assert.equal(r.hard, 0);
   assert.ok(!r.issues.some((issue) => issue.msg.includes('minimum')));
+});
+
+test('a symmetric front centers the screen and speakers and mirrors a matching pair of panels', () => {
+  const R = {...room, symmetricFront: true};
+  const d = R.displays.find((x) => x.id === 'aeth120');
+  const saved = readJSON('results.json').layouts.aeth120.A;
+  const r = HT.rescore(R, d, {...saved, p: {...saved.p, cx: 40}});
+  const mid = room.room.w / 2,
+    {screen, spk, panels} = r.layout;
+  assert.ok(Math.abs(screen.cx - mid) < 1e-9);
+  assert.ok(Math.abs(spk.C.x - mid) < 1e-9);
+  assert.ok(Math.abs(spk.FL.x + spk.FR.x - 2 * mid) < 1e-9);
+  const front = panels.filter((p) => p.wall === 'A');
+  assert.equal(front.length, 2);
+  assert.ok(Math.abs(front[0].c + front[1].c - 2 * mid) < 1e-9);
+  assert.equal(front[0].zc, front[1].zc);
 });

@@ -35,55 +35,7 @@ const screenSize = (diag) => {
   return {w: 16 * k, h: 9 * k};
 };
 const op = (R, id) => R.openings.find((o) => o.id === id);
-function distPoly(x, y, P) {
-  let inside = true;
-  for (let i = 0; i < P.length; i++) {
-    const a = P[i],
-      b = P[(i + 1) % P.length];
-    if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) {
-      inside = false;
-      break;
-    }
-  }
-  if (inside) return 0;
-  let m = 1e9;
-  for (let i = 0; i < P.length; i++) {
-    const a = P[i],
-      b = P[(i + 1) % P.length],
-      d = distSeg(x, y, [a[0], a[1], b[0], b[1]]);
-    if (d < m) m = d;
-  }
-  return m;
-}
-const distObs = (x, y, o) =>
-  o.poly ? distPoly(x, y, o.poly) : distRect(x, y, o);
-const insideObs = (x, y, o) =>
-  o.poly
-    ? distPoly(x, y, o.poly) === 0
-    : x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1;
-// rotate a rect obstacle about a pivot (local frame); keeps a polygon and the box it came from
-function rotObs(o, px, py, a) {
-  const c = Math.cos(a),
-    s = Math.sin(a),
-    rp = (x, y) => [
-      px + (x - px) * c - (y - py) * s,
-      py + (x - px) * s + (y - py) * c,
-    ];
-  const P = [
-      [o.x0, o.y0],
-      [o.x1, o.y0],
-      [o.x1, o.y1],
-      [o.x0, o.y1],
-    ].map((q) => rp(q[0], q[1])),
-    ctr = rp((o.x0 + o.x1) / 2, (o.y0 + o.y1) / 2);
-  o.rot = {cx: ctr[0], cy: ctr[1], w: o.x1 - o.x0, d: o.y1 - o.y0, yaw: a};
-  o.poly = P;
-  o.x0 = Math.min(...P.map((q) => q[0]));
-  o.x1 = Math.max(...P.map((q) => q[0]));
-  o.y0 = Math.min(...P.map((q) => q[1]));
-  o.y1 = Math.max(...P.map((q) => q[1]));
-  return o;
-}
+const insideObs = (x, y, o) => x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1;
 
 // ---------- Frames: the theater is laid out in a local frame (screen at local y = 0, viewer facing -y, x to the viewer's right),
 // placed in the real room by a rotation. orient: wall the screen is on (A, B, C, D) or 'BC' for across the B/C corner.
@@ -158,15 +110,7 @@ const pR = (F, P) => {
   const q = toR(F, P.x, P.y);
   return Object.assign({}, P, {x: q[0], y: q[1]});
 };
-const polyR = (F, r) =>
-  (
-    r.poly || [
-      [r.x0, r.y0],
-      [r.x1, r.y0],
-      [r.x1, r.y1],
-      [r.x0, r.y1],
-    ]
-  ).map((c) => toR(F, c[0], c[1]));
+const polyR = (F, r) => rectPoly(r).map((c) => toR(F, c[0], c[1]));
 const rectPoly = (r) => [
   [r.x0, r.y0],
   [r.x1, r.y0],
@@ -282,7 +226,7 @@ function angles(E, P) {
 // Your seat: inches from the couch's left end (chaise on the right). The optimizer may move it within listener.mainSeatRange.
 const seatAt = (R, p) =>
   p.seatAt ?? R.listener.mlpFromCouchLeft ?? couchWidth(R) / 2;
-function couchGeom(R, x, backY, side, yaw = 0, mainAt = couchWidth(R) / 2) {
+function couchGeom(R, x, backY, side, mainAt = couchWidth(R) / 2) {
   const c = R.couch,
     mw = c.main.w,
     md = c.main.d,
@@ -323,34 +267,6 @@ function couchGeom(R, x, backY, side, yaw = 0, mainAt = couchWidth(R) / 2) {
   seats.sort((a, b) => a.x - b.x);
   const ref = seats.indexOf(you),
     mid = [x + tot / 2, earY];
-  if (yaw) {
-    const px = x + tot / 2,
-      py = backY,
-      a = yaw * D2R,
-      c = Math.cos(a),
-      s = Math.sin(a),
-      rp = (u, v) => [
-        px + (u - px) * c - (v - py) * s,
-        py + (u - px) * s + (v - py) * c,
-      ];
-    [mid[0], mid[1]] = rp(mid[0], mid[1]);
-    for (const e of seats) {
-      [e.x, e.y] = rp(e.x, e.y);
-      e.front = rp(e.front[0], e.front[1]);
-    }
-    return {
-      rects,
-      seats,
-      ref,
-      mid,
-      mainX0,
-      chX0,
-      front: backY - md,
-      backY,
-      yaw,
-      pivot: [px, py],
-    };
-  }
   return {
     rects,
     seats,
@@ -360,7 +276,6 @@ function couchGeom(R, x, backY, side, yaw = 0, mainAt = couchWidth(R) / 2) {
     chX0,
     front: backY - md,
     backY,
-    yaw: 0,
   };
 }
 
@@ -374,7 +289,6 @@ function build(R, disp, p) {
     F = frameFor(R, p.orient || 'A', p.dg),
     W = F.wl,
     D = F.dl;
-  if (Math.abs(p.yaw || 0) < 1.5 && p.yaw) p = Object.assign({}, p, {yaw: 0});
   const L = {
     disp,
     p,
@@ -394,8 +308,25 @@ function build(R, disp, p) {
       hard: true,
       msg: 'A fixed ALR screen needs a flat wall, not a corner.',
     });
+  // symmetric front: the screen, center, fronts and front heights center on the wall (or on the corner, for BC)
+  if (R.symmetricFront && p.mount !== 'current') {
+    p = {...p, cx: F.orient === 'BC' ? toL(F, R.room.w, R.room.d)[0] : W / 2};
+    L.p = p;
+  }
+  // R2 fixed on the console's open shelf (a display can ask for it)
+  if (disp.centerOnShelf && p.mount !== 'current') {
+    p = {...p, shelfC: 1};
+    L.p = p;
+  }
+  // R5s spaced so they make an equilateral triangle with your seat (±30°), centered on the screen
+  if (R.equilateralFronts && p.mount !== 'current') {
+    const g = couchGeom(R, p.couchX, p.backY, p.side, seatAt(R, p)),
+      depth = g.seats[g.ref].y - p.lrY;
+    p = {...p, lrHalf: depth * Math.tan(Math.PI / 6)};
+    L.p = p;
+  }
   if (p.cxOff != null) {
-    const g = couchGeom(R, p.couchX, p.backY, p.side, p.yaw || 0, seatAt(R, p)),
+    const g = couchGeom(R, p.couchX, p.backY, p.side, seatAt(R, p)),
       m = g.seats[g.ref];
     p = Object.assign({}, p, {cx: m.x + p.cxOff});
     L.p = p;
@@ -541,7 +472,7 @@ function build(R, disp, p) {
     };
   }
   // couch, seats
-  const cg = couchGeom(R, p.couchX, p.backY, p.side, p.yaw || 0, seatAt(R, p));
+  const cg = couchGeom(R, p.couchX, p.backY, p.side, seatAt(R, p));
   L.couch = cg;
   L.obstacles.push(...cg.rects);
   L.seats = cg.seats;
@@ -560,24 +491,6 @@ function build(R, disp, p) {
     'Ottoman',
   );
   L.rug = {x: p.cx, y: (L.console.y1 + L.ottoman.y0) / 2, r: R.rug.dia / 2};
-  if (cg.yaw) {
-    L.couch.back = rotObs(
-      rect(
-        p.couchX,
-        p.backY - 9,
-        p.couchX + R.couch.main.w + R.couch.chaise.w,
-        p.backY,
-        R.couch.backH,
-        'back',
-        'Back',
-      ),
-      cg.pivot[0],
-      cg.pivot[1],
-      cg.yaw * D2R,
-    );
-    for (const o of cg.rects.concat([L.ottoman]))
-      rotObs(o, cg.pivot[0], cg.pivot[1], cg.yaw * D2R);
-  }
   L.obstacles.push(L.ottoman);
   // fronts
   for (const [k, sg] of [
@@ -798,22 +711,33 @@ function walkway(R, L, extra, cs = 1) {
   const obs = L.obstacles,
     ex = extra || [],
     wallGrid = wallClearance(R, nx, ny, cs, x0, y0);
-  const clr = new Float32Array(nx * ny);
+  const clr = new Float32Array(nx * ny),
+    [ox, oy] = F.O,
+    [rx, ry] = F.r,
+    [bx, by] = F.b;
+  // squared distance to a box, inlined: this loop runs for every cell of every layout tried
+  const near = (x, y, boxes, m2) => {
+    for (const r of boxes) {
+      const dx = Math.max(r.x0 - x, 0, x - r.x1),
+        dy = Math.max(r.y0 - y, 0, y - r.y1),
+        d2 = dx * dx + dy * dy;
+      if (d2 < m2) m2 = d2;
+    }
+    return m2;
+  };
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) {
       const x = x0 + i * cs,
         y = y0 + j * cs,
-        q = toL(F, x, y);
-      let m = wallGrid[j * nx + i];
-      for (const r of obs) {
-        const dd = distObs(q[0], q[1], r);
-        if (dd < m) m = dd;
-      }
-      for (const r of ex) {
-        const dd = distRect(x, y, r);
-        if (dd < m) m = dd;
-      }
-      clr[j * nx + i] = m;
+        w = wallGrid[j * nx + i];
+      let m2 = near(
+        (x - ox) * rx + (y - oy) * ry,
+        (x - ox) * bx + (y - oy) * by,
+        obs,
+        w * w,
+      );
+      m2 = near(x, y, ex, m2);
+      clr[j * nx + i] = Math.sqrt(m2);
     }
   const cell = (x, y) =>
     clamp(Math.round((y - y0) / cs), 0, ny - 1) * nx +
@@ -851,42 +775,80 @@ function walkway(R, L, extra, cs = 1) {
     };
     return {heap, push, pop};
   }
-  function widest(src) {
-    const best = new Float32Array(nx * ny).fill(-1),
-      par = new Int32Array(nx * ny).fill(-1);
-    const {heap, push, pop} = queue();
-
-    best[src] = clr[src];
-    push(src, clr[src]);
-    while (heap.length) {
-      const [v, c] = pop();
-      if (v < best[c]) continue;
-      const ci = c % nx,
+  // Widest route from each source cell to every cell. Cells are visited from most clearance to least and
+  // joined to the regions of already-visited neighbors (union-find); a cell's widest route from a source is the
+  // clearance at which its region first joins the source's region.
+  // Widest route from each of two source cells to every cell. Cells are visited from most clearance to least
+  // and joined to the regions of already-visited neighbors (union-find); a cell's widest route from a source is the
+  // clearance at which its region first joins the source's region.
+  function widestFrom(sources) {
+    const n = nx * ny,
+      // Non-negative float32 bit patterns sort like the numbers, so bits * 2^16 + index sorts exactly without a comparator.
+      bits = new Uint32Array(clr.buffer),
+      keys = Float64Array.from(bits, (v, k) => v * 65536 + k).sort(),
+      root = new Int32Array(n).fill(-1),
+      next = new Int32Array(n).fill(-1), // each region is a linked list of its cells
+      tail = new Int32Array(n),
+      size = new Int32Array(n),
+      has = new Uint8Array(n), // bit s: the region holds source s
+      best = sources.map(() => new Float32Array(n).fill(-1));
+    const find = (k) => {
+      while (root[k] !== k) k = root[k] = root[root[k]];
+      return k;
+    };
+    const fill = (from, out, v) => {
+      for (let k = from; k >= 0; k = next[k]) out[k] = v;
+    };
+    for (let o = n - 1; o >= 0; o--) {
+      const c = keys[o] % 65536,
+        v = clr[c],
+        ci = c % nx,
         cj = (c / nx) | 0;
+      root[c] = c;
+      tail[c] = c;
+      size[c] = 1;
+      for (let s = 0; s < sources.length; s++)
+        if (sources[s] === c) {
+          has[c] |= 1 << s;
+          best[s][c] = v;
+        }
       for (let dj = -1; dj <= 1; dj++)
         for (let di = -1; di <= 1; di++) {
-          if (!di && !dj) continue;
           const i = ci + di,
             j = cj + dj;
-          if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
-          const n = j * nx + i,
-            nv = Math.min(v, clr[n]);
-          if (nv > best[n]) {
-            best[n] = nv;
-            par[n] = c;
-            push(n, nv);
+          if (
+            (!di && !dj) ||
+            i < 0 ||
+            j < 0 ||
+            i >= nx ||
+            j >= ny ||
+            root[j * nx + i] < 0
+          )
+            continue;
+          let a = find(c),
+            b = find(j * nx + i);
+          if (a === b) continue;
+          for (let s = 0; s < sources.length; s++) {
+            const bit = 1 << s;
+            if (has[a] & bit && !(has[b] & bit)) fill(b, best[s], v);
+            else if (has[b] & bit && !(has[a] & bit)) fill(a, best[s], v);
           }
+          if (size[a] < size[b]) [a, b] = [b, a];
+          next[tail[a]] = b;
+          tail[a] = tail[b];
+          size[a] += size[b];
+          has[a] |= has[b];
+          root[b] = a;
         }
     }
-    return {best, par};
+    return best;
   }
   const b = op(R, 'doorB'),
     c = op(R, 'doorC');
   const dB = cell(W - 2, (b.from + b.to) / 2),
     dC = cell((c.from + c.to) / 2, D - 2);
-  const fromB = widest(dB),
-    fromC = widest(dC);
-  const width = 2 * Math.min(fromB.best[dC], clr[dC], clr[dB]);
+  const [fromB, fromC] = widestFrom([dB, dC]);
+  const width = 2 * Math.min(fromB[dC], clr[dC], clr[dB]);
   const chain = (tree, n) => {
     const out = [];
     for (let k = 0; n >= 0 && k < nx * ny; n = tree.par[n], k++)
@@ -931,13 +893,13 @@ function walkway(R, L, extra, cs = 1) {
   const fr = L.seats.map((s) => toR(F, s.front[0], s.front[1]));
   const seatAccess = fr.map((f) => {
     const t = cell(f[0], f[1]);
-    return 2 * Math.max(fromB.best[t], fromC.best[t]);
+    return 2 * Math.max(fromB[t], fromC[t]);
   });
   const mf = cell(fr[L.mlp][0], fr[L.mlp][1]);
   const seatRoutes = () =>
     path.concat(
-      shortestRoute(dB, mf, 2 * fromB.best[mf]),
-      shortestRoute(dC, mf, 2 * fromC.best[mf]),
+      shortestRoute(dB, mf, 2 * fromB[mf]),
+      shortestRoute(dC, mf, 2 * fromC[mf]),
     );
   // openness: share of the floor where a person (30 in. wide) can stand, how direct the doorway-to-doorway walk is,
   // and how much of that walk crosses between the main seat and the screen
@@ -1079,6 +1041,7 @@ const TARGETS = {
 };
 function speakerAngles(L, E, slack) {
   slack = slack || 0;
+  // listeners turn to face the screen center; seatPens charges for how far they have to turn
   const heading = Math.atan2(L.screen.cx - E.x, E.y - L.screen.y) * R2D;
   const out = {};
   for (const k in TARGETS) {
@@ -1126,11 +1089,21 @@ function speakerAngles(L, E, slack) {
 // ---------- Bass: rectangular-room modal model ----------
 const FREQS = Array.from({length: 32}, (_, i) => 20 * Math.pow(2, i / 12));
 let modeCache = null;
+// The bass box: the real width and height, and the depth the room acts like (open doorways make it act deeper than its
+// walls). bass.q is the damping of each mode and bass.leakHz the doorway leakage of the room's pressure (zeroth) mode,
+// all fitted to the May 2026 A1 Evo sub measurements.
+const bassBox = (R) => ({
+  w: R.room.w,
+  d: R.bass?.depth ?? R.room.d,
+  h: R.room.h,
+});
+const bassQ = (R) => R.bass?.q ?? 5;
 function roomModes(R) {
-  const {w, d, h} = R.room;
-  if (modeCache && modeCache.key === w + 'x' + d + 'x' + h)
-    return modeCache.modes;
-  const out = [];
+  const {w, d, h} = bassBox(R),
+    leak = R.bass?.leakHz,
+    key = [w, d, h, leak].join('x');
+  if (modeCache && modeCache.key === key) return modeCache.modes;
+  const out = leak ? [{a: 0, b: 0, c: 0, f: 0, eps: 1, leak}] : [];
   for (let a = 0; a < 12; a++)
     for (let b = 0; b < 12; b++)
       for (let c = 0; c < 6; c++) {
@@ -1140,11 +1113,11 @@ function roomModes(R) {
           out.push({a, b, c, f, eps: (a ? 2 : 1) * (b ? 2 : 1) * (c ? 2 : 1)});
       }
   out.sort((m, n) => m.f - n.f);
-  modeCache = {key: w + 'x' + d + 'x' + h, modes: out};
+  modeCache = {key, modes: out};
   return out;
 }
 function transfer(R, s, r, Q) {
-  const {w, d, h} = R.room,
+  const {w, d, h} = bassBox(R),
     M = roomModes(R),
     re = new Float64Array(FREQS.length),
     im = new Float64Array(FREQS.length);
@@ -1161,7 +1134,7 @@ function transfer(R, s, r, Q) {
     for (let i = 0; i < FREQS.length; i++) {
       const f = FREQS[i],
         A = m.f * m.f - f * f,
-        B = (f * m.f) / Q,
+        B = m.leak ? f * m.leak : (f * m.f) / Q,
         den = A * A + B * B;
       re[i] += (g * A) / den;
       im[i] -= (g * B) / den;
@@ -1224,7 +1197,8 @@ function bassMetrics(R, seats, mlp, subs, Q, cache) {
 function subCandidates(R, L, wk0) {
   const {w: W, d: D} = R.room,
     sb = R.subs,
-    ins = 9,
+    insX = sb.w / 2 + 1.5,
+    insY = sb.d / 2 + 1,
     out = [],
     F = L.F,
     obsP = L.obstacles.map((r) => polyR(F, r));
@@ -1234,7 +1208,11 @@ function subCandidates(R, L, wk0) {
     const r = rectC(x, y, sb.w, sb.d, sb.h, 'sub', 'Sub'),
       P = rectPoly(r);
     if (inRoomOut(R, P) > 0) return;
-    if (obsP.some((Q) => clipArea(P, Q) > 0.5)) return;
+    // 6 in. clear of furniture and speakers, so the front driver and ports aren't blocked
+    const near = rectPoly(
+      rectC(x, y, sb.w + 12, sb.d + 12, sb.h, 'sub', 'Sub'),
+    );
+    if (obsP.some((Q) => clipArea(near, Q) > 0.5)) return;
     for (const o of R.openings)
       if (o.z0 === 0) {
         const near =
@@ -1247,25 +1225,38 @@ function subCandidates(R, L, wk0) {
                 : r.y0 < 30;
         const a0 = o.wall === 'A' || o.wall === 'C' ? r.x0 : r.y0,
           a1 = o.wall === 'A' || o.wall === 'C' ? r.x1 : r.y1;
-        if (near && a1 > o.from - 24 && a0 < o.to + 24) return;
+        if (near && a1 > o.from - 20 && a0 < o.to + 20) return;
+      } else if (sb.h > o.z0) {
+        // a window: the sub can't sit under it against that wall
+        const against =
+          o.wall === 'B'
+            ? r.x1 > W - 3
+            : o.wall === 'C'
+              ? r.y1 > D - 3
+              : o.wall === 'D'
+                ? r.x0 < 3
+                : r.y0 < 3;
+        const a0 = o.wall === 'A' || o.wall === 'C' ? r.x0 : r.y0,
+          a1 = o.wall === 'A' || o.wall === 'C' ? r.x1 : r.y1;
+        if (against && a1 > o.from && a0 < o.to) return;
       }
     if (zone && zone.some(([px, py]) => distRect(px, py, r) < 20)) return;
     if (fronts.some(([fx, fy]) => distRect(fx, fy, r) < 16)) return;
     out.push({x, y, where});
   };
-  for (let x = ins; x <= W - ins; x += 12) {
-    add(x, ins, 'Wall A');
-    add(x, D - ins, 'Wall C');
+  for (let x = insX; x <= W - insX; x += 12) {
+    add(x, insY, 'Wall A');
+    add(x, D - insY, 'Wall C');
   }
-  for (let y = ins + 12; y <= D - ins - 12; y += 12) {
-    add(ins, y, 'Wall D');
-    add(W - ins, y, 'Wall B');
+  for (let y = insY + 12; y <= D - insY - 12; y += 12) {
+    add(insX, y, 'Wall D');
+    add(W - insX, y, 'Wall B');
   }
   for (const [x, y, w] of [
-    [ins, ins, 'A/D corner'],
-    [W - ins, ins, 'A/B corner'],
-    [ins, D - ins, 'C/D corner'],
-    [W - ins, D - ins, 'B/C corner'],
+    [insX, insY, 'A/D corner'],
+    [W - insX, insY, 'A/B corner'],
+    [insX, D - insY, 'C/D corner'],
+    [W - insX, D - insY, 'B/C corner'],
   ])
     add(x, y, w);
   return out.filter(
@@ -1355,6 +1346,19 @@ function reflections(R, L, seatList) {
   return out;
 }
 // ---------- Treatment: place the rug and the panels you own where they catch the most bare-surface first reflections ----------
+// A panel marked behind: 'FL' or 'FR' hangs on the screen wall behind that front tower, 2 in. clear of the screen and
+// 1 in. clear of the corner. Returns its center along the wall in room coordinates, or null when it can't cover the tower.
+function behindSpot(R, L, pn) {
+  const F = L.F,
+    s = L.screen,
+    P = L.spk[pn.behind],
+    left = P.x < s.cx,
+    lo = left ? 1 + pn.w / 2 : s.cx + s.w / 2 + 2 + pn.w / 2,
+    hi = left ? s.cx - s.w / 2 - 2 - pn.w / 2 : F.wl - 1 - pn.w / 2,
+    c = clamp(P.x, lo, hi);
+  if (lo > hi || Math.abs(c - P.x) >= pn.w / 2) return null;
+  return toR(F, c, 0)[F.orient === 'A' || F.orient === 'C' ? 0 : 1];
+}
 function treat(R, L) {
   const F = L.F,
     {w: W, d: D, h: H} = R.room;
@@ -1424,69 +1428,50 @@ function treat(R, L) {
       z1: P.z + S0.h / 2 + 3,
     });
   }
-  const placed = [],
-    inv = R.panels.current.slice().sort((a, b) => b.w * b.h - a.w * a.h);
-  for (const pn of inv) {
-    let bp = null;
-    for (const wall of ['A', 'B', 'C', 'D']) {
-      const len = wall === 'A' || wall === 'C' ? W : D;
-      for (let c = pn.w / 2 + 1; c <= len - pn.w / 2 - 1; c += 3)
-        for (
-          let zc = Math.max(pn.h / 2 + 10, 24);
-          zc <= H - pn.h / 2 - 3;
-          zc += 4
-        ) {
-          if (
-            R.openings.some(
-              (o) =>
-                o.wall === wall &&
-                c + pn.w / 2 > o.from - 1 &&
-                c - pn.w / 2 < o.to + 1 &&
-                zc + pn.h / 2 > o.z0 &&
-                zc - pn.h / 2 < o.z1 + 1,
-            )
-          )
-            continue;
-          if (
-            block.some(
-              (b) =>
-                b.wall === wall &&
-                c + pn.w / 2 > b.a0 &&
-                c - pn.w / 2 < b.a1 &&
-                zc + pn.h / 2 > b.z0 &&
-                zc - pn.h / 2 < b.z1,
-            )
-          )
-            continue;
-          if (
-            placed.some(
-              (q) =>
-                q.wall === wall &&
-                Math.abs(q.c - c) < (q.w + pn.w) / 2 + 1 &&
-                Math.abs(q.zc - zc) < (q.h + pn.h) / 2 + 1,
-            )
-          )
-            continue;
-          let v = 0;
-          for (const b of bad)
-            if (
-              !b.done &&
-              b.wall === wall &&
-              Math.abs(b.a - c) < pn.w / 2 &&
-              Math.abs(b.z - zc) < pn.h / 2
-            )
-              v += b.w;
-          v -= 0.0005 * Math.abs(zc - 45);
-          if (!bp || v > bp.v) bp = {v, wall, c, zc};
-        }
-    }
-    if (!bp) continue;
-    const q = Object.assign({}, pn, {
-      wall: bp.wall,
-      c: bp.c,
-      zc: bp.zc,
-      covers: Math.max(0, bp.v),
-    });
+  const placed = [];
+  const fits = (pn, wall, c, zc) =>
+    !R.openings.some(
+      (o) =>
+        o.wall === wall &&
+        c + pn.w / 2 > o.from - 1 &&
+        c - pn.w / 2 < o.to + 1 &&
+        zc + pn.h / 2 > o.z0 &&
+        zc - pn.h / 2 < o.z1 + 1,
+    ) &&
+    !block.some(
+      (b) =>
+        b.wall === wall &&
+        c + pn.w / 2 > b.a0 &&
+        c - pn.w / 2 < b.a1 &&
+        zc + pn.h / 2 > b.z0 &&
+        zc - pn.h / 2 < b.z1,
+    ) &&
+    !placed.some(
+      (q) =>
+        q.wall === wall &&
+        Math.abs(q.c - c) < (q.w + pn.w) / 2 + 1 &&
+        Math.abs(q.zc - zc) < (q.h + pn.h) / 2 + 1,
+    );
+  const covers = (pn, wall, c, zc) => {
+    let v = 0;
+    for (const b of bad)
+      if (
+        !b.done &&
+        b.wall === wall &&
+        Math.abs(b.a - c) < pn.w / 2 &&
+        Math.abs(b.z - zc) < pn.h / 2
+      )
+        v += b.w;
+    return v;
+  };
+  const heights = (pn) => {
+    const out = [];
+    for (let zc = Math.max(pn.h / 2 + 10, 24); zc <= H - pn.h / 2 - 3; zc += 4)
+      out.push(zc);
+    return out;
+  };
+  const place = (pn, wall, c, zc, v) => {
+    const q = Object.assign({}, pn, {wall, c, zc, covers: Math.max(0, v)});
     placed.push(q);
     for (const b of bad)
       if (
@@ -1499,6 +1484,58 @@ function treat(R, L) {
       (b) =>
         b.sbir && b.done && b.wall === q.wall && Math.abs(b.a - q.c) < q.w / 2,
     );
+  };
+  let inv = R.panels.current.slice().sort((a, b) => b.w * b.h - a.w * a.h);
+  // symmetric front: two panels of the same size go on the screen wall, mirrored about the screen
+  if (R.symmetricFront && F.orient !== 'BC') {
+    const pair = inv.find((a) =>
+      inv.some((b) => b !== a && b.w === a.w && b.h === a.h),
+    );
+    if (pair) {
+      const twin = inv.find(
+          (b) => b !== pair && b.w === pair.w && b.h === pair.h,
+        ),
+        wall = F.orient,
+        mid = toR(F, L.screen.cx, 0)[wall === 'A' || wall === 'C' ? 0 : 1];
+      let bp = null;
+      for (let off = pair.w / 2 + 1; off < mid; off += 1.5)
+        for (const zc of heights(pair)) {
+          const c0 = mid - off,
+            c1 = mid + off;
+          if (!fits(pair, wall, c0, zc) || !fits(pair, wall, c1, zc)) continue;
+          const v =
+            covers(pair, wall, c0, zc) +
+            covers(pair, wall, c1, zc) -
+            0.0005 * Math.abs(zc - 45);
+          if (!bp || v > bp.v) bp = {v, c0, c1, zc};
+        }
+      if (bp) {
+        place(pair, wall, bp.c0, bp.zc, covers(pair, wall, bp.c0, bp.zc));
+        place(twin, wall, bp.c1, bp.zc, covers(twin, wall, bp.c1, bp.zc));
+        inv = inv.filter((p) => p !== pair && p !== twin);
+      }
+    }
+  }
+  // panels kept behind the front towers go there first
+  if (F.orient !== 'BC')
+    for (const pn of inv.filter((q) => q.behind)) {
+      const c = behindSpot(R, L, pn);
+      if (c == null) continue;
+      place(pn, F.orient, c, pn.zc, covers(pn, F.orient, c, pn.zc));
+      inv = inv.filter((q) => q !== pn);
+    }
+  for (const pn of inv) {
+    let bp = null;
+    for (const wall of ['A', 'B', 'C', 'D']) {
+      const len = wall === 'A' || wall === 'C' ? W : D;
+      for (let c = pn.w / 2 + 1; c <= len - pn.w / 2 - 1; c += 3)
+        for (const zc of heights(pn)) {
+          if (!fits(pn, wall, c, zc)) continue;
+          const v = covers(pn, wall, c, zc) - 0.0005 * Math.abs(zc - 45);
+          if (!bp || v > bp.v) bp = {v, wall, c, zc};
+        }
+    }
+    if (bp) place(pn, bp.wall, bp.c, bp.zc, bp.v);
   }
   L.panelsR = placed;
   L.treated = true;
@@ -1557,6 +1594,7 @@ function panelPlan(R, L, refl) {
 
 // ---------- Scoring ----------
 // Per-spot penalties for picture and sound (bass is separate). Used for couch spots and the heatmap.
+const TURN_PEN = 0.05;
 function seatPens(R, L, seats, fovT) {
   const V = viewing(R, L, seats),
     seatV = V.map((v) => {
@@ -1568,9 +1606,10 @@ function seatPens(R, L, seats, fovT) {
       p += 12 * v.glare * (R.window && R.window.curtains ? 0.15 : 1);
       return p;
     });
+  // speaker angles assume you turn to face the screen; turning is fine but less is better (10° costs 5, 30° costs 45)
   const A = seats.map((s) => speakerAngles(L, s, 5)),
-    seatA = A.map((a) => {
-      let p = 0;
+    seatA = A.map((a, i) => {
+      let p = TURN_PEN * V[i].off ** 2;
       for (const k in a) p += a[k].pen;
       return p;
     });
@@ -1715,6 +1754,22 @@ function evaluate(R, L, opts) {
     hard++;
     issues.push({cat: 'fit', msg: 'Front towers sit inside the screen width.'});
   }
+  if (L.p.mount !== 'current' && !R.symmetricFront && F.orient !== 'BC')
+    for (const pn of R.panels.current)
+      if (pn.behind && behindSpot(R, L, pn) == null) {
+        fPen += 20;
+        hard++;
+        issues.push({
+          cat: 'fit',
+          msg:
+            pn.model +
+            ' (' +
+            pn.id +
+            ') has no room on the screen wall behind the ' +
+            (pn.behind === 'FL' ? 'left' : 'right') +
+            ' front.',
+        });
+      }
   const obs = L.obstacles
     .map((r) => ({P: polyR(F, r), h: r.h, label: r.label}))
     .concat(
@@ -2020,16 +2075,21 @@ function space(R, disp, opt) {
       ['sAim', 0, 1],
       ['rAim', 0, 1],
       ['shelfC', 0, disp.kind === 'ust' ? 2 : 1, 1],
-    ];
+    ].filter(
+      ([k]) =>
+        !(k === 'shelfC' && disp.centerOnShelf) &&
+        !(k === 'lrHalf' && R.equilateralFronts),
+    );
   const seatRange = R.listener.mainSeatRange;
   if (seatRange) sp.push(['seatAt', seatRange[0], seatRange[1]]);
   const sw = disp.kind === 'tv' ? disp.w : screenSize(disp.diag).w;
-  sp.push(['cx', sw / 2 + 3, F.wl - sw / 2 - 3]); // screen anywhere along the front
+  // screen anywhere along the front; build() centers it when the front is kept symmetric
+  if (!R.symmetricFront) sp.push(['cx', sw / 2 + 3, F.wl - sw / 2 - 3]);
   const lk = R.locks && R.locks.couch;
   if (lk && F.orient === 'A') {
     sp[0] = ['couchX', lk.x - lk.tol, lk.x + lk.tol];
     sp[1] = ['backY', lk.backY - lk.tol, lk.backY + lk.tol];
-  } else sp.push(['yaw', -45, 45]);
+  }
   if (F.orient === 'BC') sp.push(['dg', 45, 100]);
   if (disp.kind === 'tv') {
     const tr = F.orient === 'BC' ? [3, 24] : disp.tyRange || [3, 24];
@@ -2113,7 +2173,7 @@ function optimize(R, disp, opt) {
       keep: 6,
       seed: 7,
       side: 'right',
-      Q: 5,
+      Q: bassQ(R),
       fov: R.fovTarget || 36,
     },
     opt || {},
@@ -2143,7 +2203,6 @@ function optimize(R, disp, opt) {
       while (Date.now() - t0 < 30 && i < total0) {
         if (i < opt.n) {
           const p = rnd(sp, rng);
-          if (rng() < 0.5) p.yaw = 0;
           consider(p, evalP(p));
         } else {
           pool.sort((a, b) => compareLayouts(a.r, b.r));
@@ -2184,7 +2243,7 @@ function optimize(R, disp, opt) {
         const L = build(R, disp, Object.assign({}, base, c.p));
         const r = bestSubs(R, L, opt.Q, opt.fov);
         if (!best || compareLayouts(r, best) < 0)
-          best = Object.assign(r, {p: Object.assign({}, base, c.p)});
+          best = Object.assign(r, {p: {...base, ...c.p, cx: L.screen.cx}});
       }
       best.refl = reflections(R, best.L);
       best.panels = panelPlan(R, best.L, best.refl);
@@ -2196,7 +2255,7 @@ function optimize(R, disp, opt) {
 }
 
 function current(R, opt) {
-  opt = Object.assign({Q: 5, fov: R.fovTarget || 36}, opt || {});
+  opt = Object.assign({Q: bassQ(R), fov: R.fovTarget || 36}, opt || {});
   const d = R.displays.find((x) => x.current),
     c = R.couch.current,
     o = R.ottoman.current;
@@ -2252,8 +2311,6 @@ function summarize(R, r) {
         rects: L.couch.rects,
         backY: L.couch.backY,
         front: L.couch.front,
-        yaw: L.couch.yaw,
-        back: L.couch.back || null,
       },
       ottoman: L.ottoman,
       subs: L.subs,
@@ -2265,7 +2322,7 @@ function summarize(R, r) {
     offAx: r.offAx,
     seatScores: r.seatScores,
     best: r.best,
-    heat: heatmap(R, L, 5, R.fovTarget, 6),
+    heat: heatmap(R, L, bassQ(R), R.fovTarget, 6),
     walk: {
       width: r.wk.width,
       path: r.wk.path,
@@ -2293,7 +2350,7 @@ function summarize(R, r) {
 }
 
 // Score a saved layout again under the current settings (weights, screen-size target and so on) without searching.
-function rescore(R, disp, saved, Q = 5) {
+function rescore(R, disp, saved, Q = bassQ(R)) {
   const p = saved.p,
     L = build(R, disp, p);
   treat(R, L);
@@ -2313,39 +2370,63 @@ function rescore(R, disp, saved, Q = 5) {
   return summarize(R, r);
 }
 
-// Search every screen orientation for one display (just Wall A while the couch is locked) with several seeds.
-// onProgress(fraction) is optional. Returns the best orientation and the summarized layout for each.
-async function searchDisplay(R, d, onProgress) {
+// ---------- Full search: every display, every screen wall (just Wall A while the couch is locked), several seeds ----------
+// Each job is independent, so callers may run them in parallel; run(jobs) resolves to their summaries in order.
+function searchJobs(R) {
   const orients = R.locks?.couch ? ['A'] : ['A', 'B', 'C', 'D', 'BC'],
-    seeds = orients.length === 1 ? [7, 11, 31, 47, 59] : [7, 11],
-    runs = orients.length * seeds.length + 1,
-    per = {};
-  let done = 0;
-  const run = async (opt) => {
-    const r = await optimize(R, d, {
-      ...opt,
-      onProgress: (f) => onProgress?.((done + f) / runs),
-    });
-    done++;
-    return r;
-  };
-  for (const orient of orients)
-    for (const seed of seeds) {
-      const r = await run({seed, orient});
-      if (!per[orient] || compareLayouts(r, per[orient]) < 0) per[orient] = r;
-    }
-  const top = orients.slice().sort((a, b) => compareLayouts(per[a], per[b]))[0];
-  const extra = await run({seed: 23, orient: top});
-  if (compareLayouts(extra, per[top]) < 0) per[top] = extra;
-  const layouts = {};
-  for (const o of orients) layouts[o] = summarize(R, per[o]);
-  return {orient: top, layouts};
+    seeds = orients.length === 1 ? [7, 11, 31, 47, 59] : [7, 11];
+  return R.displays.flatMap((d) =>
+    orients.flatMap((orient) =>
+      seeds.map((seed) => ({display: d.id, orient, seed})),
+    ),
+  );
+}
+async function runSearchJob(R, job) {
+  const d = R.displays.find((x) => x.id === job.display);
+  return summarize(
+    R,
+    await optimize(R, d, {seed: job.seed, orient: job.orient}),
+  );
+}
+const runInOrder = (R) => async (jobs) => {
+  const out = [];
+  for (const job of jobs) out.push(await runSearchJob(R, job));
+  return out;
+};
+async function searchAll(R, run = runInOrder(R)) {
+  const jobs = searchJobs(R),
+    first = await run(jobs),
+    layouts = {};
+  jobs.forEach((job, i) => {
+    const per = (layouts[job.display] ??= {});
+    if (!per[job.orient] || compareLayouts(first[i], per[job.orient]) < 0)
+      per[job.orient] = first[i];
+  });
+  // one more seed on each display's best wall
+  const extra = R.displays.map((d) => ({
+      display: d.id,
+      orient: Object.keys(layouts[d.id]).sort((a, b) =>
+        compareLayouts(layouts[d.id][a], layouts[d.id][b]),
+      )[0],
+      seed: 23,
+    })),
+    second = await run(extra);
+  const scenarios = {};
+  extra.forEach((job, i) => {
+    const per = layouts[job.display];
+    if (compareLayouts(second[i], per[job.orient]) < 0)
+      per[job.orient] = second[i];
+    scenarios[job.display] = {orient: job.orient, ...per[job.orient]};
+  });
+  return {scenarios, layouts};
 }
 
 export {
   summarize,
   rescore,
-  searchDisplay,
+  searchJobs,
+  runSearchJob,
+  searchAll,
   bottleneckMarker,
   compareLayouts,
   heatmap,

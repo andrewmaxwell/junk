@@ -1,4 +1,5 @@
 import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
+import {searchAll, searchJobs} from './model.js';
 import {createRoomScene, toRoom} from './scene.js';
 
 const $ = (id) => document.getElementById(id);
@@ -184,12 +185,12 @@ function steps(r) {
     dsp = disp(cur);
   const wallTxt =
     F.orient === 'BC' ? 'across the B/C corner' : 'on Wall ' + F.orient;
-  const backCorners = L.couch.back?.poly.slice(2).reverse() ?? [
+  const backCorners = [
     [Math.min(cr[0].x0, cr[1].x0), L.couch.backY],
     [Math.max(cr[0].x1, cr[1].x1), L.couch.backY],
   ];
   it.push(
-    `<b>Couch:</b> facing ${F.orient === 'BC' ? 'the B/C corner (angled 45°)' : 'Wall ' + F.orient}${L.couch.yaw ? `, turned ${Math.abs(n0(L.couch.yaw))}° ${L.couch.yaw > 0 ? 'clockwise' : 'counterclockwise'} (seen from above)` : ''}, chaise on the ${p.side} as you sit. Back corners at ${where(L, ...backCorners[0])} and ${where(L, ...backCorners[1])}.`,
+    `<b>Couch:</b> facing ${F.orient === 'BC' ? 'the B/C corner (angled 45°)' : 'Wall ' + F.orient}, chaise on the ${p.side} as you sit. Back corners at ${where(L, ...backCorners[0])} and ${where(L, ...backCorners[1])}.`,
   );
   it.push(
     `<b>Your seat:</b> ${fromLeft(L, me)} from the couch’s left end, ${ft(r.view[me].dist)} from the screen. Sit here, and put the calibration mic here (at ear height, ${ft(R.listener.earZ)}).`,
@@ -281,6 +282,8 @@ function howScored() {
         .join(' '),
     ...R.displays.map((d) => d.label + ': ' + (d.source || '')),
     ...R.assumptions,
+    R.symmetricFront && R.symmetricNote,
+    R.equilateralFronts && R.equilateralNote,
     R.locks?.note,
   ]
     .filter(Boolean)
@@ -312,36 +315,97 @@ function render() {
   select(cur);
 }
 
-// ---------- settings: re-score the saved layouts, or search again, in a worker ----------
-let worker = null;
-function run(job, onDone) {
-  worker?.terminate();
-  worker = new Worker(new URL('worker.js', import.meta.url), {type: 'module'});
-  worker.onmessage = ({data}) => {
-    if (data.progress != null) {
-      $('status').textContent = `Searching… ${n0(data.progress * 100)}%`;
-      return;
+// ---------- settings: re-score the saved layouts, or search again, in workers ----------
+// Each request gets its own workers; a newer request stops the older one's.
+let live = [];
+function inWorkers(messages, onEach) {
+  const size = Math.max(
+      1,
+      Math.min(messages.length, (navigator.hardwareConcurrency || 4) - 1),
+    ),
+    mine = Array.from(
+      {length: size},
+      () => new Worker(new URL('worker.js', import.meta.url), {type: 'module'}),
+    );
+  live.push(...mine);
+  return new Promise((resolve, reject) => {
+    const out = new Array(messages.length);
+    let next = 0,
+      done = 0;
+    const feed = (w) => {
+      if (next >= messages.length) return;
+      const k = next++;
+      w.onmessage = ({data}) => {
+        out[k] = data;
+        onEach?.();
+        if (++done < messages.length) return feed(w);
+        for (const t of mine) t.terminate();
+        live = live.filter((t) => !mine.includes(t));
+        resolve(out);
+      };
+      w.postMessage(messages[k]);
+    };
+    for (const w of mine) {
+      w.onerror = (e) => reject(new Error(e.message));
+      feed(w);
     }
-    worker.terminate();
-    worker = null;
-    onDone(data);
-  };
-  worker.onerror = (e) => {
-    $('status').textContent = 'Failed: ' + e.message;
-    worker = null;
-  };
-  worker.postMessage({job, R, RES});
+  });
 }
+function stopWorkers() {
+  for (const w of live) w.terminate();
+  live = [];
+}
+const fail = (e) => ($('status').textContent = 'Failed: ' + e.message);
 const changed = () => JSON.stringify(R) !== JSON.stringify(SAVED);
 function rescore() {
+  stopWorkers();
   $('status').textContent = 'Re-scoring…';
-  run('rescore', (data) => {
-    RES = data;
-    $('status').textContent = changed()
-      ? 'Scores use your settings. Layouts were searched with room.json’s; search again to fit them to these settings.'
-      : '';
+  inWorkers([{job: 'rescore', R, RES}])
+    .then(([data]) => {
+      RES = data;
+      $('status').textContent = changed()
+        ? 'Scores use your settings. Layouts were searched with room.json’s; search again to fit them to these settings.'
+        : '';
+      render();
+    })
+    .catch(fail);
+}
+async function search() {
+  stopWorkers();
+  const t = Date.now(),
+    total = searchJobs(R).length + R.displays.length + 1;
+  let done = 0;
+  const tick = () =>
+    ($('status').textContent = `Searching… ${n0((100 * ++done) / total)}%`);
+  $('status').textContent = 'Searching…';
+  try {
+    const run = (jobs) =>
+      inWorkers(
+        jobs.map((job) => ({job: 'run', R, run: job})),
+        tick,
+      );
+    const [{scenarios, layouts}, [current]] = await Promise.all([
+      searchAll(R, run),
+      inWorkers([{job: 'current', R}], tick),
+    ]);
+    RES = {
+      generated: new Date().toISOString(),
+      locks: R.locks,
+      symmetricFront: !!R.symmetricFront,
+      equilateralFronts: !!R.equilateralFronts,
+      current,
+      scenarios,
+      layouts,
+    };
+    $('status').textContent =
+      `Searched in ${n0((Date.now() - t) / 1000)} s.` +
+      (changed()
+        ? ' To keep these settings, copy them into room.json and run node precompute.js.'
+        : '');
     render();
-  });
+  } catch (e) {
+    fail(e);
+  }
 }
 function settings() {
   const gui = new GUI({
@@ -349,24 +413,8 @@ function settings() {
       title: 'Settings (this visit only)',
     }),
     w = (R.weights = {...weights()}),
-    state = {lockBack: !!R.locks},
-    searchLabel = () =>
-      `Search again (about ${R.locks ? 'a minute' : 'two minutes'})`;
-  const search = gui.add(
-    {
-      search() {
-        $('status').textContent = 'Searching…';
-        run('search', (data) => {
-          RES = data;
-          $('status').textContent = changed()
-            ? 'Layouts searched with your settings. To keep them, copy the settings into room.json and run node precompute.js.'
-            : '';
-          render();
-        });
-      },
-    },
-    'search',
-  );
+    state = {lockBack: !!R.locks};
+  const searchButton = gui.add({search}, 'search').name('Search again');
   const f = gui.addFolder('How much each thing matters');
   for (const k of Object.keys(CATS))
     f.add(w, k, 0, 50, 1).name(CATS[k]).onFinishChange(rescore);
@@ -388,14 +436,28 @@ function settings() {
     .name('Lock couch and back speakers')
     .onChange((on) => {
       R.locks = on ? structuredClone(SAVED.locks) : null;
-      search.name(searchLabel());
       $('status').textContent = on
         ? 'Search again to see layouts with the couch, surrounds and rear heights where they are now.'
-        : 'Search again to see layouts with everything free to move and rotate, and the screen on any wall.';
+        : 'Search again to see layouts with everything free to move, and the screen on any wall.';
+    });
+  more
+    .add(R, 'symmetricFront')
+    .name('Symmetric front wall')
+    .onChange((on) => {
+      $('status').textContent = on
+        ? 'Search again to center the screen, R2, R5s and R8s on the screen wall, with two matching panels mirrored on it. The subs still go wherever is best.'
+        : 'Search again to let the screen and front speakers slide along the wall.';
+    });
+  more
+    .add(R, 'equilateralFronts')
+    .name('Equilateral fronts')
+    .onChange((on) => {
+      $('status').textContent = on
+        ? 'Search again to space the R5s so they make an equilateral triangle with your seat (30° each side).'
+        : 'Search again to let the R5s spread to any width.';
     });
   more.close();
-  search.name(searchLabel());
-  gui.$children.append(search.domElement); // after the weights, so you adjust first and then search
+  gui.$children.append(searchButton.domElement); // after the weights, so you adjust first and then search
   gui.add({reset: () => location.reload()}, 'reset').name('Reset to room.json');
 }
 

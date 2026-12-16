@@ -175,38 +175,20 @@ export function createRoomScene(R) {
       );
     const c = L.console;
     box(c.x0, c.y0, 0, c.x1, c.y1, c.h, 0x2e2b28);
-    const rbox = (q, z0, z1, col) => {
-      if (!q.rot) return box(q.x0, q.y0, z0, q.x1, q.y1, z1, col);
-      const m = box(
-        -q.rot.w / 2,
-        -q.rot.d / 2,
-        z0,
-        q.rot.w / 2,
-        q.rot.d / 2,
-        z1,
-        col,
-      );
-      m.position.x = q.rot.cx;
-      m.position.z = q.rot.cy;
-      m.rotation.y = -q.rot.yaw;
-      return m;
-    };
-    for (const q of L.couch.rects) rbox(q, 0, R.couch.seatH, 0x726b62);
+    for (const q of L.couch.rects)
+      box(q.x0, q.y0, 0, q.x1, q.y1, R.couch.seatH, 0x726b62);
     const cr = L.couch.rects;
-    if (L.couch.back)
-      rbox(L.couch.back, R.couch.seatH, R.couch.backH, 0x5f5a53);
-    else
-      box(
-        Math.min(cr[0].x0, cr[1].x0),
-        L.couch.backY - 9,
-        R.couch.seatH,
-        Math.max(cr[0].x1, cr[1].x1),
-        L.couch.backY,
-        R.couch.backH,
-        0x5f5a53,
-      );
+    box(
+      Math.min(cr[0].x0, cr[1].x0),
+      L.couch.backY - 9,
+      R.couch.seatH,
+      Math.max(cr[0].x1, cr[1].x1),
+      L.couch.backY,
+      R.couch.backH,
+      0x5f5a53,
+    );
     const o = L.ottoman;
-    rbox(o, 0, o.h, 0x4d4640);
+    box(o.x0, o.y0, 0, o.x1, o.y1, o.h, 0x4d4640);
     if (L.rug) {
       const rug = new THREE.Mesh(
         new THREE.CylinderGeometry(L.rug.r, L.rug.r, 0.4, 48),

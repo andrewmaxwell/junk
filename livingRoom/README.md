@@ -1,6 +1,6 @@
 Living room theater planner - Finds the best layout for each TV or projector option in one living room and scores every seat
 
-Run `npm run dev` from the repo root and open http://localhost:3000/livingRoom/. The page opens with the measured layout. Use a display card or a fragment such as `#aeth132` to inspect a candidate. The 3D view loads Three.js from a CDN. Scores and setup instructions also work without WebGL.
+Run `npm run dev` from the repo root and open http://localhost:3000/livingRoom/. The page opens with the measured layout. Use a display card or a fragment such as `#aeth120` to inspect a candidate. The 3D view loads Three.js from a CDN. Scores and setup instructions also work without WebGL.
 
 Edit measurements, equipment, couch and speaker locks in `room.json`. Run `node precompute.js` to regenerate `results.json` and `npm test` (both from this folder) to check the model. Neither command requires package installation. The calibration summary records the source measurement data.
 
@@ -8,10 +8,14 @@ Edit measurements, equipment, couch and speaker locks in `room.json`. Run `node 
 
 Your seat (where you sit and where the calibration mic goes) is scored as its own spot and carries `listener.mainSeatWeight` of the picture and sound score. The optimizer may move it within `listener.mainSeatRange`, in inches from the couch's left end. Category weights are `weights` in `room.json`.
 
-The settings panel beside the room changes, for that visit, how much each category matters (picture, speakers, bass, fit, walkways), the screen-size target, your seat's share, the walkway minimum, and whether the couch, surrounds and rear heights are locked where they are now. Weight and target changes re-score the saved layouts at once. "Search again" reruns the full search in `worker.js` with the current settings: about a minute locked, two unlocked, when every wall and the B/C corner are tried and the couch can turn. To keep the changes, copy them into `room.json` (`weights`, `fovTarget`, `listener.mainSeatWeight`, `walkwayMinimum`, `locks`) and run `node precompute.js`.
+The settings panel beside the room changes, for that visit, how much each category matters (picture, speakers, bass, fit, walkways), the screen-size target, your seat's share, the walkway minimum, whether the couch, surrounds and rear heights are locked where they are now, and whether the front wall is kept symmetric (screen, R2, R5s and R8s centered on the wall, two matching panels mirrored on it; subs still free), and whether the R5s make an equilateral triangle with your seat (`equilateralFronts`: 30° either side, centered on the screen). Weight and target changes re-score the saved layouts at once. "Search again" reruns the full search with the current settings, spread over `worker.js` workers on every core: about 10 seconds locked, longer unlocked, when every wall and the B/C corner are tried. The couch always faces the screen squarely. To keep the changes, copy them into `room.json` (`weights`, `fovTarget`, `listener.mainSeatWeight`, `walkwayMinimum`, `locks`, `symmetricFront`, `equilateralFronts`) and run `node precompute.js`.
 
 The walkways category covers the doorway-to-doorway path, getting to your seat and how open the floor is. With its weight at 0, the walkway minimum stops being a requirement and subs may go anywhere along the walls. Side tables are not modeled, since they can go wherever they are needed.
 
 The picture score aims for the screen to fill `fovTarget` degrees of the view across (40 by default), with full marks from 3 below to 5 above. A screen too small or too big for the seat loses points.
 
-`planner.js` renders scenario selection, seat scores, setup measurements and the settings panel. `worker.js` runs the model off the page's thread. `scene.js` draws the room and handles its cameras.
+`planner.js` renders scenario selection, seat scores, setup measurements and the settings panel. `worker.js` runs the model off the page's thread. `node precompute.js` runs the same search jobs on worker threads. `scene.js` draws the room and handles its cameras.
+
+A display can set `centerOnShelf` to keep the R2 on the console's open shelf instead of letting the search place it. The Aetherion Max 120 in. (ordered) does. A panel in `panels.current` with `behind: "FL"` or `"FR"` hangs on the screen wall behind that front tower, 2 in. clear of the screen and 1 in. clear of the corner; a layout with no room for it there fails.
+
+Bass is a modal model of the room fitted to the May 2026 A1 Evo measurements of each sub alone (`bass` in `room.json`): the room acts about 212 in. deep because the entry doorway opens onto more space, its pressure leaks out through the doorways, and each mode is damped to Q 4. A test checks the fit stays within 5 dB rms. Subs keep 20 in. from walking paths and doorways, 6 in. from furniture and speakers (their driver and ports are on the front), and out from under the window.
