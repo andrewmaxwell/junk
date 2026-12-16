@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Echo Room</title>
+    <style>
+      body {
+        margin: 0;
+        background: #111;
+        color: #ccc;
+        font: 12px system-ui, sans-serif;
+        overflow: hidden;
+      }
+      canvas {
+        display: block;
+      }
+      #room {
+        position: absolute;
+        right: 260px;
+        top: 6px;
+        color: #8cf;
+      }
+      #info {
+        position: absolute;
+        left: 60px;
+        top: 6px;
+        white-space: pre;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas></canvas>
+    <div id="info"></div>
+    <a id="room" href="room.html">3D room</a>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

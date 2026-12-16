@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Echo Room 3D</title>
+    <style>
+      body {
+        margin: 0;
+        background: #111;
+        color: #ccc;
+        font: 12px system-ui, sans-serif;
+        overflow: hidden;
+      }
+      #info {
+        position: absolute;
+        left: 12px;
+        top: 10px;
+        white-space: pre;
+        pointer-events: none;
+      }
+      a {
+        color: #8cf;
+        pointer-events: auto;
+      }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="info"></div>
+    <script type="module" src="room.js"></script>
+  </body>
+</html>
