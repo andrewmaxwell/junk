@@ -97,15 +97,37 @@ struct Kernels { @location(0) stars: vec4f, @location(1) gas: vec4f }
   let n = textureLoad(counts,vec2i(p.xy),0).xy;
   var k: Kernels;
   if(n.x>0.0) {
-    // Estimate density in a 64 px window independently of the subsequent
-    // count search. Expand the sample in under-resolved regions.
-    // A compact core at a coarse cell corner must never be diluted
-    // below the actual count in its own 4 px cell.
-    let local = max(n.x,0.25*sampleCount(p.xy/16.0,4.0,0u));
-    let sparse = 1.0-smoothstep(1.5,7.0,log2(1.0+local));
-    k.stars = fit(p.xy,0u,40.0+184.0*sparse*sparse);
+    // The diffuse field averages populations of very different brightness.
+    // A 40-tracer footprint leaves individual luminous samples visible well
+    // into the disk. Reserve that scale for genuinely compact nuclei. Use
+    // the neighborhood for the transition so random cell counts don't set
+    // the bandwidth in the outskirts.
+    // One 64 px square contains 256 count cells. Only trust a single
+    // cell over that mean when it contains a compact concentration.
+    let mean = sampleCount(p.xy/16.0,4.0,0u)/256.0;
+    let local = max(mean,n.x*smoothstep(24.0,64.0,n.x));
+    let sparse = 1.0-smoothstep(3.0,6.0,log2(1.0+local));
+    let goal = 40.0+320.0*sparse;
+    var stars = fit(p.xy,0u,goal);
+    // Where both estimates agree, favor the less noisy radius predicted
+    // by the 64 px mean. Keep local fits at edges and in narrow streams.
+    let predicted = sqrt(goal/max(mean,0.001))*${tile / Math.sqrt(Math.PI)};
+    let difference = abs(stars.x-predicted)/predicted;
+    let stable = (1.0-smoothstep(0.10,0.35,difference))*smoothstep(1.0,4.0,mean);
+    stars.x = mix(stars.x,predicted,0.85*stable);
+    // Ignore weak alignments from random tracer positions.
+    let shape = stars.yz*smoothstep(0.04,0.18,length(stars.yz));
+    k.stars = vec4f(stars.x,shape,stars.w);
   }
-  if(n.y>0.0) { k.gas = fit(p.xy,1u,12.0); }
+  if(n.y>0.0) {
+    // Nearby clouds share a lane direction over a wider neighborhood.
+    // Traceless tensors can be blended without choosing an axis sign.
+    let local = fit(p.xy,1u,12.0);
+    let lane = fit(p.xy,1u,72.0);
+    let coherence = smoothstep(0.10,0.37,length(lane.yz))*smoothstep(8.0,28.0,lane.w);
+    let direction = mix(local.yz,lane.yz,0.74*coherence);
+    k.gas = vec4f(local.x,direction,coherence);
+  }
   return k;
 }
 `;

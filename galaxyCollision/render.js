@@ -66,6 +66,7 @@ struct View {
   elapsed: f32,
   // dust per gas mass, in units of the Milky Way's
   dustAmount: f32,
+  associations: f32,
 }
 @group(0) @binding(0) var<uniform> view: View;
 `;
@@ -75,14 +76,14 @@ struct View {
 // translation (even at a gas boundary) cannot stretch a cloud.
 const flowCode = /* wgsl */ `
 @group(0) @binding(9) var<storage, read> flowGrid: array<vec4i>;
-struct Environment { density: f32, strain: vec2f }
+struct Environment { density: f32, strain: vec2f, gradient: vec2f }
 fn environment(p: vec3f) -> Environment {
   let n = i32(view.grid);
   let cell = ${2 * BOX}.0 / max(view.grid,1.0);
   let u = (p + ${BOX}.0) / cell - 0.5;
   let base = vec3i(floor(u));
   if (n == 0 || any(base < vec3i(0)) || any(base >= vec3i(n-1))) {
-    return Environment(0.0, vec2f(0));
+    return Environment(0.0, vec2f(0), vec2f(0));
   }
   let right = vec3f(view.viewProj[0].x,view.viewProj[1].x,view.viewProj[2].x) / view.focal.x;
   let up = vec3f(view.viewProj[0].y,view.viewProj[1].y,view.viewProj[2].y) / view.focal.y;
@@ -103,7 +104,8 @@ fn environment(p: vec3f) -> Environment {
   let mean = gas.xy/max(gas.z,1.0);
   let a = (dx.xy-mean*dx.z)/(cell*max(gas.z,1.0));
   let b = (dy.xy-mean*dy.z)/(cell*max(gas.z,1.0));
-  return Environment(gas.z*view.densityScale,vec2f(a.x-b.y,a.y+b.x));
+  let gradient = vec2f(dx.z,dy.z)/max(gas.z,1.0);
+  return Environment(gas.z*view.densityScale,vec2f(a.x-b.y,a.y+b.x),gradient);
 }
 
 // A traceless symmetric strain with unit determinant after adding the identity and normalizing.
@@ -112,6 +114,14 @@ fn stretch(q: vec2f, strain: vec2f, limit: f32) -> vec2f {
   let s = strain * (limit / (0.14+length(strain)));
   return (q + vec2f(s.x*q.x+s.y*q.y,s.y*q.x-s.x*q.y)) * inverseSqrt(1.0-dot(s,s));
 }
+// two uniform numbers in [0, 1) from a particle's index
+fn hash2(i: u32) -> vec2f {
+  var x = i * 747796405u + 2891336453u;
+  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+  let y = x * 1664525u + 1013904223u;
+  return vec2f(f32(x >> 8u), f32(y >> 8u)) / 16777216.0;
+}
+
 fn metals(packed: u32) -> f32 {
   return exp2(3.321928 * (1.5*f32((packed>>16u)&255u)/255.0 - 1.2));
 }
@@ -141,18 +151,11 @@ struct Blob {
   @builtin(position) position: vec4f,
   @location(0) q: vec2f,
   @location(1) @interpolate(flat) tau: f32,
-  // the streak's long axis in q, and where along the noise its beads start
-  @location(3) @interpolate(flat) axis: vec4f,
+  // Stretch tensor and a stable offset into the noise lattice
+  @location(3) @interpolate(flat) pattern: vec4f,
   @location(4) @interpolate(flat) structure: f32,
+  @location(5) @interpolate(flat) spine: f32,
   @location(2) @interpolate(flat) depth: f32,
-}
-
-// two uniform numbers in [0, 1) from a particle's index
-fn hash2(i: u32) -> vec2f {
-  var x = i * 747796405u + 2891336453u;
-  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
-  let y = x * 1664525u + 1013904223u;
-  return vec2f(f32(x >> 8u), f32(y >> 8u)) / 16777216.0;
 }
 
 // Stretch the unit disk by I + S, S = [[a.x, a.y], [a.y, -a.x]], divided by
@@ -187,25 +190,33 @@ fn cloud(v: u32, i: u32, thermal: bool) -> Blob {
     // Clouds can fill gaps in a sparse lane, with a physical upper bound.
     // Synthetic sheets without a gas grid retain their analytic profile.
     if (view.grid > 0.0) { h = max(h,min(radius,HOLE_FILL)); }
+    // Give coherent lanes more overlap length without spreading the
+    // diffuse dust everywhere. The normalization below uses the new h.
+    let lane = select(0.0,k.w,view.grid>0.0);
+    h = max(h,min(HOLE_FILL,h*(1.0+0.55*lane)));
     let resolved = smoothstep(1.5,4.5,h/pixel);
     let shear = env.strain/(0.14+length(env.strain));
     // Sheared gas is drawn out into lanes along the gas's own elongation
     // (the projected cloud counts) and the flow's stretching axis.
-    let toward = 0.6*k.yz+0.4*shear;
+    let toward = mix(shear,k.yz,0.6+0.22*lane);
     var a = 0.68*k.yz+0.32*shear;
     a /= max(1.0,length(a)/0.55);
-    if (view.grid > 0.0 && length(toward) > 1e-4) {
-      // from 2:1 in quiet gas to 8:1 in strongly elongated, sheared lanes
-      var stretchBy = 0.33 + 0.6*length(toward);
+    if (view.grid > 0.0) {
+      // A weak or cancelling signal has no reliable direction. Ease out of
+      // a round footprint instead of snapping straight to a 2:1 streak.
+      let signal = length(toward);
+      var stretchBy = 0.33*smoothstep(0.0,0.18,signal) + 0.6*signal;
       // never thinner than 1.2 dust texels: width = h √((1-s)/(1+s))
       let r = min(1.0,(1.2*pixel/h)*(1.2*pixel/h));
       stretchBy = min(min(stretchBy,0.78),(1.0-r)/(1.0+r));
-      a = normalize(toward)*stretchBy;
+      a = toward*(stretchBy/max(signal,1e-6));
     }
     a *= resolved;
     shape = streak(q,a);
-    let angle = 0.5*atan2(a.y,a.x);
-    out.axis = vec4f(cos(angle),sin(angle),hash2(i)*64.0);
+    // The thinner inner strand needs at least one texel across its radius.
+    let minor = h/pixel*sqrt((1.0-length(a))/(1.0+length(a)));
+    out.spine = 0.58*lane*smoothstep(0.10,0.32,length(a))*smoothstep(2.5,5.0,minor);
+    out.pattern = vec4f(a,hash2(i)*64.0);
     out.structure = select(0.0,resolved,view.grid>0.0);
     // Assume a constant fraction of metals in grains in cold gas.
     // Only the hottest gas (yellow in the gas view) stands in for grain
@@ -217,7 +228,7 @@ fn cloud(v: u32, i: u32, thermal: bool) -> Blob {
   out.q = q;
   // the cloud's mass (in acc.w) spread over the disk as (1 - r²)², whose
   // area is πh²/3
-  out.tau = opacity * view.dustAmount * ${DUST}.0 * acc[i].w * 3.0 / (3.14159265 * h * h);
+  out.tau = opacity * select(view.dustAmount,1.0,thermal) * ${DUST}.0 * acc[i].w * 3.0 / (3.14159265 * h * h);
   out.depth = select(clip.w - view.origin, pos[i].w, thermal);
   return out;
 }
@@ -253,14 +264,21 @@ fn bounds(in: Blob) -> @location(0) vec2f {
   return vec2f(in.depth, -in.depth);
 }
 
-// Continuous 3-D value noise, sampled in each cloud's own frame, so its
-// pattern travels and turns with the cloud.
+// Continuous 3-D value noise sampled relative to the cloud center.
 @group(0) @binding(5) var grains: texture_3d<f32>;
 @group(0) @binding(6) var grainSampler: sampler;
 fn cloudNoise(p: vec3f) -> f32 {
   let f = smoothstep(vec3f(0),vec3f(1),fract(p));
   let uv = (floor(p)+f+0.5)/vec3f(textureDimensions(grains));
   return textureSampleLevel(grains,grainSampler,uv,0).r-0.5;
+}
+
+// Compress noise coordinates along the stretch and vary faster across it.
+// Using the tensor directly avoids a 180° texture flip when an axis turns
+// through vertical (the two directions along a lane are equivalent).
+fn grainOffset(q: vec2f, a: vec2f) -> vec3f {
+  let s = vec2f(a.x*q.x+a.y*q.y,a.y*q.x-a.x*q.y);
+  return vec3f(2.6*q-1.5*s,0);
 }
 
 struct DustLayers {
@@ -276,20 +294,33 @@ fn fs(in: Blob) -> DustLayers {
   if (r2 >= 1.0) { discard; }
   var modulation = 1.0;
   if (in.structure>0.0) {
-    // Beads along the streak: dense knots and thin stretches of one lane.
-    let along = dot(in.q,in.axis.xy);
-    let across = dot(in.q,vec2f(-in.axis.y,in.axis.x));
-    let p = vec3f(2.2*along+in.axis.z, 0.6*across, in.axis.w);
-    let n = 1.6*cloudNoise(p) + 0.8*cloudNoise(2.3*p+17.0);
-    // exp of the noise over its mean (1.24, measured by sampling this
-    // smoothed lattice noise), clamped so a knot can't take a whole cloud
-    modulation = mix(1.0,clamp(exp(2.0*n)/1.24,0.15,4.0),in.structure);
+    // Redistribute opacity around each ring. Four quarter-turns permute
+    // the same weights, so their mean is exactly one for every cloud.
+    let q = in.q;
+    let t = vec2f(-q.y,q.x);
+    let a = in.pattern.xy;
+    let seed = vec3f(in.pattern.zw,in.pattern.z-in.pattern.w);
+    let u = grainOffset(q,a);
+    let v = grainOffset(t,a);
+    let w = exp2(5.5*vec4f(cloudNoise(seed+u),cloudNoise(seed+v),
+                          cloudNoise(seed-u),cloudNoise(seed-v)));
+    modulation = mix(1.0,4.0*w.x/dot(w,vec4f(1)),in.structure);
   }
   // Concentrate part of a resolved cloud into a half-radius core.
   // Four times the peak compensates for one quarter of the area.
   let core = max(0.0,1.0-4.0*r2);
   let profile = mix((1.0-r2)*(1.0-r2),4.0*core*core,0.38*in.structure);
-  let tau = in.tau * profile * modulation;
+  var column = profile*modulation;
+  if (in.spine > 0.0) {
+    // Project onto the short axis without a half-angle or sign choice.
+    // Divide width by 2.5 and multiply peak by 2.5 to conserve opacity.
+    let a = normalize(in.pattern.xy);
+    let q = in.q;
+    let across2 = 0.5*(r2-dot(a,vec2f(q.x*q.x-q.y*q.y,2.0*q.x*q.y)));
+    let strand = max(0.0,1.0-r2-5.25*max(0.0,across2));
+    column = mix(column,2.5*strand*strand,in.spine);
+  }
+  let tau = in.tau * column;
   let grid = layers(textureLoad(boundsMap, vec2i(in.position.xy), 0).xy);
   // Linear weights avoid popping as a cloud crosses a layer boundary.
   let z = (in.depth - grid.near) / grid.step;
@@ -399,7 +430,7 @@ const YOUNG_LIGHT = 48.0;
 
 /*
 The pink glow of hydrogen lit by a new cluster's hottest stars (Hα, with a
-little Hβ and [O III] blue): drawn around the cluster's cloud, as bright in
+little Hβ and [O III] blue): drawn around each stellar association, as bright in
 all as its stars × NEBULA_LIGHT, and fading as those stars die within about
 12 million years. Its radius starts at 0.03 units (90 pc, about the spread
 of the cluster's stars) and grows 12 pc per million years, as lit gas
@@ -524,13 +555,20 @@ struct Field {
   if(clip.z > 1.0 || star.resolved >= 1.0) { return out; }
   let k = kernelAt(clip);
   let q = vec2f(f32(v&1u),f32(v>>1u))*2.0-1.0;
-  var radius = clamp(k.x,4.0,min(224.0,max(5.0,0.14*min(view.pixels.x,view.pixels.y))));
+  let limit = min(224.0,max(5.0,0.14*min(view.pixels.x,view.pixels.y)));
+  var radius = clamp(k.x,4.0,limit);
   // A newborn association is still compact even far from the disk.
   // Gradually let its light join the surrounding stellar population.
   if (colors[i] >> 24u == ${KIND.young}u) {
     let age = (view.time-pos[i].w)*MYR_PER_TIME;
     let association = clamp(0.045*view.focal.y*view.pixels.y/(2.0*clip.w),4.0,12.0);
-    radius = mix(min(radius,association),radius,smoothstep(60.0,350.0,age));
+    radius = mix(min(radius,association),radius,smoothstep(30.0,205.0,age));
+  } else if (view.synthesis > 0.5) {
+    // Equal tracer counts need not imply equal light. Spread unusually
+    // luminous unresolved populations over more area at fixed total flux.
+    let lum = dot(star.color,vec3f(0.2126,0.7152,0.0722));
+    let relative = lum / max(1e-8,view.brightness*pow(view.refDist/clip.w,2.0));
+    radius = min(limit,radius*sqrt(clamp(relative,1.0,2.0)));
   }
   let shape = ellipse(q,k.yz*smoothstep(4.0,12.0,radius));
   // Stratify the continuous LOD blend across tracers. A fixed hash of
@@ -580,6 +618,8 @@ struct Glow {
   @location(1) @interpolate(flat) color: vec3f,
   @location(2) @interpolate(flat) depth: f32,
   @location(3) @interpolate(flat) gas: vec3f,
+  @location(4) @interpolate(flat) rim: vec4f,
+  @location(5) @interpolate(flat) gradient: vec2f,
 }
 
 const CORNERS = array<vec2f, 6>(
@@ -587,16 +627,21 @@ const CORNERS = array<vec2f, 6>(
   vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1),
 );
 
-// a cloud that has made its cluster in the last NEBULA_LIFE million years,
-// as a soft disk of pink light
+// Each association follows its brightest member. The simpler gas view
+// uses one light per spent cloud, as do scenes without member data.
+@group(0) @binding(12) var<storage,read> groups: array<vec2u>;
 @vertex
-fn vsNebula(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Glow {
+fn vsNebula(@builtin(vertex_index) v: u32, @builtin(instance_index) index: u32) -> Glow {
   var out: Glow;
   out.position = vec4f(2, 2, 2, 1);
+  var i = index;
+  let grouped = view.associations > 0.5;
+  if (grouped) { i = groups[index].x; }
   let packed = colors[i];
-  if (packed >> 24u != ${KIND.spent}u) { return out; }
+  if (packed >> 24u != select(${KIND.spent}u,${KIND.young}u,grouped)) { return out; }
   let cloud = pos[i];
-  // a spent cloud keeps the time it made its cluster in w
+  var weight = f32(packed & 0xffffu)/256.0;
+  if (grouped) { weight = f32(groups[index].y)/4096.0; }
   let age = (view.time - cloud.w) * MYR_PER_TIME;
   if (age < 0.0 || age >= NEBULA_LIFE) { return out; }
   let clip = view.viewProj * vec4f(cloud.xyz, 1);
@@ -609,7 +654,13 @@ fn vsNebula(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> G
   if (view.structured > 0.5) {
     let env = environment(cloud.xyz);
     let dense = env.density / (0.001 + env.density);
+    // Smaller groups ionize smaller volumes. The surrounding density
+    // slows the apparent growth of each expanding shell.
+    if (grouped) { radius *= clamp(pow(weight/8.0,1.0/3.0),0.45,1.3); }
     radius *= mix(1.85,1.05,dense);
+    let seed = hash2(i)*6.2831853;
+    out.rim = vec4f(cos(seed.x),sin(seed.x),cos(seed.y),smoothstep(2.0,6.0,radius/pixel));
+    out.gradient = env.gradient/(0.5+length(env.gradient));
     shape = stretch(q,env.strain,0.4*smoothstep(1.5,5.0,radius/pixel));
     let excitation = (1.0-smoothstep(1.0,7.0,age))/(1.0+metals(packed));
     out.gas = vec3f(smoothstep(0.0,6.0,age),excitation,dense);
@@ -622,7 +673,7 @@ fn vsNebula(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> G
   if (view.synthesis > 0.5) {
     ionizing = population(age,packed).w * (1.0-smoothstep(9.0,NEBULA_LIFE,age));
   }
-  let light = f32(packed & 0xffffu) / 256.0 * NEBULA_LIGHT * ionizing;
+  let light = weight * NEBULA_LIGHT * ionizing;
   // spread as (1 - r²) over the disk, whose pixels number π (h / pixel)²
   let spread = 2.0 / (3.14159265 * (h / pixel) * (h / pixel));
   let emission = select(NEBULA, recolor(NEBULA, vec3f(1.0, 0.065, 0.24)), view.photographic > 0.5);
@@ -645,7 +696,16 @@ fn fsNebula(in: Glow) -> Sources {
   if (view.structured > 0.5) {
     // Projected profiles each integrate to pi/2 on the unit disk.
     let core = 1.5*(1.0-r2)*(1.0-r2);
-    let shell = 3.0*r2*(1.0-r2);
+    // Move hydrogen into an expanding rim. Both radial profiles integrate
+    // to pi/2. Opposite arcs trade brightness, preserving that integral.
+    // Brighten the front facing denser gas. Smaller ripples vary per
+    // association and fade away when the shell becomes unresolved.
+    let axis = in.rim.xy;
+    let q = vec2f(dot(in.q,axis),dot(in.q,vec2f(-axis.y,axis.x)));
+    let ripple = sin(dot(q,vec2f(4,2))) + 0.8*in.rim.z*sin(dot(q,vec2f(-3,8)))
+               + 0.4*sin(dot(q,vec2f(13,-5)));
+    let arcs = 1.0+0.95*tanh(3.0*dot(in.q,in.gradient)+ripple)*in.rim.w;
+    let shell = mix(3.0*r2,10.0*r2*r2*r2,in.gas.x)*(1.0-r2)*arcs;
     let hydrogen = mix(1.0-r2,shell,0.22+0.63*in.gas.x);
     let oxygen = 0.33*in.gas.y;
     let reflection = 0.11*in.gas.z;
@@ -1589,7 +1649,15 @@ export const makeRenderer = (device, context, format) => {
                 ]
               : []),
             spectraInput,
-            ...(p === nebulaPipeline ? [flowInput] : []),
+            ...(p === nebulaPipeline
+              ? [
+                  flowInput,
+                  {
+                    binding: 12,
+                    resource: {buffer: sim.associations ?? sim.pos},
+                  },
+                ]
+              : []),
           ],
         }),
       );
@@ -1701,6 +1769,8 @@ export const makeRenderer = (device, context, format) => {
       viewData[48] = v.time - previous.time;
     }
     viewData[49] = v.dustAmount ?? 1;
+    const grouped = !!(v.structured && sim.associationCount);
+    viewData[50] = Number(grouped);
     device.queue.writeBuffer(viewBuf, 0, viewData);
     previous = accumulate
       ? {key, time: v.time, matrix: viewData.subarray(0, 16)}
@@ -1777,7 +1847,9 @@ export const makeRenderer = (device, context, format) => {
         stars.draw(n, 1, start);
       stars.setPipeline(nebulaPipeline);
       stars.setBindGroup(0, nebulaGroup);
-      for (const [first, count] of sim.clouds) stars.draw(6, count, 0, first);
+      if (grouped) stars.draw(6, sim.associationCount);
+      else
+        for (const [first, count] of sim.clouds) stars.draw(6, count, 0, first);
     }
     stars.end();
 

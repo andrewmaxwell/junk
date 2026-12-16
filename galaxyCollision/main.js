@@ -132,7 +132,7 @@ const params = {
   // slow down close passes, speed through the long quiet stretches
   pacing: true,
   bloom: 0.4,
-  starlight: 0.99,
+  starlight: 1,
   // gas dims and reddens the light behind it
   dust: true,
   // dust per gas mass, in units of the Milky Way's
@@ -277,7 +277,13 @@ const restart = async ({view} = {}) => {
   const vel = new Float32Array(total * 4);
   const colors = new Uint32Array(total);
   const mass = new Float32Array(total);
+  const associations = new Uint32Array(
+    made.reduce((n, m) => n + m.associations.length, 0),
+  );
+  let groupOffset = 0;
   made.forEach((m, i) => {
+    associations.set(m.associations, groupOffset);
+    groupOffset += m.associations.length;
     pos.set(m.pos, starts[i] * 4);
     vel.set(m.vel, starts[i] * 4);
     colors.set(m.colors, starts[i]);
@@ -293,6 +299,7 @@ const restart = async ({view} = {}) => {
     colors,
     mass,
     layouts.map((l, i) => [starts[i], l.bulge]),
+    associations,
   );
   // Bulge and disk tracers are contiguous, including future stars.
   sim.starRanges = counts.map((count, i) => [starts[i], count]);

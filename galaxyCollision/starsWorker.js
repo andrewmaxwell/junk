@@ -11,5 +11,6 @@ onmessage = ({data: {id, galaxy, stars, seed: s, start}}) => {
     made.vel.buffer,
     made.colors.buffer,
     made.mass.buffer,
+    made.associations.buffer,
   ]);
 };

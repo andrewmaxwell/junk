@@ -583,6 +583,9 @@ export const makeParticles = (g, stars, start = 0) => {
   });
   const firstCloud = start + L.bulge + L.disk + L.dark;
 
+  // Up to three associations per complex. Keep the original random draw
+  // order so adding internal structure doesn't reshuffle massive particles.
+  const groups = new Array(3 * L.clouds);
   const oldStars = Math.round(L.disk * (1 - YOUNG));
   const gasClouds = clouds.filter((c) => c.birth === null).length;
   const gasMass = gasClouds ? GAS : 0;
@@ -622,28 +625,50 @@ export const makeParticles = (g, stars, start = 0) => {
       continue;
     }
     // a young star, in one of the clusters
-    const ci = Math.floor(random() * clouds.length);
+    const pick = random() * clouds.length;
+    const ci = Math.floor(pick);
     const c = clouds[ci];
-    const x = c.x + 0.06 * s * gauss();
-    const y = c.y + 0.06 * s * gauss();
-    const z = c.z + 0.03 * s * Math.atanh(2 * random() - 1 || 0);
+    const branch = pick - ci;
+    const slot = 3 * ci + (branch < 0.52 ? 0 : branch < 0.83 ? 1 : 2);
+    const dx = gauss(),
+      dy = gauss(),
+      dz = Math.atanh(2 * random() - 1 || 0);
+    // A group's first member sets its location within the molecular cloud.
+    // Later members scatter over tens of pc around that site.
+    const group = (groups[slot] ??= {
+      x: c.x + 0.044 * s * dx,
+      y: c.y + 0.044 * s * dy,
+      z: c.z + 0.021 * s * dz,
+      peak: 0,
+      light: 0,
+    });
+    const spread = group.light ? 0.011 * s : 0;
+    const x = group.x + spread * dx;
+    const y = group.y + spread * dy;
+    const z = group.z + 0.55 * spread * dz;
     const lum = brightness();
     // the cloud's glow, once its stars light it, goes as their light
     c.glow += lum;
+    group.light += lum;
+    if (lum > group.peak) {
+      group.peak = lum;
+      group.star = start + i;
+    }
     if (c.birth === null) {
       // not born yet: where it will be around its cloud, and how it moves
       // relative to it
       const vc = circularSpeed(g, Math.hypot(c.R, c.z));
       const sigma = 0.02 * vc;
-      const [ux, uy, uz] = [gauss(), gauss(), 0.6 * gauss()].map(
-        (u) => u * sigma,
+      // Shared drift plus internal dispersion. The tracers disperse
+      // under the ordinary integrator once the parent forms stars.
+      const kick = [gauss(), gauss(), 0.6 * gauss()];
+      const drift = (group.drift ??= kick);
+      const [ux, uy, uz] = kick.map(
+        (u, d) => sigma * (0.8 * drift[d] + 0.45 * u),
       );
-      const dx = x - c.x;
-      const dy = y - c.y;
-      const dz = z - c.z;
       const j = i * 4;
       for (let d = 0; d < 3; d++) {
-        pos[j + d] = world(dx, dy, dz, d);
+        pos[j + d] = world(x - c.x, y - c.y, z - c.z, d);
         vel[j + d] = world(ux, uy, uz, d);
       }
       vel[j + 3] = firstCloud + ci;
@@ -698,5 +723,14 @@ export const makeParticles = (g, stars, start = 0) => {
       vel[k * 4 + d] -= drift[d + 3] / total;
     }
   }
-  return {pos, vel, colors, mass};
+  // Each pair tracks a live stellar position and the group's total
+  // ionizing-light weight. Unoccupied branches produce no glow.
+  const associations = new Uint32Array(2 * groups.filter(Boolean).length);
+  let at = 0;
+  for (const group of groups) {
+    if (!group) continue;
+    associations[at++] = group.star;
+    associations[at++] = Math.round(group.light * 4096);
+  }
+  return {pos, vel, colors, mass, associations};
 };

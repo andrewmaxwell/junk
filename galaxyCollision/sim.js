@@ -775,7 +775,7 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
 
   // all the particles: pos, vel and colors as galaxies.js makes them, and
   // each one's mass. `cores` lists [first, count] of each galaxy's bulge.
-  sim.setParticles = (pos, vel, colors, mass, cores) => {
+  sim.setParticles = (pos, vel, colors, mass, cores, associations) => {
     for (const b of owned) b.destroy();
     sim.count = colors.length;
     const make = (data) => {
@@ -805,6 +805,9 @@ export const makeSim = (device, {grid: GRID_SIZE = GRID} = {}) => {
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
     owned = [sim.pos, sim.vel, sim.colors, sim.acc, readback];
+    sim.associationCount = (associations?.length ?? 0) / 2;
+    sim.associations = sim.associationCount ? make(associations) : null;
+    if (sim.associations) owned.push(sim.associations);
     // runs of clouds [first, count], gas or spent, for drawing dust
     sim.clouds = [];
     for (let i = 0; i < sim.count; i++) {

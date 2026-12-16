@@ -688,15 +688,19 @@ if (want(10)) {
       device.queue.writeBuffer(b, 0, data);
       return b;
     };
+    const sheetSize = 16384;
     const sim = {
       count: 1,
       clouds: [],
-      vel: buffer(new Float32Array(256)),
+      associations: buffer(new Uint32Array([1, 8 * 4096])),
+      vel: buffer(new Float32Array(sheetSize * 4)),
       pos: buffer(
-        Float32Array.from({length: 256}, (_, i) => Number(i % 4 === 3)),
+        Float32Array.from({length: sheetSize * 4}, (_, i) =>
+          Number(i % 4 === 3),
+        ),
       ),
       acc: buffer(new Float32Array(4)),
-      colors: buffer(new Uint32Array(64).fill(0xffffffff)),
+      colors: buffer(new Uint32Array(sheetSize).fill(0xffffffff)),
     };
     const target = device.createTexture({
       size: [129, 129],
@@ -728,6 +732,7 @@ if (want(10)) {
         refDist: 1,
         time,
         thermal,
+        structured: !!sim.associationCount,
         photographic: !thermal,
         synthesis: false,
         soft: 0.006,
@@ -779,6 +784,64 @@ if (want(10)) {
     await frame(2, 0, 1, 0, dx);
     result.panning = await frame(2.16, 0, 0.85, 0);
     result.jump = await frame(4, 0, 0.85, 0);
+    // Uniform sheet of randomly placed unresolved stars. Measure contrast
+    // away from the edges with no dust, history, bloom or compact sources.
+    let seed = 12345;
+    const sheet = Float32Array.from({length: sheetSize * 4}, (_, i) => {
+      if (i % 4 >= 2) return i % 4 === 3 ? 1 : 0;
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      return seed / 2 ** 31 - 1;
+    });
+    sim.count = sheetSize;
+    device.queue.writeBuffer(sim.pos, 0, sheet);
+    await render(1, 0, 0.05);
+    const patch = device.createBuffer({
+      size: 64 * 512,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = device.createCommandEncoder();
+    enc.copyTextureToBuffer(
+      {texture: target, origin: [32, 32]},
+      {buffer: patch, bytesPerRow: 512},
+      [64, 64],
+    );
+    device.queue.submit([enc.finish()]);
+    await patch.mapAsync(GPUMapMode.READ);
+    const data = new DataView(patch.getMappedRange());
+    let sum = 0,
+      sum2 = 0;
+    for (let i = 0; i < data.byteLength; i += 8) {
+      const red = data.getFloat16(i, true);
+      sum += red;
+      sum2 += red * red;
+    }
+    result.rms = Math.sqrt((4096 * sum2) / (sum * sum) - 1);
+    result.mean = sum / 4096;
+    patch.unmap();
+    patch.destroy();
+    sim.count = 64;
+    // Isolate the nebular pass. The second tracer lights the group only
+    // between birth and the death of the ionizing population.
+    const {KIND, MYR_PER_TIME} = await import('./galaxies.js');
+    sim.starRanges = [];
+    sim.associationCount = 1;
+    device.queue.writeBuffer(sim.pos, 16, new Float32Array(4));
+    device.queue.writeBuffer(
+      sim.colors,
+      4,
+      new Uint32Array([KIND.unbornYoung << 24]),
+    );
+    const waiting = await render(0, 0, 0.05);
+    device.queue.writeBuffer(
+      sim.colors,
+      4,
+      new Uint32Array([KIND.young << 24]),
+    );
+    const active = await render(0, 0, 0.05, 5 / MYR_PER_TIME);
+    const faded = await render(0, 0, 0.05, 13 / MYR_PER_TIME);
+    result.emission = active[0] > waiting[0] && waiting[0] === faded[0];
+    sim.associationCount = 0;
+    delete sim.starRanges;
     // No clouds in this scene. Even an empty heat map must finish loading.
     renderer.resetExposure();
     await render(0, 0, 1, 0, 0, true);
@@ -789,10 +852,25 @@ if (want(10)) {
     renderer.resetExposure();
     await pending;
     result.reset = !renderer.exposed(true) && !renderer.exposed(false);
-    for (const b of [line, target, sim.pos, sim.vel, sim.acc, sim.colors])
+    for (const b of [
+      line,
+      target,
+      sim.associations,
+      sim.pos,
+      sim.vel,
+      sim.acc,
+      sim.colors,
+    ])
       b.destroy();
     return result;
   });
+  expect(
+    // Original field measured 13.16% at mean 0.268. Guard against
+    // suppressing contrast by simply changing the exposure.
+    r.rms < 0.075 && Math.abs(r.mean - 0.268) < 0.015,
+    `uniform starlight RMS contrast ${(r.rms * 100).toFixed(2)}%, mean ${r.mean.toFixed(3)}`,
+  );
+  expect(r.emission, 'an association illuminates its nebula only while young');
   expect(
     r.gasReady && r.reset,
     'gas-first startup and scene reset during exposure readback',
@@ -935,7 +1013,7 @@ if (want(12)) {
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
     const pos = base.slice();
-    const sample = async (structured, dx, dy) => {
+    const sample = async (structured, dx, dy, heatAmount) => {
       for (let i = 0; i < N; i++) {
         pos[i * 4] = base[i * 4] + dx;
         pos[i * 4 + 1] = base[i * 4 + 1] + dy;
@@ -955,7 +1033,9 @@ if (want(12)) {
         bloom: 0,
         starlight: 0,
         structured,
-        dust: true,
+        dust: heatAmount === undefined,
+        thermal: heatAmount !== undefined,
+        dustAmount: heatAmount ?? 1,
       });
       encoder.copyTextureToBuffer(
         {texture: target, origin: [32, 32]},
@@ -977,6 +1057,44 @@ if (want(12)) {
       out.plain.push(await sample(false, dx, dy));
       out.streaked.push(await sample(true, dx, dy));
     }
+    // Isolate one resolved cloud. Nudge the flow either side of vertical
+    // and through zero strain. Neither should flip the cloud's texture.
+    sim.clouds = [[0, 1]];
+    base.fill(10, 0, N * 4);
+    base.set([0, 0, 0, 0], 0);
+    acc[3] = (Math.PI * 0.05 ** 2) / 3000;
+    device.queue.writeBuffer(sim.acc, 0, acc);
+    const probe = async (stretch, sign) => {
+      for (let i = 0; i < grid ** 3; i++) {
+        const x = (i % grid) * 8 - 28;
+        const y = (Math.floor(i / grid) % grid) * 8 - 28;
+        flow.set([-stretch * x + sign * y, stretch * y, 0, 10000], i * 4);
+      }
+      device.queue.writeBuffer(sim.gasFlow, 0, flow);
+      const values = [];
+      for (const dy of [0.01, 0.02, 0.03, 0.04])
+        values.push(await sample(true, 0.006, dy));
+      return values;
+    };
+    out.jumps = [];
+    for (const stretch of [10000, 0]) {
+      const left = await probe(stretch, -1);
+      const right = await probe(stretch, 1);
+      out.jumps.push(Math.max(...left.map((g, i) => Math.abs(g - right[i]))));
+    }
+    // Without shear, four quarter-turns on one ring should recover the
+    // analytic profile, even if the four rays see very different knots.
+    flow.fill(0);
+    device.queue.writeBuffer(sim.gasFlow, 0, flow);
+    out.ring = [];
+    let x = 0.015,
+      y = 0.01;
+    out.r2 = (x * x + y * y) / 0.05 ** 2;
+    for (let i = 0; i < 4; i++) {
+      out.ring.push(await sample(true, x, y));
+      [x, y] = [-y, x];
+    }
+    out.heat = [await sample(true, 0, 0, 1), await sample(true, 0, 0, 4)];
     for (const b of [target, pixels, sim.pos, sim.colors, sim.acc, sim.gasFlow])
       b.destroy();
     return {mean, ...out};
@@ -1001,6 +1119,21 @@ if (want(12)) {
   };
   const average = (list) =>
     list.reduce((sum, g) => sum + depth(g), 0) / list.length;
+  expect(
+    r.jumps.every((j) => j <= 1),
+    `dust continuity at vertical and zero strain (green channel jumps ${r.jumps})`,
+  );
+  expect(
+    r.heat[0] > 0 && r.heat[0] === r.heat[1],
+    `gas heat independent of dust amount (${r.heat})`,
+  );
+  const profile = 0.62 * (1 - r.r2) ** 2 + 0.38 * 4 * (1 - 4 * r.r2) ** 2;
+  const ring = average(r.ring);
+  expect(
+    Math.abs(ring - profile) < 0.02 &&
+      Math.max(...r.ring) > Math.min(...r.ring),
+    `single cloud keeps its radial profile (expected ${profile.toFixed(3)}, got ${ring.toFixed(3)})`,
+  );
   const plain = average(r.plain);
   const streaked = average(r.streaked);
   console.log(

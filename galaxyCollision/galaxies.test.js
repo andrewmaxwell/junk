@@ -164,3 +164,44 @@ test('stars waiting to be born will start out near their cloud, moving with it',
     assert.ok(birth <= 0 && birth >= BIRTH.first, `born at ${birth}`);
   }
 });
+
+test('stellar associations partition each cloud’s light and track global star indices', () => {
+  seed(71);
+  const start = 97000;
+  const {associations, colors, vel} = makeParticles(
+    makeGalaxy({}),
+    12000,
+    start,
+  );
+  const peaks = new Set();
+  const clouds = new Map();
+  let light = 0,
+    total = 0;
+  for (let i = 0; i < colors.length; i++) {
+    const kind = colors[i] >>> 24;
+    if (kind === KIND.young || kind === KIND.unbornYoung)
+      total += colors[i] & 65535;
+  }
+  for (let j = 0; j < associations.length; j += 2) {
+    const i = associations[j] - start;
+    assert.ok(!peaks.has(i));
+    peaks.add(i);
+    assert.ok(unborn(colors[i]) || colors[i] >>> 24 === KIND.young);
+    light += associations[j + 1];
+    if (!unborn(colors[i])) continue;
+    const parent = vel[i * 4 + 3] - start;
+    assert.equal(colors[parent] >>> 24, KIND.cloud);
+    const info = clouds.get(parent) ?? {count: 0, weight: 0};
+    info.count++;
+    info.weight += associations[j + 1];
+    clouds.set(parent, info);
+  }
+  assert.ok(Math.abs(light - total) < peaks.size);
+  for (const [cloud, {count, weight}] of clouds) {
+    assert.ok(count >= 1 && count <= 3);
+    assert.ok(Math.abs(weight / 16 - (colors[cloud] & 65535)) < 1);
+  }
+  assert.ok(
+    [...clouds.values()].filter((c) => c.count > 1).length > clouds.size * 0.8,
+  );
+});
