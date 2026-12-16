@@ -46,7 +46,7 @@ struct Params {
   maxBrightness: f32,
   /**
    * How SDR screens show brightness over 1: 0 clips it, 1 eases it into
-   * white (toneMap), 2 is a filmic curve (agx)
+   * white (toneMap), 2 is a filmic curve (agx), 3 rolls off into HDR
    */
   toneMap: u32,
   /**
@@ -148,6 +148,15 @@ struct Params {
   fogWisps: f32,
   /** Roughly how big the wisps are, in world units */
   fogWispSize: f32,
+  photonCount: u32,
+  rowOffset: u32,
+  denoiseMix: f32,
+  balance: vec3f,
+  saturation: f32,
+  tent: u32,
+  envWidth: u32,
+  envHeight: u32,
+  envRotation: f32,
 }
 
 const NONE = 0xffffffffu;

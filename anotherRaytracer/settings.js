@@ -3,19 +3,33 @@
 
 import {scenes} from './scenes.js';
 
+export const qualities = {
+  interactive: {scale: 0.5, spp: 128, noise: 0.04, clamp: 20, strength: 1},
+  preview: {scale: 1, spp: 512, noise: 0.015, clamp: 50, strength: 1},
+  final: {scale: 2, spp: 4096, noise: 0, clamp: 0, strength: 0.45},
+};
+
 export const defaults = {
+  quality: 'preview',
+  temperature: 6500,
+  tint: 0,
+  saturation: 1,
+  strength: 1,
   /** See `scenes` in scenes.js */
   scene: 'shafts',
+  environment: 'off',
+  environmentEV: 0,
+  rotation: 0,
   /** 'mis', 'light' or 'bsdf'; see `sampling` in shaders/common.js */
   sampling: 'mis',
   /** Caustics from photons, or only from paths from the camera; see photons.js */
   photons: true,
   /** Cap on bounced light per sample; 0 for none. See `maxIndirect` in shaders/common.js */
-  clamp: 20,
+  clamp: 50,
   /** Rendered pixels per CSS pixel. 2 is sharp on retina screens, but 4x slower. */
   scale: 1,
   /** Stop refining after this many samples per pixel */
-  spp: 4096,
+  spp: 512,
   /**
    * In HDR, how many times brighter than white lights may get. Browsers don't
    * say how much headroom the screen has; brighter than it just clips.
@@ -26,7 +40,7 @@ export const defaults = {
    * display brightness from 0 to 1; 0 to refine everything. See
    * `noiseThreshold` in shaders/common.js
    */
-  noise: 0.02,
+  noise: 0.015,
   /** How strongly glass splits light into rainbows. See `dispersion` in shaders/common.js. Scenes can change this default. */
   dispersion: 1,
   /** Show the image denoised; see shaders/denoise.js */
@@ -48,13 +62,13 @@ export const defaults = {
   /** How SDR screens show brightness over 1: 'filmic', 'ease' or 'clip'; see `toneMap` in shaders/common.js */
   tone: 'filmic',
   /** Darkening toward the corners, 0 to 1; see `vignette` in shaders/common.js */
-  vignette: 0.5,
+  vignette: 0.3,
   /** Deepens shadows and brightens highlights, 1 for none; see applyContrast in shaders/tone.js. Scenes can change this default. */
-  contrast: 1.25,
+  contrast: 1.1,
   /** Film grain, as a fraction of white; see `grain` in shaders/common.js */
-  grain: 0.015,
+  grain: 0.002,
   /** Colored fringes toward the corners; see `aberration` in shaders/common.js */
-  aberration: 0.002,
+  aberration: 0,
   /** Brightens or darkens the display, in stops (doublings). Scenes can change this default. */
   exposure: 0,
   /**
@@ -87,10 +101,26 @@ for (const [key, value] of Object.entries(defaults)) {
           : param,
   });
 }
-if (!(settings.scene in scenes)) settings.scene = defaults.scene;
+if (!Object.hasOwn(scenes, settings.scene)) settings.scene = defaults.scene;
+if (!Object.hasOwn(qualities, settings.quality))
+  settings.quality = defaults.quality;
+
+export const preset = () =>
+  qualities[/** @type {keyof typeof qualities} */ (settings.quality)];
+export const applyQuality = () =>
+  Object.assign(settings, preset(), {denoise: true});
+const sceneDefaults = new Map();
+function currentDefaults() {
+  if (!sceneDefaults.has(settings.scene))
+    sceneDefaults.set(settings.scene, scenes[settings.scene]().defaults ?? {});
+  return sceneDefaults.get(settings.scene);
+}
 
 /** Settings each scene can pick its own default for; see `Scene` in scenes.js */
 const sceneKeys = [
+  'environment',
+  'environmentEV',
+  'rotation',
   'fog',
   'fogForward',
   'fogBlue',
@@ -101,11 +131,12 @@ const sceneKeys = [
   'exposure',
   'contrast',
   'detail',
-  'noise',
+  ...Object.keys(qualities.preview),
 ];
 /** The default for a setting in this scene, which the URL leaves out */
 const sceneDefault = (/** @type {string} */ key) =>
-  scenes[settings.scene]().defaults?.[key] ??
+  currentDefaults()[key] ??
+  preset()[/** @type {keyof typeof qualities.preview} */ (key)] ??
   defaults[/** @type {keyof Settings} */ (key)];
 
 /** Sets sceneKeys to this scene's defaults, except ones the URL sets if keepUrl */
@@ -120,7 +151,11 @@ useSceneDefaults(true);
 export const saveSettings = () => {
   const url = new URL(location.href);
   for (const [key, value] of Object.entries(settings)) {
-    if (value === sceneDefault(key)) url.searchParams.delete(key);
+    if (
+      (key === 'environment' && value === 'local') ||
+      value === sceneDefault(key)
+    )
+      url.searchParams.delete(key);
     else url.searchParams.set(key, String(value));
   }
   history.replaceState(null, '', url);
@@ -137,7 +172,7 @@ export const saveParamSoon = (
   /** @type {() => string | null} */ value,
 ) => {
   clearTimeout(saveTimers[name]);
-  saveTimers[name] = setTimeout(() => {
+  saveTimers[name] = window.setTimeout(() => {
     const url = new URL(location.href);
     const v = value();
     if (v === null) url.searchParams.delete(name);
@@ -151,20 +186,5 @@ export const view = {
   paused: false,
   /** Highlight the tiles adaptive sampling is still refining */
   showTiles: false,
-  hdr: matchMedia('(dynamic-range: high)').matches,
-};
-// HDR is remembered per browser, since some (Chrome on macOS, as of 154) say
-// the screen is HDR but then show HDR canvases clipped
-try {
-  const saved = localStorage.getItem('anotherRaytracer.hdr');
-  if (saved) view.hdr = saved === 'on';
-} catch {
-  // Storage blocked; use the default
-}
-export const rememberHdr = () => {
-  try {
-    localStorage.setItem('anotherRaytracer.hdr', view.hdr ? 'on' : 'off');
-  } catch {
-    // Storage blocked; the choice lasts until reload
-  }
+  hdr: false,
 };

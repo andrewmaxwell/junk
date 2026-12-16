@@ -50,7 +50,8 @@ export const resetCamera = () => {
   camera.pitch = Math.asin(offset[1] / camera.distance);
   camera.focus = scene.camera.focus ?? camera.distance;
   sceneCamera = cameraParam();
-  cameraMoved();
+  restart();
+  saveCamera();
 };
 
 /** Moves the camera to where the URL has it, if it does */

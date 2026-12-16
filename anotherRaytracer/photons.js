@@ -67,15 +67,17 @@ export const photonEmitters = (objects, lasers) => {
       // A plate's area as the light sees it, as photons aim at it by area
       // (sampleAim in shaders/photons.js); a ball's around anything else
       const crossSection =
-        target.shape === PLATE
-          ? (4 *
-              target.halfWidth *
-              target.halfHeight *
-              Math.abs(
-                toTarget.reduce((sum, x, k) => sum + x * target.normal[k], 0),
-              )) /
-            d
-          : Math.PI * r * r;
+        light.sky && light.id === -1
+          ? Math.PI * r * r
+          : target.shape === PLATE
+            ? (4 *
+                target.halfWidth *
+                target.halfHeight *
+                Math.abs(
+                  toTarget.reduce((sum, x, k) => sum + x * target.normal[k], 0),
+                )) /
+              d
+            : Math.PI * r * r;
       const weight = brightness * solidAngle(bounds(light), d) * crossSection;
       if (weight > 0) emitters.push({weight, values: [i, j]});
     }

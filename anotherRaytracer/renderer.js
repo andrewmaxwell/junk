@@ -1,6 +1,7 @@
 // The WebGPU side: the shaders' pipelines and buffers, and drawing frames.
 // Samples add up across frames until something restarts them.
 
+import {whiteBalance} from './photography.js';
 import {albedoTable} from './ggx.js';
 import {settings, toneCurves, view} from './settings.js';
 import {
@@ -30,12 +31,6 @@ const canvas = /** @type {HTMLCanvasElement} */ (
   document.querySelector('canvas')
 );
 const stats = /** @type {HTMLElement} */ (document.querySelector('#stats'));
-
-/**
- * In SDR, lights clamp at the brightness each tone curve shows as white
- * (see shaders/tone.js): about 4 for toneMap, and 2^AGX_MAX_EV for agx
- */
-const sdrWhite = {clip: 1, ease: 4, filmic: 16};
 
 /**
  * How far around a point the first frame gathers photons from, in units of
@@ -89,17 +84,32 @@ device.lost.then((info) =>
 );
 
 const context = /** @type {GPUCanvasContext} */ (canvas.getContext('webgpu'));
-/** Sets the canvas up for view.hdr */
-export const configure = () =>
-  context.configure({
-    device,
-    // Float, so values over 1 survive to the screen
-    format: 'rgba16float',
-    alphaMode: 'opaque',
-    // 'extended' shows values over 1 as brighter than white
-    toneMapping: {mode: view.hdr ? 'extended' : 'standard'},
-  });
+const dynamicRange = matchMedia('(dynamic-range: high)');
+function configure() {
+  view.hdr = dynamicRange.matches;
+  try {
+    context.configure({
+      device,
+      // Float, so values over 1 survive to the screen
+      format: 'rgba16float',
+      alphaMode: 'opaque',
+      // 'extended' shows values over 1 as brighter than white
+      toneMapping: {mode: view.hdr ? 'extended' : 'standard'},
+    });
+    const config = /** @type {any} */ (context).getConfiguration?.();
+    if (config?.toneMapping?.mode !== 'extended') view.hdr = false;
+  } catch (error) {
+    if (!view.hdr) throw error;
+    view.hdr = false;
+    context.configure({device, format: 'rgba16float', alphaMode: 'opaque'});
+  }
+}
 configure();
+dynamicRange.addEventListener('change', () => {
+  configure();
+  redraw();
+  keepGoing();
+});
 
 /** @type {(code: string) => GPUShaderModule} */
 const compile = (code) => {
@@ -157,9 +167,8 @@ const strideBuffers = [1, 2, 4, 8, 16].map((stride) =>
 /** For rough reflections' lost light; see ggx.js */
 const singleBounceBuffer = bufferWith(albedoTable(), GPUBufferUsage.UNIFORM);
 
-// Params in shaders/common.js: 4 × (vec3f + u32), then 32 scalars, padded to
-// a multiple of 16 bytes
-const paramsData = new ArrayBuffer(224);
+// 64 words matching Params in shaders/common.js
+const paramsData = new ArrayBuffer(256);
 const paramsF32 = new Float32Array(paramsData);
 const paramsU32 = new Uint32Array(paramsData);
 const paramsBuffer = device.createBuffer({
@@ -305,14 +314,14 @@ const bind = () => {
   if (!objectBuffer || !tablesBuffer || !pairsBuffer || !pixelBuffers.sums) {
     return;
   }
-  const {sums, sqGlowSums, tiles, small, rows, glow} = pixelBuffers;
+  const {sums, moments, tiles, small, rows, glow} = pixelBuffers;
   const {albedoSums, normalDepthSums, normalDepth, albedoSlope} = pixelBuffers;
   const filtered = [pixelBuffers.filtered0, pixelBuffers.filtered1];
   traceBindGroup = bindGroup(tracePipeline, {
     0: paramsBuffer,
     1: objectBuffer,
     2: sums,
-    3: sqGlowSums,
+    3: moments,
     4: tiles,
     5: photonBuffer,
     6: tablesBuffer,
@@ -331,13 +340,13 @@ const bind = () => {
   tileBindGroup = bindGroup(tilePipeline, [
     paramsBuffer,
     sums,
-    sqGlowSums,
+    moments,
     tiles,
     activeTilesBuffer,
     pixelBuffers.tileFrames,
   ]);
   glowBindGroups = [
-    {0: paramsBuffer, 1: sums, 2: sqGlowSums, 3: small},
+    {0: paramsBuffer, 1: sums, 3: small},
     {0: paramsBuffer, 3: small, 4: rows},
     {0: paramsBuffer, 4: rows, 5: glow},
   ].map((buffers, i) => bindGroup(glowPipelines[i], buffers));
@@ -346,7 +355,7 @@ const bind = () => {
     bindGroup(preparePipeline, {
       ...guides,
       1: sums,
-      2: sqGlowSums,
+      2: moments,
       3: albedoSums,
       4: normalDepthSums,
       9: filtered[0],
@@ -384,8 +393,20 @@ const bind = () => {
 
 /** Sizes the image to the canvas, and makes buffers to match */
 export const resize = () => {
-  width = Math.max(1, Math.round(canvas.clientWidth * settings.scale));
-  height = Math.max(1, Math.round(canvas.clientHeight * settings.scale));
+  const target = navigating ? Math.min(0.5, settings.scale) : settings.scale;
+  // The largest binding uses 32 bytes per pixel. Limit total working memory
+  // too, since all the guides and denoiser history together take 208 B/px.
+  const area = Math.max(1, canvas.clientWidth * canvas.clientHeight);
+  const scale = Math.min(
+    target,
+    Math.sqrt(
+      Math.min(10e6, device.limits.maxStorageBufferBindingSize / 32) / area,
+    ),
+    device.limits.maxTextureDimension2D /
+      Math.max(1, canvas.clientWidth, canvas.clientHeight),
+  );
+  width = Math.max(1, Math.floor(canvas.clientWidth * scale));
+  height = Math.max(1, Math.floor(canvas.clientHeight * scale));
   canvas.width = width;
   canvas.height = height;
   tileCount = Math.ceil(width / 8) * Math.ceil(height / 8);
@@ -402,7 +423,7 @@ export const resize = () => {
   const pixels = width * height * 16;
   pixelBuffers = {
     sums: storage(pixels),
-    sqGlowSums: storage(pixels * 2),
+    moments: storage(pixels * 2),
     tiles: storage(tileCount * 4),
     tileFrames: storage(tileCount * 4),
     // The lens glow works at one texel per tile
@@ -473,7 +494,15 @@ export const setObjects = (objects, lasers = []) => {
 };
 
 /** Sends the scene's sky (skyTable in sky.js), if it has one, the teapot and the diamond */
-export const setTables = (/** @type {Float32Array | null} */ sky) => {
+let envWidth = 0,
+  envHeight = 0;
+export const setTables = (
+  /** @type {Float32Array | null} */ sky,
+  width = 0,
+  height = 0,
+) => {
+  envWidth = width;
+  envHeight = height;
   const skyData = sky ?? new Float32Array(4);
   teapotStart = skyData.length / 4;
   tablesBuffer?.destroy();
@@ -505,6 +534,17 @@ export let activeTiles = -1;
 let restarts = 0;
 // True while the camera or an object is moving, so frames stay quick
 let moving = false;
+export let navigating = false;
+let settleAt = 0;
+let rowOffset = 0;
+let sweepSeed = 0;
+let sweepGeneration = 0;
+const photonCount = () =>
+  navigating || settings.quality === 'interactive'
+    ? PHOTONS / 4
+    : settings.quality === 'final'
+      ? PHOTONS * 2
+      : PHOTONS;
 // At most two frames are queued on the GPU: enough that it never waits for
 // the next, few enough that the camera stays responsive
 let framesInFlight = 0;
@@ -528,6 +568,10 @@ let historyView = null;
  * frames take one sample each, so they keep up with it.
  */
 export const restart = (isMoving = false) => {
+  if (!isMoving) historyView = null;
+  if (isMoving) settleAt = performance.now() + 280;
+  rowOffset = 0;
+  samplesPerFrame = 1;
   frame = 0;
   samplesPerPixel = 0;
   activeTiles = -1;
@@ -546,6 +590,7 @@ export const redraw = () => {
  * keeps the samples, but has every tile checked again
  */
 export const keepGoing = () => {
+  restarts++;
   activeTiles = -1;
 };
 
@@ -572,23 +617,22 @@ const imagePlane = (/** @type {FrameView} */ v) => ({
 });
 
 /** Fills in Params in shaders/common.js */
-const writeParams = (/** @type {FrameView} */ v) => {
+const writeParams = (/** @type {FrameView} */ v, hdr = view.hdr) => {
   paramsF32.set(v.position, 0);
   paramsU32[3] = frame;
   paramsF32.set(v.forward, 4);
-  paramsU32[7] = randomSeed++;
+  paramsU32[7] = sweepSeed;
   const {right, up} = imagePlane(v);
   paramsF32.set(right, 8);
   paramsU32[11] = samplesPerFrame;
   paramsF32.set(up, 12);
   paramsU32[15] = ['mis', 'light', 'bsdf'].indexOf(settings.sampling);
-  paramsF32[16] = settings.clamp || 1e30;
+  paramsF32[16] = navigating ? 20 : settings.clamp || 1e30;
   paramsU32[17] = objectCount;
   paramsU32[18] = width;
   paramsU32[19] = height;
-  const tone = /** @type {keyof typeof sdrWhite} */ (settings.tone);
-  paramsF32[20] = view.hdr ? settings.headroom : sdrWhite[tone];
-  paramsU32[21] = view.hdr ? 0 : toneCurves.indexOf(tone);
+  paramsF32[20] = hdr ? Math.max(1, settings.headroom) : 1;
+  paramsU32[21] = hdr ? 3 : toneCurves.indexOf(settings.tone);
   paramsF32[22] = settings.fog;
   paramsF32[23] = settings.dispersion;
   paramsF32[24] = settings.noise;
@@ -616,41 +660,72 @@ const writeParams = (/** @type {FrameView} */ v) => {
   // Shrinking each frame, so the blur fades as photons add up (Knaus and
   // Zwicker's progressive photon mapping, with alpha 2/3)
   paramsF32[46] = PHOTON_RADIUS * v.detailScale * (frame + 1) ** (-1 / 6);
-  paramsF32[47] = photonPower / PHOTONS;
+  paramsF32[47] = photonPower / photonCount();
   paramsU32[48] = paneCount;
   paramsU32[49] = v.gathers;
   paramsU32[50] = objectNodes;
   paramsF32[51] = settings.wisps;
   paramsF32[52] = settings.wispSize;
+  paramsU32[53] = photonCount();
+  paramsU32[54] = rowOffset;
+  paramsF32[55] = navigating ? 1 : settings.strength;
+  paramsF32.set(whiteBalance(settings.temperature, settings.tint), 56);
+  paramsF32[59] = settings.saturation;
+  paramsU32[60] = +(settings.quality === 'final' && !navigating);
+  paramsU32[61] = envWidth;
+  paramsU32[62] = envHeight;
+  paramsF32[63] = (settings.rotation * Math.PI) / 180;
   device.queue.writeBuffer(paramsBuffer, 0, paramsData);
 };
 
+// Split expensive stills into tile-aligned bands. Motion keeps its low-res
+// history and uses one dispatch to minimise interaction latency.
+const batchRows = () =>
+  navigating
+    ? Math.ceil(height / 8)
+    : Math.max(1, Math.floor(400000 / (width * 8)));
+
 /** Adds samples, then shows them. With trace false, only shows them. */
-const render = (/** @type {FrameView} */ v, trace = true) => {
-  writeParams(v);
+const render = (/** @type {FrameView} */ v, trace = true, hdr = view.hdr) => {
+  if (trace && rowOffset === 0) {
+    sweepSeed = randomSeed++;
+    sweepGeneration = restarts;
+  }
+  writeParams(v, hdr);
   const encoder = device.createCommandEncoder();
   const groups = [Math.ceil(width / 8), Math.ceil(height / 8)];
   if (trace) {
-    encoder.clearBuffer(activeTilesBuffer);
-    const photons = settings.photons && pairCount > 0;
+    // Share one photon map and one adaptive test across the entire sweep.
+    const first = rowOffset === 0;
+    if (first) encoder.clearBuffer(activeTilesBuffer);
+    const photons = first && settings.photons && pairCount > 0;
     if (photons) encoder.clearBuffer(photonBuffer, 0, PHOTON_CELLS * 4);
     // Photons first, for the trace to gather
     if (photons) {
       const pass = encoder.beginComputePass(timed('photons'));
       pass.setPipeline(photonPipeline);
       pass.setBindGroup(0, photonBindGroup);
-      pass.dispatchWorkgroups(PHOTONS / 64);
+      pass.dispatchWorkgroups(photonCount() / 64);
       pass.end();
     }
     // Pick the tiles that still need samples, then sample them
     const pass = encoder.beginComputePass(timed('trace'));
-    pass.setPipeline(tilePipeline);
-    pass.setBindGroup(0, tileBindGroup);
-    pass.dispatchWorkgroups(...groups);
+    if (first) {
+      pass.setPipeline(tilePipeline);
+      pass.setBindGroup(0, tileBindGroup);
+      pass.dispatchWorkgroups(...groups);
+    }
     pass.setPipeline(tracePipeline);
     pass.setBindGroup(0, traceBindGroup);
-    pass.dispatchWorkgroups(...groups);
+    const rows = Math.min(Math.ceil((height - rowOffset) / 8), batchRows());
+    pass.dispatchWorkgroups(groups[0], rows);
     pass.end();
+    rowOffset += rows * 8;
+    if (rowOffset < height) {
+      device.queue.submit([encoder.finish()]);
+      return;
+    }
+    rowOffset = 0;
   }
   const readActiveTiles = trace && !readingActiveTiles;
   if (readActiveTiles) {
@@ -744,7 +819,7 @@ const render = (/** @type {FrameView} */ v, trace = true) => {
   }
   if (readActiveTiles) {
     readingActiveTiles = true;
-    const restartsThen = restarts;
+    const restartsThen = sweepGeneration;
     activeTilesRead.mapAsync(GPUMapMode.READ).then(() => {
       const count = new Uint32Array(activeTilesRead.getMappedRange())[0];
       activeTilesRead.unmap();
@@ -764,15 +839,26 @@ const render = (/** @type {FrameView} */ v, trace = true) => {
  * paused, as many as the GPU keeps up with, or redraws if asked to
  */
 export const step = (/** @type {() => FrameView} */ describe) => {
+  const navigate = performance.now() < settleAt && settings.scale > 0.5;
+  if (navigate !== navigating && !view.paused) {
+    navigating = navigate;
+    resize();
+  }
   const done = isDone();
   // Once sampling stops, denoise the final samples, since it skips some
   // frames while sampling
-  const stopped = done || view.paused;
+  const stopped = rowOffset === 0 && (done || view.paused);
   if (stopped && !wasStopped) redrawSoon = true;
   wasStopped = stopped;
   if (framesInFlight < 2 && !stopped) {
-    if (moving) samplesPerFrame = 1;
-    samplesPerFrame = Math.min(samplesPerFrame, settings.spp - samplesPerPixel);
+    if (rowOffset === 0) {
+      if (moving || batchRows() * 8 < height) samplesPerFrame = 1;
+      samplesPerFrame = Math.min(
+        samplesPerFrame,
+        settings.spp - samplesPerPixel,
+      );
+    }
+    const generation = restarts;
     const wasMoving = moving;
     moving = false;
     framesInFlight++;
@@ -787,25 +873,43 @@ export const step = (/** @type {() => FrameView} */ describe) => {
       const now = performance.now();
       const ms = now - Math.max(submitted, lastDone);
       lastDone = now;
-      if (wasMoving) return;
+      if (
+        wasMoving ||
+        generation !== restarts ||
+        rowOffset ||
+        batchRows() * 8 < height
+      )
+        return;
       if (ms < 25) samplesPerFrame++;
       else if (ms > 40) samplesPerFrame = Math.max(1, samplesPerFrame - 1);
     });
     redrawSoon = false;
-  } else if (redrawSoon) {
+  } else if (redrawSoon && framesInFlight < 2 && frame && !rowOffset) {
     render(describe(), false);
     redrawSoon = false;
   }
 };
 
 /**
- * The image as shown, as a PNG, without the selection's outline. A WebGPU
+ * An SDR PNG, without the selection's outline. A WebGPU
  * canvas only keeps its image until the frame ends, so this draws it again
  * and captures it right away.
- * @type {(v: FrameView) => Promise<Blob | null>}
+ * @type {(v: FrameView) => Promise<{blob: Blob, samples: number} | null>}
  */
-export const capture = (v) => {
-  render({...v, selected: -1}, false);
+export const capture = async (v) => {
+  // Pause requests finish their current sweep. Wait for its last band
+  // before exporting so all rows use the same camera and sample budget.
+  const generation = restarts;
+  while (rowOffset || (!frame && !view.paused)) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    if (failure || generation !== restarts) return null;
+  }
+  if (!frame) return null;
+  // PNG is SDR. Use the selected SDR shoulder instead of clipping HDR highlights.
+  render({...v, selected: -1}, false, false);
   redrawSoon = true;
-  return new Promise((resolve) => canvas.toBlob(resolve));
+  const samples = samplesPerPixel;
+  return new Promise((resolve) =>
+    canvas.toBlob((blob) => resolve(blob ? {blob, samples} : null)),
+  );
 };

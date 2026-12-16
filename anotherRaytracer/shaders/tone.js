@@ -71,13 +71,26 @@ fn agx(c: vec3f) -> vec3f {
   return pow(max(outset * x, vec3f(0.)), vec3f(2.2));
 }
 
+/** sRGB transfer function, extended above white for HDR. */
+fn encodeSRGB(c: vec3f) -> vec3f {
+  let x = max(c,vec3f(0.));
+  return select(1.055*pow(x,vec3f(1./2.4))-0.055,12.92*x,x<=vec3f(0.0031308));
+}
+
 /** A linear color as the display shows it, before sRGB encoding */
 fn shown(c: vec3f) -> vec3f {
-  var color = applyContrast(c * params.exposure);
+  let balanced = c * params.balance;
+  var color = applyContrast(mix(vec3f(brightness(balanced)), balanced, params.saturation) * params.exposure);
   if (params.toneMap == 2u) {
     color = agx(color);
   } else if (params.toneMap == 1u) {
     color = toneMap(color);
+  } else if (params.toneMap == 3u) {
+    // Soft shoulder into the display's HDR headroom.
+    let knee = min(1., 0.75 * params.maxBrightness);
+    let span = params.maxBrightness - knee;
+    let p = peak(color);
+    if (p > knee) { color *= (knee + span * (1. - exp((knee - p) / span))) / p; }
   } else if (peak(color) > params.maxBrightness) {
     // Brighter than the screen can show. Scale the whole color down, rather
     // than letting the screen clip each channel, which turns colors white.

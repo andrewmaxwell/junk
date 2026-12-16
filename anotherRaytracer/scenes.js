@@ -1,6 +1,11 @@
 // The scenes to pick from: each a list of shapes, a camera, and settings.
 
 import {
+  BOX,
+  CYLINDER,
+  CAPSULE,
+  TORUS,
+  solid,
   DIFFUSE,
   GLASS,
   LIGHT,
@@ -14,6 +19,7 @@ import {
   sponge,
   teapot,
 } from './shapes.js';
+import {finishId as finish} from './finishes.js';
 import {BULB_BOTTOM} from './fractal.js';
 import {cross, normalize} from './vec.js';
 
@@ -27,7 +33,7 @@ import {cross, normalize} from './vec.js';
  *   lasers?: import('./photons.js').Laser[],
  *   size?: number,
  *   gathers?: number,
- *   defaults?: {fog?: number, fogForward?: number, fogBlue?: number, wisps?: number, wispSize?: number, dof?: number, dispersion?: number, exposure?: number, contrast?: number, detail?: number, noise?: number},
+ *   defaults?: {environment?:string,environmentEV?:number,fog?: number, fogForward?: number, fogBlue?: number, wisps?: number, wispSize?: number, dof?: number, dispersion?: number, exposure?: number, contrast?: number, detail?: number, noise?: number},
  * }} Scene
  * The camera orbits `target`, and starts focused on it, or `focus` away if
  * given. `zoom` is the image height at distance 1. `defaults` overrides the
@@ -169,9 +175,14 @@ function shaftsScene() {
   // so little light bounces around to fill the fog with haze.
   const gray = [0.2, 0.23, 0.3];
   const floor = [0.32, 0.25, 0.18];
-  const wall = {oneSided: true};
+  const wall = {oneSided: true, finish: finish.plaster};
   // Varnished boards, so the balls and the light gleam in the floor
-  const varnished = {oneSided: true, gloss: 0.8, roughness: 0.06};
+  const varnished = {
+    finish: finish.oak,
+    oneSided: true,
+    gloss: 0.8,
+    roughness: 0.06,
+  };
   // The left wall is two-sided, so it blocks the light outside it
   /** @type {(y0: number, y1: number, z0: number, z1: number) => Shape} */
   const leftWall = (y0, y1, z0, z1) =>
@@ -182,6 +193,7 @@ function shaftsScene() {
       (z1 - z0) / 2,
       (y1 - y0) / 2,
       gray,
+      {finish: finish.plaster},
     );
   const objects = [
     plate([50, 0, 0], [0, 1, 0], [1, 0, 0], big, big, floor, varnished), // floor
@@ -199,7 +211,17 @@ function shaftsScene() {
     // and fog outside the beams are cool
     sphere(30, [50, 60, 260], [2, 3.5, 8], LIGHT),
     sphere(12, [56, 12, 2], [0.95, 0.95, 0.95], GLASS),
-    sphere(10, [75.715, 10, -41.197], [0.95, 0.64, 0.54], MIRROR, 0, 0.081), // brushed copper
+    {
+      ...sphere(
+        10,
+        [75.715, 10, -41.197],
+        [0.95, 0.64, 0.54],
+        MIRROR,
+        0,
+        0.081,
+      ),
+      finish: finish.brushed,
+    }, // brushed copper
   ];
   // Blinds across the window, 5.5 tall with gaps of 2.5. Each gap lets in a
   // thin sheet of light, seen edge on from the front.
@@ -225,7 +247,12 @@ function causticsScene() {
   const floor = [0.75, 0.75, 0.75];
   return {
     objects: [
-      plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, floor, {oneSided: true}),
+      plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, floor, {
+        oneSided: true,
+        finish: finish.marble,
+        gloss: 0.62,
+        roughness: 0.08,
+      }),
       plate([0, 50, -40], [0, 0, 1], [1, 0, 0], big, big, floor, {
         oneSided: true,
       }), // back wall
@@ -276,6 +303,8 @@ function teapotsScene() {
     objects: [
       plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, [0.7, 0.64, 0.56], {
         oneSided: true,
+        finish: finish.linen,
+        textureScale: 1.6,
       }), // linen tablecloth
       // Far back, so it's out of focus and the table fades into it, not
       // meeting it at a hard line
@@ -285,16 +314,37 @@ function teapotsScene() {
       softbox([-60, 80, -50], [0, 8, 0], 6, 4.5, [285, 250, 200]), // key
       softbox([70, 35, 110], [0, 10, 0], 40, 25, [0.2, 0.21, 0.23]), // fill
       teapot(15, [0, 0, 0], 15, [0.95, 0.62, 0.3], GLASS),
-      teapot(10, [-34, 0, -16], -160, [0.85, 0.85, 0.82], DIFFUSE, 1, 0.03),
+      {
+        ...teapot(
+          10,
+          [-34, 0, -16],
+          -160,
+          [0.85, 0.85, 0.82],
+          DIFFUSE,
+          1,
+          0.03,
+        ),
+        finish: finish.porcelain,
+      },
       teapot(7, [19, 0, 24], -120, [0.95, 0.75, 0.4], MIRROR, 0, 0.03),
       sphere(4, [-14, 4, 26], [0.97, 0.97, 0.97], GLASS),
       // Rim lights
       softbox([-90, 22, -20], [0, 10, 0], 6, 24, [12, 12, 12]),
       softbox([90, 22, -20], [0, 10, 0], 6, 24, [12, 12, 12]),
     ],
-    camera: {position: [26, 30, 80], target: [0, 8, 4], zoom: 0.6},
+    camera: {
+      position: [17.81, 29.37, 80.08],
+      target: [0, 8, 4],
+      zoom: 0.6,
+      focus: 84,
+    },
     // Shallow, as in a product photo, so the table's far edge blurs
-    defaults: {dof: 0.015},
+    defaults: {
+      dof: 0.008,
+      exposure: -0.5,
+      environment: 'loft',
+      environmentEV: -4,
+    },
   };
 }
 
@@ -345,7 +395,9 @@ function diamondScene() {
   );
   return {
     objects: [
-      plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, [0.025, 0.025, 0.025]), // black velvet
+      plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, [0.016, 0.014, 0.019], {
+        finish: finish.velvet,
+      }), // black velvet
       diamond(10, [0, 4, 0], 10),
       ...softboxes,
       ...lights,
@@ -357,7 +409,7 @@ function diamondScene() {
     // over the pavilion
     camera: {position: [0, 36, 56], target: [0, 8, 4], zoom: 0.55},
     // A clean stone: smudges would blur the sparkles into a haze
-    defaults: {dof: 0.004, detail: 0, dispersion: 0.63},
+    defaults: {dof: 0.004, detail: 1, dispersion: 0.63},
   };
 }
 
@@ -372,7 +424,12 @@ function fractalsScene() {
   const floor = [0.75, 0.75, 0.75];
   return {
     objects: [
-      plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, floor, {oneSided: true}),
+      plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, floor, {
+        oneSided: true,
+        finish: finish.marble,
+        gloss: 0.62,
+        roughness: 0.08,
+      }),
       plate([0, 50, -40], [0, 0, 1], [1, 0, 0], big, big, floor, {
         oneSided: true,
       }), // back wall
@@ -463,6 +520,7 @@ function mirrorsScene() {
       plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, [0.3, 0.28, 0.26], {
         oneSided: true,
         gloss: 1,
+        finish: finish.marble,
         roughness: 0.081,
       }), // floor
       wall(-30),
@@ -501,7 +559,8 @@ function bokehScene() {
     plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, [0.12, 0.07, 0.04], {
       oneSided: true,
       gloss: 1,
-      roughness: 0.026,
+      finish: finish.walnut,
+      roughness: 0.043,
     }), // polished walnut table
     // A dark wall far behind, for the fairy lights to glow on
     plate([0, 50, -230], [0, 0, 1], [1, 0, 0], big, big, [0.3, 0.24, 0.2], {
@@ -562,14 +621,21 @@ function sunsetScene() {
     ],
     // Focused on the small blue ball
     camera: {
-      position: [49.764, 18.299, 166.28],
+      position: [66.67, 18.299, 155.44],
       target: [-45, 25, 0],
       zoom: 0.75,
       focus: 109.273,
     },
     sky: {sun: [-2800, 250, -1200]},
     // Thin, since the sky has haze of its own
-    defaults: {fog: 0.0001, fogForward: 0.7, fogBlue: 1, dof: 0.004},
+    defaults: {
+      exposure: -1.3,
+      contrast: 1.05,
+      fog: 0.0001,
+      fogForward: 0.7,
+      fogBlue: 1,
+      dof: 0.004,
+    },
   };
 }
 
@@ -641,7 +707,7 @@ function neonScene() {
   // The room spans x -60 to 60, y 0 to 70, and z from -40 forward. The
   // front is open.
   const big = 1000;
-  const wall = {oneSided: true};
+  const wall = {oneSided: true, finish: finish.plaster};
   /**
    * A tube of light, standing off a wall, facing out along normal. Panels
    * shine from their front only, and a tube glows all around, so it's two
@@ -668,7 +734,8 @@ function neonScene() {
       plate([0, 0, 0], [0, 1, 0], [1, 0, 0], big, big, [0.35, 0.35, 0.37], {
         ...wall,
         gloss: 1,
-        roughness: 0.04,
+        finish: finish.concrete,
+        roughness: 0.055,
       }), // polished concrete floor
       plate(
         [0, 50, -40],
@@ -727,7 +794,7 @@ function neonScene() {
  * and never the far ones. Without a bottom, unless it's floating: one
  * sitting on something never shows it, but with none, a ray from below
  * would go in and out unseen.
- * @type {(center: number[], halfSize: number[], turn: number, color: number[], options?: {gloss?: number, roughness?: number}, floating?: boolean) => Shape[]}
+ * @type {(center: number[], halfSize: number[], turn: number, color: number[], options?: {gloss?: number, roughness?: number, finish?: number}, floating?: boolean) => Shape[]}
  */
 const box = (
   center,
@@ -738,6 +805,58 @@ const box = (
   floating = false,
 ) => {
   const [x, y, z] = ownAxes(turn);
+  // Keep the five slots of each old plate assembly for later object IDs.
+  if (!floating) {
+    /** @type {(offset:number[],size:number[],b:number,tint?:number[],metal?:boolean)=>Shape} */
+    const part = ([u, v, w], size, b, tint = color, metal = false) => {
+      const at = center.map((c, i) => c + x[i] * u + y[i] * v + z[i] * w);
+      const o = solid(
+        BOX,
+        at,
+        size,
+        b,
+        tint,
+        metal ? MIRROR : DIFFUSE,
+        metal ? 0.13 : options.roughness,
+        turn,
+      );
+      return tint === color ? {...o, ...options} : o;
+    };
+    const brass = [0.82, 0.51, 0.21];
+    if (options.finish === finish.leather) {
+      return [
+        part([0, hy - 0.11, 0], [hx, 0.11, hz], 0.08),
+        part([0, -hy + 0.11, 0], [hx, 0.11, hz], 0.08),
+        part(
+          [0.12, 0, 0],
+          [hx - 0.38, hy - 0.22, hz - 0.28],
+          0.08,
+          [0.69, 0.55, 0.35],
+        ),
+        part([-hx + 0.24, 0, 0], [0.29, hy - 0.06, hz], 0.28),
+        part(
+          [hx * 0.5, 0, hz - 0.28],
+          [0.32, hy - 0.2, 0.04],
+          0.035,
+          [0.32, 0.035, 0.016],
+        ),
+      ];
+    }
+    return [
+      part([0, hy - 1, 0], [hx, 1, hz], 0.32),
+      part([0, -1, 0], [hx - 0.1, hy - 1, hz - 0.1], 0.26),
+      ...[-1, 1].map((k) =>
+        part(
+          [k * hx * 0.74, 0, hz - 0.05],
+          [0.46, hy - 0.1, 0.14],
+          0.12,
+          brass,
+          true,
+        ),
+      ),
+      part([0, hy - 2, hz], [1, 1.42, 0.18], 0.16, brass, true),
+    ];
+  }
   /** @type {(axis: number[], sign: number, u: number[], hu: number, hv: number, h: number) => Shape} */
   const face = (axis, sign, u, hu, hv, h) =>
     plate(
@@ -771,7 +890,7 @@ function windowScene() {
   // The room spans x -50 to 50, y 0 to 70, and z -60 to 100. The window
   // is in the back wall.
   const big = 1000;
-  const wall = {oneSided: true};
+  const wall = {oneSided: true, finish: finish.plaster};
   const plaster = [0.72, 0.66, 0.58]; // whitewashed
   const wood = [0.16, 0.09, 0.05];
   // Where the room's middle is, front to back, and half its depth
@@ -832,7 +951,7 @@ function windowScene() {
           width / 2 - 0.12,
           (z1 - z0) / 2 - 0.1,
           [0.42 * red, 0.27, 0.16 / red].map((c) => c * shade),
-          {...wall, gloss: 1, roughness: 0.12},
+          {...wall, finish: finish.oak, gloss: 1, roughness: 0.12},
         ),
       );
     }
@@ -887,7 +1006,10 @@ function windowScene() {
       // room. One-sided, so orbiting outside shows the room.
       plate([0, 35, 100], [0, 0, -1], [1, 0, 0], big, big, plaster, wall),
       // Two-sided, so it keeps the sun out but for the window
-      plate(opening, [0, 0, 1], [1, 0, 0], big, big, plaster, {hole: radius}), // back wall
+      plate(opening, [0, 0, 1], [1, 0, 0], big, big, plaster, {
+        hole: radius,
+        finish: finish.plaster,
+      }), // back wall
       plate(
         [opening[0], opening[1], glass],
         [0, 0, -1],
@@ -933,14 +1055,30 @@ function windowScene() {
       }),
       // A trunk, its corner in the ruby light, with a china teapot on it
       ...box([-14, 7, -10], [10, 7, 6.5], 20, wood, {
+        finish: finish.walnut,
         gloss: 1,
         roughness: 0.2,
       }),
-      teapot(5, [-9, 14, -9], 30, [0.85, 0.82, 0.74], DIFFUSE, 1, 0.03),
+      {
+        ...teapot(5, [-9, 14, -9], 30, [0.85, 0.82, 0.74], DIFFUSE, 1, 0.03),
+        finish: finish.porcelain,
+      },
       // Old books stacked at the amber light's edge, a brass ball on top
-      ...box([24, 1.5, 10], [7, 1.5, 5], -10, [0.35, 0.12, 0.1]),
-      ...box([23.5, 4.25, 10.5], [6, 1.25, 4.5], 8, [0.15, 0.22, 0.17]),
-      ...box([24.5, 6.6, 9.5], [5.2, 1.1, 4], -25, [0.45, 0.38, 0.26]),
+      ...box([24, 1.5, 10], [7, 1.5, 5], -10, [0.35, 0.12, 0.1], {
+        finish: finish.leather,
+        gloss: 0.7,
+        roughness: 0.24,
+      }),
+      ...box([23.5, 4.25, 10.5], [6, 1.25, 4.5], 8, [0.15, 0.22, 0.17], {
+        finish: finish.leather,
+        gloss: 0.7,
+        roughness: 0.24,
+      }),
+      ...box([24.5, 6.6, 9.5], [5.2, 1.1, 4], -25, [0.45, 0.38, 0.26], {
+        finish: finish.leather,
+        gloss: 0.7,
+        roughness: 0.24,
+      }),
       sphere(3, [24, 10.7, 10], [0.95, 0.72, 0.4], MIRROR, 0, 0.12),
       sphere(4, [8, 4, -6], [0.97, 0.97, 0.97], GLASS), // paperweight
     ],
@@ -958,7 +1096,78 @@ function windowScene() {
     // The room is lit by light bounced off the colored patches and the
     // beams, which come from photons, and in the haze it bounces many times
     gathers: 16,
-    defaults: {fog: 0.01, fogForward: 0.5, dof: 0.0015},
+    defaults: {exposure: 0.35, fog: 0.01, fogForward: 0.5, dof: 0.0015},
+  };
+}
+
+/** @type {() => Scene} */
+function studioScene() {
+  return {
+    camera: {position: [2, 8.7, 23], target: [0, 2.7, 0], zoom: 0.41},
+    objects: [
+      plate([0, 0, 0], [0, 1, 0], [1, 0, 0], 800, 800, [0.105, 0.115, 0.13], {
+        finish: finish.marble,
+        gloss: 1,
+        roughness: 0.07,
+      }),
+      {
+        ...solid(
+          BOX,
+          [-2.6, 1.6, -1],
+          [2.35, 1.6, 2],
+          0.24,
+          [0.065, 0.21, 0.2],
+          DIFFUSE,
+          0.055,
+          -18,
+        ),
+        finish: finish.porcelain,
+      },
+      solid(
+        TORUS,
+        [-2.55, 4.8, -1],
+        [1.6, 0.36],
+        0,
+        [0.97, 0.68, 0.3],
+        MIRROR,
+        0.052,
+        28,
+        90,
+      ),
+      {
+        ...solid(
+          CYLINDER,
+          [2.4, 1, -1.2],
+          [1.98, 1],
+          0.14,
+          [0.68, 0.71, 0.75],
+          MIRROR,
+          0.12,
+        ),
+        finish: finish.brushed,
+      },
+      solid(
+        CAPSULE,
+        [2.4, 3.77, -1.2],
+        [0.94, 1.77],
+        0,
+        [0.55, 0.115, 0.05],
+        DIFFUSE,
+        0.055,
+      ),
+      solid(
+        BOX,
+        [0.36, 1.04, 2.18],
+        [1.04, 1.04, 1.04],
+        0.24,
+        [0.93, 0.98, 0.99],
+        GLASS,
+        0,
+        26,
+      ),
+      sphere(0.74, [-2.35, 0.74, 2.6], [0.94, 0.63, 0.32], MIRROR, 0, 0.035),
+    ],
+    defaults: {dof: 0.002, environment: 'studio', environmentEV: -1},
   };
 }
 
@@ -978,6 +1187,7 @@ export const scenes = {
   rgb: rgbShadowsScene,
   neon: neonScene,
   window: windowScene,
+  studio: studioScene,
 };
 
 /** What each scene shows, in a line, for the caption when it opens */
@@ -998,5 +1208,6 @@ export const captions = {
   sunset: 'A low sun in a physically based sky, glowing through hazy air',
   rgb: 'Red, green and blue lights casting cyan, magenta and yellow shadows',
   neon: 'A dark gallery lit by colored tubes, after Dan Flavin',
+  studio: 'Rounded porcelain, brushed metal and optical glass',
   window: 'Late sun through stained glass into a hazy attic',
 };

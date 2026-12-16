@@ -21,7 +21,7 @@ export const PHOTONS = 1 << 17;
  */
 export const PHOTON_CELLS = 1 << 18;
 /** Photons stored each frame, at most: laser photons are stored at every bounce */
-const PHOTON_SLOTS = PHOTONS * 3;
+const PHOTON_SLOTS = PHOTONS * 10;
 /**
  * u32s per photon: position and next, power and whether it's a laser's,
  * direction, normal (0 in fog or haze)
@@ -37,7 +37,7 @@ export const PHOTON_MAP_SIZE = PHOTON_CELLS + PHOTON_SLOTS * PHOTON_SIZE;
  * one, or 0 for none, and each photon has the next one's the same way.
  */
 export const photonGrid = /* wgsl */ `
-const PHOTONS = ${PHOTONS}u;
+
 
 const PHOTON_CELLS = ${PHOTON_CELLS}u;
 
@@ -77,6 +77,12 @@ const PI = 3.14159265359;
  */
 @group(0) @binding(10) var<storage, read> emitters: array<vec4f>;
 
+
+fn projectedRadius(i: u32) -> f32 {
+  let s = objects[i];
+  if (isPlate(i)) { return length(vec2f(s.uHalf.w,s.vHalf.w)); }
+  return s.centerRadius.w;
+}
 
 /**
  * The probability density, per steradian, of direction w from y, as
@@ -163,7 +169,7 @@ fn storePhoton(p: vec3f, power: vec3f, d: vec3f, n: vec3f, laser: bool) {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
-  if (i >= PHOTONS || params.pairCount == 0u) { return; }
+  if (i >= params.photonCount || params.pairCount == 0u) { return; }
   seed = pcg(i + pcg(params.seed + 7919u));
   // Plain random numbers, not the camera's Sobol sequence
   dimension = SOBOL_PAIRS;
@@ -190,7 +196,30 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let across = perpendicular(d);
     let angle = 2. * PI * a.y;
     o = disk.xyz + (across * cos(angle) + cross(d, across) * sin(angle)) * disk.w * sqrt(a.x);
-    power = emitters[e + 3u].rgb / (emitters[e].w * f32(PHOTONS));
+    power = emitters[e + 3u].rgb / (emitters[e].w * f32(params.photonCount));
+  } else if (isEnvironment(u32(emitters[e].x))) {
+    // Parallel rays from one direction, sampled across the projected
+    // disk of a smooth object's bounding sphere. Account for overlapping
+    // disks so that a ray through several targets is only counted once.
+    let ls = sampleEnvironment(rand2());
+    d = -ls.xyz;
+    let obj = u32(emitters[e].y);
+    let a = rand2();
+    let across = perpendicular(d);
+    let angle = 2.*PI*a.y;
+    let point = objects[obj].centerRadius.xyz + (across*cos(angle) +
+      cross(d,across)*sin(angle))*projectedRadius(obj)*sqrt(a.x);
+    var density = 0.;
+    for (var k = 0u; k < params.pairCount; k++) {
+      let other = emitters[4u*k];
+      if (other.x != 0.) { continue; }
+      let j = u32(other.y);
+      let r = projectedRadius(j);
+      let offset = cross(point-objects[j].centerRadius.xyz,d);
+      if (j == obj || dot(offset,offset) < r*r) { density += other.w/(PI*r*r); }
+    }
+    o = point - d*objects[0].centerRadius.w;
+    power = emitted(0u,-d)*ls.w/(density*f32(params.photonCount));
   } else {
     // A point on the light, evenly by area
     let light = u32(emitters[e].x);
@@ -220,7 +249,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     let cosY = select(abs(dot(n, w)), dot(n, w), isPlate(light));
     if (cosY <= 0. || dirPdf <= 0.) { return; }
-    power = emitted(light, -w) * cosY / (areaPdf * dirPdf * f32(PHOTONS));
+    power = emitted(light, -w) * cosY / (areaPdf * dirPdf * f32(params.photonCount));
     o = y + w * EPSILON;
     d = w;
   }
@@ -307,7 +336,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       sn = diamondNormal(objects[s], tri);
       facet = sn;
     } else if (i32(objects[s].normalShape.w) >= SPONGE) {
-      sn = fractalNormal(objects[s], p);
+      sn = distanceNormal(objects[s], p);
       facet = sn;
     }
     let into = dot(facet, d) < 0.;
@@ -319,11 +348,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       if (!laser) { return; }
       // A laser's bounces on, as paint or rough metal scatter it, and ends
       // at random in proportion to how much it loses (Russian roulette)
-      let next = sampleSurface(s, snl, snl, -d, rand());
-      let cosTheta = dot(next, snl);
+      let surf = surfaceAt(s,p,snl,-d,depth);
+      let next = sampleSurface(s, surf, -d, rand());
+      let cosTheta = dot(next, surf.normal);
       if (cosTheta <= 0. || dot(next, nl) <= 0.) { return; }
       var bsdf: vec3f;
-      let pdf = evalSurface(s, snl, snl, -d, next, &bsdf);
+      let pdf = evalSurface(s, surf, -d, next, &bsdf);
       if (pdf <= 0.) { return; }
       let kept = bsdf * cosTheta / pdf;
       let q = min(0.95, peak(kept));
@@ -343,6 +373,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     // Through glass or off a mirror: other lights' photons store from here
     stores = true;
+    let scratched = scratchedNormal(s,p,sn);
+    snl = select(-scratched,scratched,into);
     if (material == GLASS && objects[s].surface.y > 0. && !isPlate(s)) {
       // Frosted, as in trace
       snl = sampleVisibleNormal(snl, -d, roughness(s), rand2());

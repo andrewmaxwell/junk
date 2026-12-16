@@ -9,9 +9,7 @@ import {common} from './common.js';
  */
 export const glowShader = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read> sums: array<vec4f>;
-/** Squared sums and clamped light, two per pixel; see sqGlowSums in shaders/trace.js */
-@group(0) @binding(2) var<storage, read> sqGlowSums: array<vec4f>;
-/** Each tile's average, with the light trace clamped away put back */
+/** Each tile's average, in scene-linear units */
 @group(0) @binding(3) var<storage, read_write> small: array<vec4f>;
 /** small blurred along rows: narrow and wide, two per texel */
 @group(0) @binding(4) var<storage, read_write> rows: array<vec4f>;
@@ -22,7 +20,7 @@ export const glowShader = /* wgsl */ `${common}
 const NARROW = 1.5;
 const WIDE = 8.;
 /** How far the blurs reach, in texels: past this, the wide one is ~0 */
-const REACH = 24;
+fn glowScale() -> f32 { return max(0.25, f32(params.height) / 828.); }
 
 @compute @workgroup_size(8, 8)
 fn downsample(@builtin(global_invocation_id) id: vec3u) {
@@ -34,7 +32,7 @@ fn downsample(@builtin(global_invocation_id) id: vec3u) {
     for (var x = id.x * TILE; x < min((id.x + 1u) * TILE, params.width); x++) {
       let i = y * params.width + x;
       let s = sums[i];
-      sum += (s.rgb + sqGlowSums[2u * i + 1u].rgb) / max(s.w, 1.);
+      sum += s.rgb / max(s.w, 1.);
       count += 1.;
     }
   }
@@ -46,8 +44,9 @@ fn downsample(@builtin(global_invocation_id) id: vec3u) {
  * even the Gaussian's far tail shows, so cutting it off would leave an edge.
  */
 fn gaussian(x: f32, width: f32) -> f32 {
-  let taper = 1. - x * x / f32(REACH * REACH);
-  return exp(-0.5 * x * x / (width * width)) * taper * taper;
+  let xScaled = x / glowScale();
+  let taper = 1. - xScaled * xScaled / 576.;
+  return exp(-0.5 * xScaled * xScaled / (width * width)) * taper * taper;
 }
 
 @compute @workgroup_size(8, 8)
@@ -56,7 +55,8 @@ fn blurRows(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= size)) { return; }
   var narrow = vec4f(0.);
   var wide = vec4f(0.);
-  for (var k = -REACH; k <= REACH; k++) {
+  let reach = i32(ceil(24. * glowScale()));
+  for (var k = -reach; k <= reach; k++) {
     let x = i32(id.x) + k;
     if (x < 0 || x >= i32(size.x)) { continue; }
     // Weights in w, so texels off the edge don't count
@@ -75,7 +75,8 @@ fn blurColumns(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= size)) { return; }
   var narrow = vec4f(0.);
   var wide = vec4f(0.);
-  for (var k = -REACH; k <= REACH; k++) {
+  let reach = i32(ceil(24. * glowScale()));
+  for (var k = -reach; k <= reach; k++) {
     let y = i32(id.y) + k;
     if (y < 0 || y >= i32(size.y)) { continue; }
     let i = u32(y) * size.x + id.x;

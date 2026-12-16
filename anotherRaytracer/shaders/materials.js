@@ -1,9 +1,11 @@
 // Materials, for the trace shader: paint with an optional varnish coat,
 // metal, and glass, which splits light into rainbows (dispersion).
 
+import {finishShader} from './finishes.js';
 import {ALBEDO_SIZE} from '../ggx.js';
 
 export const materials = /* wgsl */ `
+${finishShader}
 const DIFFUSE = 0;
 
 const MIRROR = 1;
@@ -141,16 +143,19 @@ fn smithLambda(cosA: f32, a2: f32) -> f32 {
  * is the normal and v the direction to the viewer.
  */
 fn sampleVisibleNormal(n: vec3f, v: vec3f, alpha: f32, u: vec2f) -> vec3f {
-  let t = perpendicular(n);
+  return visibleGGX(n,v,perpendicular(n),vec2f(alpha),u);
+}
+
+fn visibleGGX(n: vec3f, v: vec3f, t: vec3f, alpha: vec2f, u: vec2f) -> vec3f {
   let b = cross(n, t);
   // Stretch the view as if the surface were smooth, pick a direction in the
   // cap the view sees, then unstretch
-  let stretched = normalize(vec3f(alpha * dot(v, t), alpha * dot(v, b), dot(v, n)));
+  let stretched = normalize(vec3f(alpha.x * dot(v, t), alpha.y * dot(v, b), dot(v, n)));
   let phi = 2. * PI * u.x;
   let z = (1. - u.y) * (1. + stretched.z) - stretched.z;
   let sinA = sqrt(clamp(1. - z * z, 0., 1.));
   let h = vec3f(sinA * cos(phi), sinA * sin(phi), z) + stretched;
-  let local = normalize(vec3f(alpha * h.x, alpha * h.y, max(h.z, 1e-6)));
+  let local = normalize(vec3f(alpha.x * h.x, alpha.y * h.y, max(h.z, 1e-6)));
   return t * local.x + b * local.y + n * local.z;
 }
 
@@ -213,22 +218,38 @@ var<private> evalPaint: vec3f;
  * varnish does: a little head on, more toward grazing angles. What it
  * doesn't reflect reaches the paint. Metal reflects its color.
  */
-fn evalSurface(s: u32, ns: vec3f, n: vec3f, v: vec3f, l: vec3f, bsdf: ptr<function, vec3f>) -> f32 {
+fn evalSurface(s: u32, surf: Surface, v: vec3f, l: vec3f, bsdf: ptr<function, vec3f>) -> f32 {
+  let ns = surf.normal;
+  let n = surf.coatNormal;
   let metal = i32(objects[s].colorMaterial.w) == MIRROR;
-  let color = objects[s].colorMaterial.rgb;
+  let color = surf.color;
   let coverage = select(objects[s].surface.x, 1., metal);
   let cosV = max(dot(n, v), 1e-6);
   let cosL = dot(n, l);
   var glossy = vec3f(0.);
   var glossyPdf = 0.;
   if (coverage > 0. && cosL > 0.) {
-    let a2 = roughness(s) * roughness(s);
+    let a2 = surf.alpha * surf.alpha;
     let h = normalize(v + l);
     let cosVH = dot(v, h);
-    let d = ggx(max(dot(n, h), 0.), a2);
-    let lambdaV = smithLambda(cosV, a2);
+    var d = ggx(max(dot(n, h), 0.), a2);
+    var lambdaV = smithLambda(cosV, a2);
+    var lambdaL = smithLambda(cosL, a2);
+    if (surf.stretch != 1.) {
+      // Stretch the GGX slopes across the brushing, preserving ax*ay.
+      let t = surf.tangent;
+      let b = cross(n,t);
+      let alpha = vec2f(surf.alpha/surf.stretch, surf.alpha*surf.stretch);
+      let ht = vec3f(vec2f(dot(h,t),dot(h,b))/alpha,dot(h,n));
+      let inv = dot(ht,ht);
+      d = 1./(PI*a2*inv*inv);
+      let vt = alpha*vec2f(dot(v,t),dot(v,b))/cosV;
+      let lt = alpha*vec2f(dot(l,t),dot(l,b))/cosL;
+      lambdaV = 0.5*(sqrt(1.+dot(vt,vt))-1.);
+      lambdaL = 0.5*(sqrt(1.+dot(lt,lt))-1.);
+    }
     // Facets hidden from the viewer or the light don't count
-    let shadowing = 1. / (1. + lambdaV + smithLambda(cosL, a2));
+    let shadowing = 1. / (1. + lambdaV + lambdaL);
     var f = vec3f(coverage * fresnelDielectric(cosVH, COAT_INDEX));
     // Light that bounces between the tiny mirrors before leaving, which one
     // bounce misses, scaled by how much of it each reflection keeps: its
@@ -238,7 +259,7 @@ fn evalSurface(s: u32, ns: vec3f, n: vec3f, v: vec3f, l: vec3f, bsdf: ptr<functi
       f = fresnelMetal(color, cosVH);
       headOn = color;
     }
-    let single = singleBounceAlbedo(roughness(s), cosV);
+    let single = singleBounceAlbedo(surf.alpha, cosV);
     f *= 1. + headOn * (1. - single) / single;
     glossy = f * d * shadowing / (4. * cosV * cosL);
     // The density of l from sampleVisibleNormal
@@ -255,6 +276,11 @@ fn evalSurface(s: u32, ns: vec3f, n: vec3f, v: vec3f, l: vec3f, bsdf: ptr<functi
       (1. - fresnelDielectric(max(dot(ns, l), 0.), COAT_INDEX));
     let coated = through / (COAT_INDEX * COAT_INDEX * (1. - color * COAT_INSIDE_REFLECTANCE));
     paint = color / PI * mix(vec3f(1.), coated, coverage);
+    if (surf.sheen > 0.) {
+      // Grazing fibre reflection, tinted by the cloth.
+      let grazing = pow(clamp(1.-dot(v,normalize(v+l)),0.,1.),5.);
+      paint = mix(paint,sqrt(color)/PI,surf.sheen*grazing);
+    }
   }
   *bsdf = paint + glossy;
   evalPaint = paint;
@@ -268,10 +294,13 @@ fn evalSurface(s: u32, ns: vec3f, n: vec3f, v: vec3f, l: vec3f, bsdf: ptr<functi
  * metal) with probability coatChance, given choice uniform in [0, 1), or
  * otherwise favoring directions near the bumps' normal ns.
  */
-fn sampleSurface(s: u32, ns: vec3f, n: vec3f, v: vec3f, choice: f32) -> vec3f {
+fn sampleSurface(s: u32, surf: Surface, v: vec3f, choice: f32) -> vec3f {
+  let n = surf.coatNormal;
+  let ns = surf.normal;
   let u = rand2();
   if (choice < coatChance(s, max(dot(n, v), 0.))) {
-    return reflect(-v, sampleVisibleNormal(n, v, roughness(s), u));
+    let alpha = vec2f(surf.alpha/surf.stretch,surf.alpha*surf.stretch);
+    return reflect(-v, visibleGGX(n, v, surf.tangent, alpha, u));
   }
   return directionAround(ns, sqrt(1. - u.x), 2. * PI * u.y);
 }

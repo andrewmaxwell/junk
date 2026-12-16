@@ -11,8 +11,8 @@ import {common} from './common.js';
  */
 export const tileShader = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read> sums: array<vec4f>;
-/** Squared sums and clamped light, two per pixel; see sqGlowSums in shaders/trace.js */
-@group(0) @binding(2) var<storage, read> sqGlowSums: array<vec4f>;
+/** Squared sums and photon statistics, two per pixel; see moments in shaders/trace.js */
+@group(0) @binding(2) var<storage, read> moments: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> tiles: array<u32>;
 /** How many tiles are still going, for the renderer to show and to know when to stop */
 @group(0) @binding(4) var<storage, read_write> activeTiles: atomic<u32>;
@@ -48,7 +48,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     let s = sums[i];
     let count = max(s.w, 1.);
     let color = s.rgb / count;
-    let sq = sqGlowSums[2u * i];
+    let sq = moments[2u * i];
     let variance = max(vec3f(0.), sq.rgb / count - color * color);
     // Standard error: how far the average of the samples is likely to be off.
     // Light from photons also varies from frame to frame, by more than the
@@ -60,7 +60,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     var photonErrSq = 0.;
     if (params.pairCount > 0u && frames > 0u) {
       let f = f32(frames);
-      let mean = sqGlowSums[2u * i + 1u].w / f;
+      let mean = moments[2u * i + 1u].w / f;
       let r = params.photonRadius;
       let one = params.photonPower / (PI * PI * r * r) / f;
       photonErrSq = max(max(0., sq.w / f - mean * mean) / f, one * one);
@@ -74,7 +74,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     let c = shown(color);
     let reach = color + stdErr;
     let err = stdErr * brightness(shown(reach)) / max(brightness(reach), 1e-12);
-    let e = pow(c + err, vec3f(1. / 2.2)) - pow(max(c - err, vec3f(0.)), vec3f(1. / 2.2));
+    let e = encodeSRGB(c + err) - encodeSRGB(c - err);
     // Averaged over the channels
     n = dot(e, e) / 3.;
   }

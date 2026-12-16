@@ -47,9 +47,10 @@ fn glowAt(pos: vec2f) -> vec3f {
 fn pixel(p: vec2i) -> vec3f {
   let q = clamp(p, vec2i(0), vec2i(i32(params.width), i32(params.height)) - 1);
   let i = u32(q.y) * params.width + u32(q.x);
-  if (params.denoise == 1u) { return denoised[i].rgb; }
   let s = sums[i];
-  return s.rgb / max(s.w, 1.);
+  let raw = s.rgb / max(s.w, 1.);
+  if (params.denoise == 1u) { return mix(raw, denoised[i].rgb, params.denoiseMix); }
+  return raw;
 }
 
 /** The image's color at any position, blending the nearest four pixels */
@@ -108,16 +109,6 @@ fn fragment(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let tanSq = dot(offset, offset);
   linear *= mix(1., 1. / ((1. + tanSq) * (1. + tanSq)), params.vignette);
   var color = shown(linear);
-  // Film grain, or a sensor's noise: light arrives as photons, so how much
-  // each pixel gets varies, by the square root of how much it gets on
-  // average. Brightness on screen is about that to the power 1 / 2.2,
-  // which makes the variation about the same at every brightness, so it's
-  // added after encoding. In brightness, not color, as
-  // photos are usually processed.
-  if (params.grain > 0.) {
-    let encoded = pow(max(color, vec3f(0.)), vec3f(1. / 2.2));
-    color = pow(max(encoded + params.grain * grainAt(vec2u(pos.xy)), vec3f(0.)), vec3f(2.2));
-  }
   if (params.selected != NONE && onOutline(vec2i(pos.xy))) {
     color = mix(color, vec3f(1., 0.75, 0.2), 0.8);
   }
@@ -126,5 +117,8 @@ fn fragment(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   }
   // The canvas takes sRGB-encoded values. In HDR, values over 1 are brighter
   // than white; in SDR the canvas clamps them.
-  return vec4f(pow(color, vec3f(1. / 2.2)), 1.);
+  var encoded = encodeSRGB(color);
+  // Monochrome grain in display space, independent of the sample budget.
+  if (params.grain > 0.) { encoded += params.grain * grainAt(vec2u(pos.xy)); }
+  return vec4f(max(encoded,vec3f(0.)), 1.);
 }`;

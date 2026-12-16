@@ -2,9 +2,10 @@
 // aiming within it, and weighing that against random bounces (multiple
 // importance sampling).
 
+import {environment} from './environment.js';
 import {SKY_HEIGHT, SKY_WIDTH} from '../sky.js';
 
-export const lights = /* wgsl */ `
+export const lights = /* wgsl */ `${environment}
 /** The sky's color in unit direction d, blending the table's nearest four */
 fn skyColor(d: vec3f) -> vec3f {
   // Row r is at (r / (SKY_HEIGHT - 1))² of 90° up; below the horizon, the
@@ -27,6 +28,7 @@ fn emitted(light: u32, d: vec3f) -> vec3f {
   // Plates shine from their front only, like a window or a lamp's panel
   if (isPlate(light)) { return select(vec3f(0.), color, dot(d, objects[light].normalShape.xyz) < 0.); }
   if (objects[light].surface.w == 0.) { return color; }
+  if (isEnvironment(light)) { return color * environmentColor(d); }
   return color * skyColor(d);
 }
 
@@ -112,6 +114,7 @@ fn inFrontOf(p: vec3f, light: u32) -> bool {
  * direction l toward light from p, which hits it at distance dist
  */
 fn lightPdf(p: vec3f, l: vec3f, dist: f32, light: u32) -> f32 {
+  if (isEnvironment(light)) { return envPdf(l); }
   if (!isPlate(light)) { return 1. / (2. * PI * lightConeOneMinusCos(p, light)); }
   if (!inFrontOf(p, light)) { return 0.; }
   let solidAngle = rectView(p, light).solidAngle;
@@ -175,6 +178,7 @@ fn sampleRectangle(p: vec3f, light: u32, r: RectView, u: vec2f) -> vec3f {
  * even, or 0 for a plate facing away.
  */
 fn sampleLight(p: vec3f, light: u32) -> vec4f {
+  if (isEnvironment(light)) { return sampleEnvironment(rand2()); }
   if (isPlate(light)) {
     if (!inFrontOf(p, light)) { return vec4f(0., 0., 1., 0.); }
     let u = rand2();

@@ -74,9 +74,9 @@ export const bulbDistance = (p, power) => {
  * its own space, where it fits in a unit ball, and d is 1 / its radius
  * long, so distances along the ray are the world's. `mandelbulb` picks
  * which, and `level` is a sponge's levels or a Mandelbulb's power.
- * @type {(o: number[], d: number[], mandelbulb: boolean, level: number) => number}
+ * @type {(o: number[], d: number[], mandelbulb: boolean, level: number, distance?: (p:number[])=>number) => number}
  */
-export const hitFractal = (o, d, mandelbulb, level) => {
+export const hitFractal = (o, d, mandelbulb, level, distance) => {
   const a = dot(d, d);
   const b = dot(o, d);
   const det = b * b - a * (dot(o, o) - 1);
@@ -87,15 +87,17 @@ export const hitFractal = (o, d, mandelbulb, level) => {
   for (let i = 0; i < 300 && t < leave; i++) {
     const p = o.map((x, k) => x + d[k] * t);
     const dist =
-      (mandelbulb
-        ? bulbDistance(
-            p.map((x) => x * BULB_REACH),
-            level,
-          ) / BULB_REACH
-        : spongeDistance(
-            p.map((x) => x / SPONGE_HALF),
-            level,
-          ) * SPONGE_HALF) * scale;
+      (distance
+        ? Math.abs(distance(p))
+        : mandelbulb
+          ? bulbDistance(
+              p.map((x) => x * BULB_REACH),
+              level,
+            ) / BULB_REACH
+          : spongeDistance(
+              p.map((x) => x / SPONGE_HALF),
+              level,
+            ) * SPONGE_HALF) * scale;
     if (dist < 1e-4 * scale) return t;
     t += dist;
   }

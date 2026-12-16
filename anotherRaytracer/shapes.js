@@ -14,6 +14,16 @@ export const TEAPOT = 2;
 export const DIAMOND = 3;
 export const SPONGE = 4;
 export const MANDELBULB = 5;
+export const BOX = 6,
+  CYLINDER = 7,
+  CAPSULE = 8,
+  TORUS = 9;
+export const solids = {
+  box: BOX,
+  cylinder: CYLINDER,
+  capsule: CAPSULE,
+  torus: TORUS,
+};
 
 // Materials
 export const DIFFUSE = 0;
@@ -29,10 +39,13 @@ export const LIGHT = 3;
  *   normal: number[],
  *   u: number[], v: number[],
  *   halfWidth: number, halfHeight: number,
- *   turn: number,
+ *   turn: number, tilt: number, dimensions: number[],
  *   level: number,
  *   color: number[],
  *   material: number,
+ *   id?: number,
+ *   finish: number,
+ *   textureScale: number,
  *   gloss: number,
  *   roughness: number,
  *   ior: number,
@@ -90,6 +103,8 @@ export const sphere = (
   roughness = 0,
 ) => ({
   shape: SPHERE,
+  finish: 0,
+  textureScale: 1,
   center,
   radius,
   normal: [0, 0, 0],
@@ -99,6 +114,8 @@ export const sphere = (
   halfHeight: 0,
   turn: 0,
   level: 0,
+  tilt: 0,
+  dimensions: [0, 0, 0, 0],
   color,
   material,
   gloss,
@@ -207,15 +224,24 @@ export const isFractal = (o) => o.shape === SPONGE || o.shape === MANDELBULB;
  * @type {(o: Shape) => boolean}
  */
 export const isBounded = (o) =>
-  o.shape === TEAPOT || o.shape === DIAMOND || isFractal(o);
+  o.shape === TEAPOT || o.shape === DIAMOND || isFractal(o) || o.shape >= BOX;
 
 /**
  * How far below its center a shape's lowest point is, as a fraction of its
  * radius, for keeping things on the floor as they change size
  * @type {(o: Shape) => number}
  */
-export const bottomOf = (o) =>
-  o.shape === TEAPOT
+export const bottomOf = (o) => {
+  if (o.shape >= BOX) {
+    const [x, y, z, b] = o.dimensions;
+    const a = (o.tilt * Math.PI) / 180;
+    return (
+      b +
+      (y - b) * Math.abs(Math.cos(a)) +
+      ((o.shape === BOX ? z : x) - b) * Math.abs(Math.sin(a))
+    );
+  }
+  return o.shape === TEAPOT
     ? -TEAPOT_BOTTOM
     : o.shape === DIAMOND
       ? -DIAMOND_BOTTOM
@@ -224,18 +250,22 @@ export const bottomOf = (o) =>
         : o.shape === MANDELBULB
           ? BULB_BOTTOM
           : 1;
+};
 
 /**
  * A teapot's, diamond's or fractal's own x, y and z axes in the world: y is up, and it's turned
  * around it
- * @type {(turn: number) => number[][]}
+ * @type {(turn: number, tilt?: number) => number[][]}
  */
-export const ownAxes = (turn) => {
+export const ownAxes = (turn, tilt = 0) => {
+  const t = (tilt * Math.PI) / 180,
+    c = Math.cos(t),
+    s = Math.sin(t);
   const a = (turn * Math.PI) / 180;
   return [
     [Math.cos(a), 0, -Math.sin(a)],
-    [0, 1, 0],
-    [Math.sin(a), 0, Math.cos(a)],
+    [s * Math.sin(a), c, s * Math.cos(a)],
+    [c * Math.sin(a), -s, c * Math.cos(a)],
   ];
 };
 
@@ -243,7 +273,7 @@ export const ownAxes = (turn) => {
  * A rectangle facing `normal`, spanning halfWidth along u (which must be
  * perpendicular to the normal) and halfHeight along normal × u, with a
  * round hole of radius `hole` in its middle.
- * @type {(center: number[], normal: number[], u: number[], halfWidth: number, halfHeight: number, color: number[], options?: {material?: number, gloss?: number, roughness?: number, oneSided?: boolean, hole?: number}) => Shape} */
+ * @type {(center: number[], normal: number[], u: number[], halfWidth: number, halfHeight: number, color: number[], options?: {finish?: number, textureScale?: number, material?: number, gloss?: number, roughness?: number, oneSided?: boolean, hole?: number}) => Shape} */
 export const plate = (
   center,
   normal,
@@ -255,11 +285,15 @@ export const plate = (
     material = DIFFUSE,
     gloss = 0,
     roughness = 0,
+    finish = 0,
+    textureScale = 1,
     oneSided = false,
     hole = 0,
   } = {},
 ) => ({
   shape: PLATE,
+  finish,
+  textureScale,
   center,
   radius: 0,
   normal,
@@ -269,6 +303,8 @@ export const plate = (
   halfHeight,
   turn: 0,
   level: 0,
+  tilt: 0,
+  dimensions: [0, 0, 0, 0],
   color,
   material,
   gloss,
@@ -292,7 +328,7 @@ export const skyDome = (radius, center, brightness) => ({
 
 /**
  * Packs shapes into the `Shape` structs of the `objects` buffer in shaders/geometry.js:
- * six vec4s per shape. Plates' radius is a ball's of the same area, for
+ * eight vec4s per shape. Plates' radius is a ball's of the same area, for
  * lightGuess. Teapots', diamonds' and fractals' u, v and normal are their
  * own x, y and z axes, and fractals' level is in halfWidth's place.
  * Glass, which has no gloss coat, has its ior in gloss's place, and its haze
@@ -301,9 +337,9 @@ export const skyDome = (radius, center, brightness) => ({
  * @type {(objects: Shape[]) => Float32Array} */
 export const packObjects = (objects) =>
   new Float32Array(
-    objects.flatMap((s) => {
+    objects.flatMap((s, i) => {
       const [u, v, normal] = isBounded(s)
-        ? ownAxes(s.turn)
+        ? ownAxes(s.turn, s.tilt)
         : [s.u, s.v, s.normal];
       return [
         ...s.center,
@@ -320,13 +356,18 @@ export const packObjects = (objects) =>
           +s.oneSided,
           s.shape === PLATE ? s.hole : s.material === GLASS ? s.haze : +s.sky,
         ],
+        s.finish,
+        s.textureScale,
+        s.id ?? i,
+        0,
+        ...s.dimensions,
       ];
     }),
   );
 
 /** Objects per leaf of the objects' hierarchy */
 const OBJECT_LEAF = 1;
-/** The most a leaf can hold: its node's last four vec4s, one index in each channel */
+/** The most a leaf can hold: its node's four index vec4s, one index in each channel */
 const MAX_OBJECT_LEAF = 16;
 
 /**
@@ -355,15 +396,15 @@ export const packHierarchy = (objects, count) => {
     };
   });
   const nodes = buildHierarchy(items, OBJECT_LEAF, MAX_OBJECT_LEAF);
-  const data = new Float32Array(nodes.length * 24);
+  const data = new Float32Array(nodes.length * 32);
   const asU32 = new Uint32Array(data.buffer);
   for (const [i, node] of nodes.entries()) {
-    data.set(node.min, i * 24);
-    asU32[i * 24 + 3] = node.left;
-    data.set(node.max, i * 24 + 4);
-    asU32[i * 24 + 7] = node.count;
+    data.set(node.min, i * 32);
+    asU32[i * 32 + 3] = node.left;
+    data.set(node.max, i * 32 + 4);
+    asU32[i * 32 + 7] = node.count;
     for (let k = 0; k < node.count; k++) {
-      asU32[i * 24 + 8 + k] = items[node.first + k].index;
+      asU32[i * 32 + 8 + k] = items[node.first + k].index;
     }
   }
   return data;
@@ -378,6 +419,7 @@ export const hitObject = (objects, o, d) => {
   let closest = Infinity;
   let index = -1;
   for (const [i, s] of objects.entries()) {
+    if (s.sky && s.id === -1) continue;
     const p = s.center.map((c, i) => c - o[i]);
     let t;
     if (s.shape === SPHERE) {
@@ -388,13 +430,16 @@ export const hitObject = (objects, o, d) => {
       if (t <= 0) t = b + Math.sqrt(det);
     } else if (isBounded(s)) {
       // In its own space, where it fits in a unit ball
-      const axes = ownAxes(s.turn);
+      const axes = ownAxes(s.turn, s.tilt);
       const rel = p.map((x) => -x / s.radius);
       const ownO = axes.map((a) => dot(rel, a));
       const ownD = axes.map((a) => dot(d, a) / s.radius);
-      t = isFractal(s)
-        ? hitFractal(ownO, ownD, s.shape === MANDELBULB, s.level)
-        : (s.shape === TEAPOT ? hitTeapot : hitDiamond)(ownO, ownD);
+      t =
+        s.shape >= BOX
+          ? hitFractal(ownO, ownD, false, 0, (p) => solidDistance(s, p))
+          : isFractal(s)
+            ? hitFractal(ownO, ownD, s.shape === MANDELBULB, s.level)
+            : (s.shape === TEAPOT ? hitTeapot : hitDiamond)(ownO, ownD);
     } else {
       const facing = dot(d, s.normal);
       if (facing === 0 || (s.oneSided && facing > 0)) continue;
@@ -415,3 +460,67 @@ export const hitObject = (objects, o, d) => {
   }
   return {index, t: closest};
 };
+
+/**
+ * Outer half sizes in world units. Round solids use x for outer radius,
+ * y for half height (tube radius for rings). Store in unit ball space
+ * so resizing scales the bevel along with the object.
+ * @type {(shape:number,center:number[], half:number[], bevel:number, color:number[], material:number, roughness?:number,turn?:number,tilt?:number)=>Shape}
+ */
+export function solid(
+  shape,
+  center,
+  [x, y, z = x],
+  bevel,
+  color,
+  material,
+  roughness = 0.08,
+  turn = 0,
+  tilt = 0,
+) {
+  const radius =
+    1.01 *
+    (shape === BOX
+      ? Math.hypot(x, y, z)
+      : shape === TORUS
+        ? x
+        : shape === CAPSULE
+          ? y
+          : Math.hypot(x, y));
+  const b =
+    shape === TORUS
+      ? y
+      : shape === CAPSULE
+        ? x
+        : Math.min(x, y, z, Math.max(0, bevel));
+  return {
+    ...sphere(
+      radius,
+      center,
+      color,
+      material,
+      material === DIFFUSE ? 1 : 0,
+      roughness,
+    ),
+    shape,
+    turn,
+    tilt,
+    dimensions: [x, y, z, b].map((v) => v / radius),
+  };
+}
+
+/** Same signed distances as boundedDistance in the shader, for picking.
+ * @type {(o:Shape,p:number[])=>number} */
+function solidDistance(o, p) {
+  const [x, y, z, b] = o.dimensions;
+  const radial = Math.hypot(p[0], p[2]) - x + b;
+  if (o.shape === TORUS) return Math.hypot(radial, p[1]) - b;
+  const q = [Math.abs(p[1]) - y + b];
+  if (o.shape === BOX) q.push(Math.abs(p[0]) - x + b, Math.abs(p[2]) - z + b);
+  else q.push(radial);
+  return (
+    Math.hypot(...q.map((v) => Math.max(0, v))) +
+    Math.min(0, Math.max(...q)) -
+    b
+  );
+}

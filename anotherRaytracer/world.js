@@ -3,7 +3,8 @@
 import * as renderer from './renderer.js';
 import {scenes} from './scenes.js';
 import {settings} from './settings.js';
-import {LIGHT, isBounded} from './shapes.js';
+import {environmentMap} from './environment.js';
+import {LIGHT, isBounded, skyDome} from './shapes.js';
 import {skyTable} from './sky.js';
 
 /** @typedef {import('./shapes.js').Shape} Shape */
@@ -39,12 +40,24 @@ export const loadScene = () => {
     scene.size ?? Math.hypot(...position.map((p, i) => p - target[i]));
   detailScale = sceneSize / 300;
   selected = -1;
-  setObjects(scene.objects.map((o) => structuredClone(o)));
-  renderer.setTables(
-    scene.sky ? skyTable(scene.sky.sun, scene.sky.haze) : null,
-  );
+  objects = structuredClone(scene.objects);
+  refreshEnvironment();
   renderer.resize();
 };
+
+/** @type {import('./environment.js').Environment|null} */
+let environment = null;
+export function refreshEnvironment() {
+  environment = environmentMap(settings.environment);
+  if (!environment) settings.environment = 'off';
+  renderer.setTables(
+    environment?.data ??
+      (scene.sky ? skyTable(scene.sky.sun, scene.sky.haze) : null),
+    environment?.width,
+    environment?.height,
+  );
+  objectsChanged();
+}
 
 /** Replaces the objects, and shows them */
 export const setObjects = (/** @type {(Shape | null)[]} */ list) => {
@@ -58,7 +71,20 @@ export const setObjects = (/** @type {(Shape | null)[]} */ list) => {
  * over, quickly if they're still moving
  */
 export const objectsChanged = (moving = false) => {
-  const present = objects.flatMap((o, id) => (o ? [{...o, id}] : []));
+  const present = objects.flatMap((o, id) =>
+    o && !(environment && o.sky) ? [{...o, id}] : [],
+  );
+  // Slot zero is the infinite light. Radius is only a travel distance for
+  // fog and photon emission. The sky is never selectable or editable.
+  if (environment)
+    present.unshift({
+      ...skyDome(
+        3 * sceneSize,
+        scene.camera.target,
+        2 ** settings.environmentEV,
+      ),
+      id: -1,
+    });
   const isLight = (/** @type {Shape} */ o) => o.material === LIGHT;
   gpuObjects = [
     ...present.filter(isLight),
@@ -75,4 +101,4 @@ export const setSelected = (/** @type {number} */ index) => {
 
 /** The selected object's index in gpuObjects, or -1 */
 export const selectedOnGpu = () =>
-  gpuObjects.findIndex((o) => o.id === selected);
+  selected < 0 ? -1 : gpuObjects.findIndex((o) => o.id === selected);

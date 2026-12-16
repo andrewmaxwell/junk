@@ -30,9 +30,9 @@ const loop = () => {
   const secs = (performance.now() - renderer.startTime) / 1000;
   const rate = secs ? samplesPerPixel / secs : 0;
   stats.textContent =
-    `${status} · ${samplesPerPixel} spp · ${rate.toFixed(0)} spp/s · ` +
-    `${activeTiles < 0 ? '–' : Math.round((100 * activeTiles) / tileCount)}% refining · ` +
-    `${width}×${height}${settings.denoise ? ' · denoised' : ''}\n` +
+    `${renderer.navigating ? 'moving' : settings.quality} · ${status} · ${samplesPerPixel} spp · ${rate.toFixed(0)} spp/s · ` +
+    `${renderer.isDone() ? 0 : activeTiles < 0 ? '–' : Math.round((100 * activeTiles) / tileCount)}% refining · ` +
+    `${width}×${height} · ${view.hdr ? 'HDR' : 'SDR'}${settings.denoise ? ' · denoised' : ''}\n` +
     Object.entries(renderer.passTimes)
       .map(([pass, ms]) => `${pass} ${ms.toFixed(1)} ms · `)
       .join('') +
@@ -40,7 +40,7 @@ const loop = () => {
   requestAnimationFrame(loop);
 };
 
-new ResizeObserver(renderer.resize).observe(canvas);
+new ResizeObserver(() => renderer.resize()).observe(canvas);
 showScene();
 loadEdits();
 loadCamera();

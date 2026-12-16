@@ -26,6 +26,8 @@ struct Shape {
   vHalf: vec4f,
   colorMaterial: vec4f,
   surface: vec4f, // gloss (glass: index of refraction), roughness, oneSided, sky (glass: haze; plates: hole)
+  finish: vec4f, // pattern id, relative feature size, stable seed, reserved
+  dimensions: vec4f, // outer half sizes and bevel in unit ball space
 }
 
 
@@ -210,6 +212,7 @@ fn diamondNormal(s: Shape, facet: u32) -> vec3f {
 
 /** Where a ray hits ball or plate i, or 1e30 if it misses */
 fn hitSimple(i: u32, o: vec3f, d: vec3f) -> f32 {
+  if (i == 0u && params.envWidth > 0u) { return 1e30; }
   let s = objects[i];
   let p = s.centerRadius.xyz - o;
   var t: f32;
@@ -294,7 +297,7 @@ fn intersectHierarchy(o: vec3f, d: vec3f) -> i32 {
         entry = min(a, b);
         continue;
       }
-      // A leaf's objects, one index per channel of its last four vec4s
+      // A leaf's objects, one index per channel of its four index vec4s
       for (var k = 0u; k < count; k++) {
         let i = bitcast<u32>(leafIndex(at, k));
         let t = hitSimple(i, o, d);
@@ -344,7 +347,7 @@ fn intersect(o: vec3f, d: vec3f) -> i32 {
     if (kind == DIAMOND) {
       t = intersectDiamond(o, d, s, hitDist);
     } else if (kind >= SPONGE) {
-      t = intersectFractal(o, d, s, hitDist);
+      t = intersectDistance(o, d, s, hitDist);
     } else {
       t = intersectTeapot(o, d, s, hitDist);
     }
@@ -352,6 +355,10 @@ fn intersect(o: vec3f, d: vec3f) -> i32 {
       hitDist = t;
       hit = i32(i);
     }
+  }
+  if (hit < 0 && params.envWidth > 0u) {
+    hitDist = objects[0].centerRadius.w;
+    return 0;
   }
   return hit;
 }

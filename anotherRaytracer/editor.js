@@ -1,6 +1,7 @@
 // Editing objects: the panel's Objects folder for whatever's selected,
 // adding balls, teapots and fractals, and keeping edits in the URL.
 
+import {finishes, finishId} from './finishes.js';
 import {camera, pointerRay} from './camera.js';
 import {redraw} from './renderer.js';
 import {saveParamSoon, urlParams} from './settings.js';
@@ -15,6 +16,12 @@ import {
   DIAMOND,
   SPONGE,
   MANDELBULB,
+  BOX,
+  CYLINDER,
+  CAPSULE,
+  TORUS,
+  solid,
+  solids,
   bottomOf,
   hitObject,
   isBounded,
@@ -61,6 +68,8 @@ const materialName = (/** @type {number} */ material) =>
 /** The selected object's settings, as the panel shows them */
 const edit = {
   material: 'paint',
+  finish: 'plain',
+  textureScale: 1,
   color: '#ffffff',
   gloss: 0,
   roughness: 0.1,
@@ -73,6 +82,8 @@ const edit = {
   size: 1,
   /** Teapots', diamonds' and fractals' turn around the vertical, in degrees */
   turn: 0,
+  tilt: 0,
+  bevel: 0,
   /** A sponge's levels of holes, or a Mandelbulb's power */
   level: 3,
 };
@@ -87,6 +98,8 @@ const describe = (/** @type {Shape} */ o) => {
       : o.material === GLASS && o.roughness > 0
         ? 'frosted '
         : '';
+  if (o.shape >= BOX)
+    return [coat + material, Object.keys(solids)[o.shape - BOX]].join(' ');
   if (o.shape === SPHERE) return `${coat}${material} ball`;
   if (o.shape === TEAPOT) return `${coat}${material} teapot`;
   if (o.shape === SPONGE) return `${coat}${material} sponge`;
@@ -114,6 +127,14 @@ export const addObjectsFolder = (/** @type {GUI} */ gui) => {
   const onChange = () => applyEdit();
   editControls = {
     material: folder.add(edit, 'material', Object.keys(materials)),
+    finish: folder.add(
+      edit,
+      'finish',
+      finishes.map((f) => f.name),
+    ),
+    textureScale: folder
+      .add(edit, 'textureScale', 0.1, 5, 0.05)
+      .name('pattern scale'),
     color: folder.addColor(edit, 'color'),
     gloss: folder.add(edit, 'gloss', 0, 1, 0.01).name('gloss coat'),
     roughness: folder.add(edit, 'roughness', 0, 0.7, 0.001),
@@ -124,6 +145,8 @@ export const addObjectsFolder = (/** @type {GUI} */ gui) => {
       .name('brightness (stops)'),
     size: folder.add(edit, 'size', 0, 1),
     turn: folder.add(edit, 'turn', -180, 180, 1).name('turn (°)'),
+    tilt: folder.add(edit, 'tilt', -90, 90, 1).name('tilt (°)'),
+    bevel: folder.add(edit, 'bevel', 0, 100, 0.1).name('bevel (%)'),
     level: folder.add(edit, 'level', 1, 12, 1),
   };
   for (const c of Object.values(editControls)) c.onChange(onChange);
@@ -135,6 +158,36 @@ export const addObjectsFolder = (/** @type {GUI} */ gui) => {
     .name('deselect (esc, or click it again)');
   folder.add({addBall}, 'addBall').name('add a ball');
   folder.add({addTeapot}, 'addTeapot').name('add a teapot');
+  for (const [name, kind] of Object.entries(solids)) {
+    folder
+      .add(
+        {
+          add: () => {
+            const r = camera.distance / 20;
+            const half =
+              kind === BOX
+                ? [0.95, 0.75, 0.85]
+                : kind === TORUS
+                  ? [1.2, 0.26]
+                  : kind === CAPSULE
+                    ? [0.56, 1.32]
+                    : [0.85, 1];
+            const o = solid(
+              kind,
+              floorSpot(r),
+              half.map((v) => v * r),
+              r * 0.12,
+              randomPaint(),
+              DIFFUSE,
+            );
+            o.center[1] += bottomOf(o) * o.radius;
+            addOne([o]);
+          },
+        },
+        'add',
+      )
+      .name('add a ' + name);
+  }
   folder.add({addFractal}, 'addFractal').name('add a fractal');
   undoControl = folder.add({undo: undoEdits}, 'undo').name('undo all edits');
 };
@@ -155,6 +208,18 @@ export const showEdit = () => {
   if (!o) return;
   const peak = Math.max(...o.color);
   edit.material = materialName(o.material);
+  edit.finish = finishes[o.finish]?.name ?? 'plain';
+  edit.textureScale = o.textureScale;
+  const opaque = o.material === DIFFUSE || o.material === MIRROR;
+  const solidGlass = o.material === GLASS && o.shape !== PLATE;
+  for (const [i, option] of Array.from(
+    editControls.finish.$select.options,
+  ).entries()) {
+    option.disabled =
+      i === finishId.scratched ? !solidGlass : i !== 0 && solidGlass;
+  }
+  editControls.finish.show(opaque || solidGlass);
+  editControls.textureScale.show(o.finish !== 0);
   if (o.material === LIGHT) {
     edit.color = toHex(o.color.map((c) => c / peak));
     edit.brightness = +Math.log2(peak).toFixed(1);
@@ -179,6 +244,16 @@ export const showEdit = () => {
       .step(+(o.radius / 50).toPrecision(1));
   }
   edit.turn = o.turn;
+  edit.tilt = o.tilt;
+  edit.bevel =
+    o.shape >= BOX
+      ? +(
+          (100 * o.dimensions[3]) /
+          Math.min(...o.dimensions.slice(0, 3))
+        ).toFixed(3)
+      : 0;
+  editControls.tilt.show(o.shape >= BOX);
+  editControls.bevel.show(o.shape === BOX || o.shape === CYLINDER);
   edit.level = o.level;
   editControls.size.show(o.shape !== PLATE);
   editControls.turn.show(isBounded(o));
@@ -212,6 +287,24 @@ export const showEdit = () => {
 const applyEdit = () => {
   const o = world.objects[world.selected];
   if (!o) return;
+  const finish = finishId[edit.finish] ?? 0;
+  if (finish !== o.finish && finish !== 0) {
+    const preset = finishes[finish];
+    edit.material =
+      finish === finishId.scratched
+        ? 'glass'
+        : finish === finishId.brushed
+          ? 'metal'
+          : 'paint';
+    edit.gloss = preset.gloss;
+    edit.roughness = preset.roughness;
+  }
+  o.finish =
+    edit.material === 'light' ||
+    (edit.material === 'glass') !== (finish === finishId.scratched)
+      ? 0
+      : finish;
+  o.textureScale = edit.textureScale;
   const material =
     materials[/** @type {keyof typeof materials} */ (edit.material)];
   const peak = Math.max(...o.color);
@@ -243,6 +336,14 @@ const applyEdit = () => {
     // it
     o.center[1] += (edit.size - o.radius) * bottomOf(o);
     o.radius = edit.size;
+  }
+  if (o.shape >= BOX) {
+    const before = bottomOf(o);
+    o.tilt = edit.tilt;
+    if (o.shape <= CYLINDER)
+      o.dimensions[3] =
+        (edit.bevel / 100) * Math.min(...o.dimensions.slice(0, 3));
+    o.center[1] += (bottomOf(o) - before) * o.radius;
   }
   if (isBounded(o)) o.turn = edit.turn;
   if (isFractal(o)) o.level = edit.level;
@@ -302,6 +403,7 @@ const floorSpot = (/** @type {number} */ radius) => {
         // Ones standing near the floor, not lights high overhead
         .filter(
           (o) =>
+            !o.sky &&
             o.shape !== PLATE &&
             Math.abs(o.center[1] - spot[1]) < o.radius + 2 * radius,
         )
@@ -416,9 +518,13 @@ const editFields = /** @type {const} */ ([
   'center',
   'radius',
   'turn',
+  'tilt',
+  'dimensions',
   'level',
   'color',
   'material',
+  'finish',
+  'textureScale',
   'gloss',
   'roughness',
   'ior',

@@ -20,17 +20,14 @@ const PI = 3.14159265359;
 
 /**
  * Two per pixel. First, summed squared color, each channel separately, for
- * estimating noise. Not just brightness: under differently colored lights,
- * samples can be equally bright but differently colored. Second, summed
- * light that trace clamped away from lights the camera sees, for the lens
- * glow. A light thousands of times brighter than white glows far more than
- * one just over it, though both show as white. In their w's, the summed
+ * estimating noise. Second, the per-frame photon statistics in w.
+ * The two w components store the summed
  * squares and sum of each frame's average brightness from photons, for
  * the tile shader: a frame's samples all gather from the same photons, so
  * they agree with each other more than with other frames'. (Separate
  * buffers would pass WebGPU's default limit of 8 per shader.)
  */
-@group(0) @binding(3) var<storage, read_write> sqGlowSums: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> moments: array<vec4f>;
 
 /** Caustic photons, from shaders/photons.js; see photonGrid */
 @group(0) @binding(5) var<storage, read> photonMap: array<u32>;
@@ -48,9 +45,6 @@ const PI = 3.14159265359;
 @group(0) @binding(7) var<storage, read_write> albedoSums: array<vec4f>;
 
 @group(0) @binding(8) var<storage, read_write> normalDepthSums: array<vec4f>;
-
-/** The current sample's light that the clamp in trace removed */
-var<private> clamped: vec3f;
 
 /** The current sample's light from photons */
 var<private> photonLight: vec3f;
@@ -81,24 +75,6 @@ fn indirectScale(c: vec3f) -> f32 {
 }
 
 /**
- * With depth of field, how many pixels something dist along a camera ray
- * (from the lens, through any mirrors and glass) is blurred across: at
- * least 1. A light blurred across n pixels can give each at most 1 / n of
- * its brightness, so its samples can safely be n times brighter before the
- * clamp in trace would dim it. Otherwise out-of-focus lights, spread into
- * big discs, would come out much dimmer than they should.
- */
-fn blurArea(direction: vec3f, dist: f32) -> f32 {
-  if (params.lensRadius == 0.) { return 1.; }
-  let depth = dist * dot(direction, params.camForward);
-  // Radius of the circle of confusion on the image plane at distance 1, and
-  // the size of a pixel there
-  let radius = params.lensRadius * abs(1. / depth - 1. / params.focusDistance);
-  let pixel = length(params.camUp) / f32(params.height);
-  return max(1., PI * radius * radius / (pixel * pixel));
-}
-
-/**
  * Light from this frame's photons landing near p on surface s, toward the
  * viewer in direction v: each photon's power, scattered by the paint as
  * light from where it came from would be, spread over the circle of
@@ -113,7 +89,7 @@ fn blurArea(direction: vec3f, dist: f32) -> f32 {
  * here, bounced or not: they're only gathered if lasers is true, at the
  * first surface the camera sees, and later gathers would count them again.
  */
-fn gatherPhotons(s: u32, p: vec3f, ns: vec3f, n: vec3f, nl: vec3f, v: vec3f, lasers: bool) -> vec3f {
+fn gatherPhotons(s: u32, p: vec3f, surf: Surface, nl: vec3f, v: vec3f, lasers: bool) -> vec3f {
   let r = params.photonRadius;
   var sum = vec3f(0.);
   // The eight cells within r of p
@@ -132,11 +108,11 @@ fn gatherPhotons(s: u32, p: vec3f, ns: vec3f, n: vec3f, nl: vec3f, v: vec3f, las
       let normal = bitcast<vec3f>(vec3u(photonMap[start + 12u], photonMap[start + 13u], photonMap[start + 14u]));
       if (dot(normal, nl) < 0.9) { continue; }
       let l = -bitcast<vec3f>(vec3u(photonMap[start + 8u], photonMap[start + 9u], photonMap[start + 10u]));
-      if (dot(l, nl) <= 0.) { continue; }
+      if (dot(l, nl) <= 0. || dot(l,surf.normal) <= 0.) { continue; }
       let laser = photonMap[start + 7u] != 0u;
       if (laser && !lasers) { continue; }
       var bsdf: vec3f;
-      evalSurface(s, ns, n, v, l, &bsdf);
+      evalSurface(s, surf, v, l, &bsdf);
       sum += select(evalPaint, bsdf, laser || photonsGloss(s)) * bitcast<vec3f>(vec3u(photonMap[start + 4u], photonMap[start + 5u], photonMap[start + 6u]));
     }
   }
@@ -186,9 +162,6 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
   var through = vec3f(1.);
   // True until the path hits a diffuse surface or scatters in fog
   var seenByCamera = true;
-  // Probability of the random choices made so far that the throughput was
-  // boosted to make up for, like whether glass reflected or refracted
-  var choiceProb = 1.;
   // Nonzero when a diffuse surface or fog randomly picked this ray's
   // direction: the probability density it picked it with
   var bouncePdf = 0.;
@@ -231,21 +204,22 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
     let end = hitDist;
     let tri = hitTriangle;
     let bary = hitBary;
-    // A fractal's normal takes four distance estimates, so it's found once,
+    // A distance field normal takes four distance estimates, so it's found once,
     // here, for both uses below
-    var fractalN = vec3f(0.);
+    var fieldNormal = vec3f(0.);
     if (hit >= 0 && i32(objects[u32(hit)].normalShape.w) >= SPONGE) {
-      fractalN = fractalNormal(objects[u32(hit)], o + d * end);
+      fieldNormal = distanceNormal(objects[u32(hit)], o + d * end);
     }
     if (seenByCamera) { cameraDist += end; }
     if (depth == 0) { firstHit = select(NONE, u32(hit), hit >= 0); }
-    if (!guided && hit >= 0) {
+    let guideHit = !guided && hit >= 0;
+    if (guideHit) {
       let g = objects[u32(hit)];
       var gn = g.normalShape.xyz;
       if (i32(g.normalShape.w) == SPHERE) { gn = normalize(o + d * end - g.centerRadius.xyz); }
       if (i32(g.normalShape.w) == TEAPOT) { gn = teapotNormal(g, tri, bary, true); }
       if (i32(g.normalShape.w) == DIAMOND) { gn = diamondNormal(g, tri); }
-      if (i32(g.normalShape.w) >= SPONGE) { gn = fractalN; }
+      if (i32(g.normalShape.w) >= SPONGE) { gn = fieldNormal; }
       guideNormal = faceForward(gn, d, gn);
       // Lights are far brighter than any surface color; their hue will do
       guideAlbedo = g.colorMaterial.rgb / max(1., peak(g.colorMaterial.rgb));
@@ -409,33 +383,8 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       if (bouncePdf > 0.) { w = bounceLightWeight(o - d * passed, d, end + passed, bouncePdf, s, bounceTotal); }
       var e = emitted(s, d) * w * through;
       if (causticState == 2u) { e *= glossyShare; }
-      if (seenByCamera) {
-        // The light is far brighter than the screen can show. Clamping it
-        // to the screen's brightest here, before pixel samples are averaged,
-        // lets its edges antialias; otherwise a pixel 1% covered by the
-        // light shows at full brightness. Paths that got here by random
-        // choices clamp higher, to keep the boost that makes up for the
-        // paths that went elsewhere. Otherwise a light behind glass, which
-        // only about half of the paths reach, would average out too dim.
-        // The whole color is scaled down, so it keeps its hue; clamping
-        // each channel would turn colored lights white.
-        let blur = blurArea(direction, cameraDist);
-        // But tone mapping washes colors far brighter than white out toward
-        // white, and the clamp would stop a light from ever getting that
-        // bright, so its reflections in glass would stay deep red or blue,
-        // darker than what's around them. So wash it out first, by how
-        // bright it really is, spread over the pixels it's blurred across.
-        let unclamped = e;
-        if (params.toneMap != 0u) {
-          e = mix(e, vec3f(peak(e)), washOut(peak(applyContrast(e * params.exposure / blur))));
-        }
-        let limit = params.maxBrightness * blur / choiceProb;
-        let kept = min(1., limit / peak(e));
-        color += tint * e * kept;
-        clamped += tint * unclamped * (1. - kept);
-      } else {
-        color += tint * e * indirectScale(e);
-      }
+      // Accumulate radiance before any lens or display transform.
+      color += tint * e * select(indirectScale(e), 1., seenByCamera);
       break; // lights don't reflect anything
     }
 
@@ -450,7 +399,6 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       let q = min(1., peak(through));
       if (rand() >= q) { break; }
       through /= q;
-      choiceProb *= q;
     }
 
     let p = o + d * end;
@@ -469,7 +417,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       n = diamondNormal(shape, tri);
       facet = n;
     } else if (i32(shape.normalShape.w) >= SPONGE) {
-      n = fractalN;
+      n = fieldNormal;
       facet = n;
     }
     // Normals facing the side the ray came from
@@ -478,14 +426,12 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
     let smoothNl = select(-n, n, into);
 
     if (!isSmooth(s)) {
-      // Bumps tilt the normal that diffuse shading sees, ns. nl stays the
-      // real surface's, which light can't go through. Glossy reflections
-      // ignore the bumps: a coat of gloss smooths them over, and on glossy
-      // surfaces they'd look like hammered metal.
-      // Later bounces skip them, since they're blurred out by then and the
-      // noise is slow.
-      var ns = smoothNl;
-      if (depth < 2 && params.detail > 0.) { ns = bumpNormal(smoothNl, p); }
+      let surf = surfaceAt(s,p,smoothNl,-d,depth);
+      let ns = surf.normal;
+      if (guideHit && seenByCamera) {
+        guideAlbedo = surf.color;
+        guideNormal = ns;
+      }
       var bsdf: vec3f;
       // Which light to aim at, and whether to bounce off the glossy coat
       let choices = rand2();
@@ -493,7 +439,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       // Caustics: light that reached here through glass or off mirrors
       if (params.pairCount > 0u && gathers < params.gathers) {
         gathers++;
-        var gathered = tint * through * gatherPhotons(s, p, ns, smoothNl, nl, -d, causticState == 0u);
+        var gathered = tint * through * gatherPhotons(s, p, surf, nl, -d, causticState == 0u);
         gathered *= select(indirectScale(gathered), 1., seenByCamera);
         color += gathered;
         photonLight += gathered;
@@ -518,7 +464,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
         if (any(visible > vec3f(0.))) {
           // radiance * BSDF * cos(theta) / pdf, where the pdf is the chance
           // of picking this light over the cone's solid angle
-          let pdf = evalSurface(s, ns, smoothNl, -d, l, &bsdf);
+          let pdf = evalSurface(s, surf, -d, l, &bsdf);
           var weight = 1.;
           if (params.sampling == 0u) { weight = powerHeuristic(pick / ls.w, pdf); }
           let c = through * emitted(light, l) * bsdf * visible * (weight * cosSurface * ls.w / pick);
@@ -529,11 +475,11 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
 
       // Indirect light: bounce in a random direction. If this hits a light,
       // bounceLightWeight keeps it from being double counted with the above.
-      let next = sampleSurface(s, ns, smoothNl, -d, choices.y);
+      let next = sampleSurface(s, surf, -d, choices.y);
       let cosTheta = dot(next, ns);
       // A glossy lobe, or a bump, pointed it into the surface
       if (cosTheta <= 0. || dot(next, nl) <= 0.) { break; }
-      bouncePdf = evalSurface(s, ns, smoothNl, -d, next, &bsdf);
+      bouncePdf = evalSurface(s, surf, -d, next, &bsdf);
       passed = 0.;
       // Far out in a tight lobe, the density underflows to 0, and 0 / 0
       // would be NaN. A direction that's never picked carries no light.
@@ -549,7 +495,6 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       // go (lightVisibility), so it's not a caustic, nor a new bounce: a
       // light found beyond is weighed as if seen from the last one
       through *= sColor;
-      choiceProb *= 1. - paneReflectance(s, d);
       passed += end;
     } else {
       bouncePdf = 0.;
@@ -562,7 +507,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       // too faint to see in a reflection of a reflection, and it's slow.
       // The smudge is only worked out when the random number is low enough
       // that it could be, since smudge() <= detail.
-      var sn = n;
+      var sn = scratchedNormal(s,p,n);
       let frosted = material == GLASS && shape.surface.y > 0. && !isPlate(s);
       let hazy = rand();
       if (frosted) {
@@ -572,13 +517,13 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
         // surface, or out the side it came in, would meet another facet and
         // carry on, so it's sent across, as for smudges below. So frosted
         // glass loses no light.
-        let facetNl = sampleVisibleNormal(smoothNl, -d, roughness(s), rand2());
+        let facetNl = sampleVisibleNormal(select(-sn,sn,into), -d, roughness(s), rand2());
         sn = select(-facetNl, facetNl, into);
         // Lights seen through it are blurred, like their reflections in
         // rough metal, not seen by the camera
         seenByCamera = false;
-      } else if (depth < 3 && hazy < SMUDGE_HAZE * params.detail && hazy < SMUDGE_HAZE * smudge(p)) {
-        sn = directionAround(n, pow(rand(), 1. / (SMUDGE_SHININESS + 1.)), 2. * PI * rand());
+      } else if (i32(shape.normalShape.w) != DIAMOND && depth < 3 && hazy < SMUDGE_HAZE * params.detail && hazy < SMUDGE_HAZE * smudge(p)) {
+        sn = directionAround(sn, pow(rand(), 1. / (SMUDGE_SHININESS + 1.)), 2. * PI * rand());
       }
       var slope = vec3f(0.);
       if (isPane(s) && shape.surface.y > 0.) {
@@ -597,12 +542,9 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       // ripples, or go through, bent by them.
       if (isPane(s)) {
         let reflectance = paneReflectance(s, d);
-        if (shape.surface.y == 0. || rand() < reflectance) {
-          choiceProb *= reflectance;
-        } else {
+        if (shape.surface.y > 0. && rand() >= reflectance) {
           next = normalize(d - (shape.surface.x - 1.) * slope);
           reflected = false;
-          choiceProb *= 1. - reflectance;
           through *= sColor;
         }
       }
@@ -620,12 +562,9 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
           // and each reflection dim it, which over the hundreds of walls of
           // a glass sponge, like roulette above, left the light to paths
           // too rare to be picked.
-          if (rand() < reflectance) {
-            choiceProb *= reflectance;
-          } else {
+          if (rand() >= reflectance) {
             next = t;
             reflected = false;
-            choiceProb *= 1. - reflectance;
             // Now inside the ball or teapot, or back out
             inside = select(-1, i32(s), into);
             // Dispersion: the first time the path refracts, it picks a
@@ -660,7 +599,8 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
 }
 
 @compute @workgroup_size(TILE, TILE)
-fn main(@builtin(global_invocation_id) id: vec3u) {
+fn main(@builtin(global_invocation_id) localId: vec3u) {
+  let id = localId + vec3u(0u,params.rowOffset,0u);
   if (id.x >= params.width || id.y >= params.height) { return; }
   // Adaptive sampling: skip tiles that are already smooth enough
   if (tiles[tileIndex(id.xy)] == 0u) { return; }
@@ -670,17 +610,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let index = id.y * params.width + id.x;
   var prev = vec4f(0.);
   var prevSq = vec4f(0.);
-  var prevGlow = vec4f(0.);
+  var prevPhotons = vec4f(0.);
   var prevAlbedo = vec4f(0.);
   var prevNormalDepth = vec4f(0.);
   if (params.frame > 0u) {
     prev = sums[index];
-    prevSq = sqGlowSums[2u * index];
-    prevGlow = sqGlowSums[2u * index + 1u];
+    prevSq = moments[2u * index];
+    prevPhotons = moments[2u * index + 1u];
     prevAlbedo = albedoSums[index];
     prevNormalDepth = normalDepthSums[index];
   }
-  var glowSum = vec3f(0.);
   var albedoSum = vec3f(0.);
   var normalDepthSum = vec4f(0.);
 
@@ -690,8 +629,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   for (var i = 0u; i < params.samplesPerFrame; i++) {
     sampleIndex = u32(prev.w) + i;
     dimension = 0u;
-    // Jitter within the pixel for antialiasing. y = 0 is the top row.
-    let jitter = rand2();
+    // Sample the pixel reconstruction filter. y = 0 is the top row.
+    var jitter = rand2();
+    // Importance sample a separable tent in Final, so subpixel highlights
+    // reconstruct across pixel boundaries without clipping their energy.
+    if (params.tent != 0u) {
+      let u = 2.*jitter-1.;
+      jitter = 0.5+sign(u)*(1.-sqrt(1.-abs(u)));
+    }
     let screen = vec2f((f32(id.x) + jitter.x) / size.x - 0.5, 0.5 - (f32(id.y) + jitter.y) / size.y);
     // Through the pixel, 1 unit in front of the camera
     let d = params.camForward + params.camRight * screen.x + params.camUp * screen.y;
@@ -707,7 +652,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       o += offset;
       dir = d * params.focusDistance - offset;
     }
-    clamped = vec3f(0.);
     photonLight = vec3f(0.);
     // Until it hits something, it's looking at empty space, far away
     guided = false;
@@ -720,17 +664,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Rarely, rounding makes a sample NaN (in glass, somewhere), which would
     // stick in the sum forever, and the lens glow would spread it into a
     // big black square. NaN fails every comparison, so this drops it.
-    if (all(abs(c) < vec3f(1e30)) && all(abs(clamped) < vec3f(1e30))) {
+    if (all(abs(c) < vec3f(1e30))) {
       sum += c;
       sqSum += c * c;
-      glowSum += clamped;
       photonSum += photonLight;
     }
   }
   let photonFrame = brightness(photonSum / f32(params.samplesPerFrame));
   sums[index] = prev + vec4f(sum, f32(params.samplesPerFrame));
-  sqGlowSums[2u * index] = prevSq + vec4f(sqSum, photonFrame * photonFrame);
-  sqGlowSums[2u * index + 1u] = prevGlow + vec4f(glowSum, photonFrame);
+  moments[2u * index] = prevSq + vec4f(sqSum, photonFrame * photonFrame);
+  moments[2u * index + 1u] = prevPhotons + vec4f(0.,0.,0., photonFrame);
   albedoSums[index] = vec4f(prevAlbedo.rgb + albedoSum, select(-1., f32(firstHit), firstHit != NONE));
   normalDepthSums[index] = prevNormalDepth + normalDepthSum;
 }

@@ -6,14 +6,17 @@ import {addObjectsFolder, saveEdits, select} from './editor.js';
 import * as renderer from './renderer.js';
 import {captions, scenes} from './scenes.js';
 import {
+  applyQuality,
+  qualities,
   defaults,
-  rememberHdr,
   saveSettings,
   settings,
   useSceneDefaults,
   view,
 } from './settings.js';
-import {loadScene} from './world.js';
+import {looks} from './photography.js';
+import {environments} from './environment.js';
+import {loadScene, scene, refreshEnvironment, objectsChanged} from './world.js';
 
 /** Settings changes that need the image started over */
 export const changed = () => {
@@ -31,7 +34,7 @@ export const displayChanged = () => {
  * Adaptive sampling measures noise as displayed, so after the display gets
  * brighter, tiles that looked done may need more samples
  */
-const brightnessChanged = () => {
+export const brightnessChanged = () => {
   displayChanged();
   renderer.keepGoing();
 };
@@ -45,14 +48,6 @@ const keepGoing = () => {
   renderer.keepGoing();
 };
 
-/** After view.hdr changes */
-export const hdrChanged = () => {
-  rememberHdr();
-  renderer.configure();
-  // Lights clamp to the screen's brightest, so start over
-  renderer.restart();
-};
-
 const caption = /** @type {HTMLElement} */ (document.querySelector('#caption'));
 let captionTimer = 0;
 /** Shows what the scene is for a few seconds, longer if hovered */
@@ -63,7 +58,7 @@ const showCaption = () => {
     captions[/** @type {keyof typeof captions} */ (name)] ?? '';
   caption.classList.remove('hidden');
   clearTimeout(captionTimer);
-  captionTimer = setTimeout(() => caption.classList.add('hidden'), 6000);
+  captionTimer = window.setTimeout(() => caption.classList.add('hidden'), 6000);
 };
 caption.addEventListener('pointerenter', () => clearTimeout(captionTimer));
 caption.addEventListener('pointerleave', showCaption);
@@ -77,11 +72,11 @@ export const showScene = () => {
   showCaption();
 };
 
-/** Downloads the image as shown, as a PNG */
+/** Downloads an SDR PNG */
 const saveImage = async () => {
-  const samples = renderer.samplesPerPixel;
-  const blob = await renderer.capture(frameView());
-  if (!blob) return;
+  const result = await renderer.capture(frameView());
+  if (!result) return;
+  const {blob, samples} = result;
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
   link.download = `anotherRaytracer-${settings.scene}-${samples}spp.png`;
@@ -93,8 +88,8 @@ const gui = new GUI({title: 'Another Raytracer'});
 if (innerWidth < 600) gui.close();
 
 /** Puts every setting but the scene back to its default, or the scene's */
-const useDefaults = () => {
-  Object.assign(settings, defaults, {scene: settings.scene});
+const useDefaults = (quality = defaults.quality) => {
+  Object.assign(settings, defaults, {scene: settings.scene, quality});
   useSceneDefaults();
   saveSettings();
   gui.controllersRecursive().forEach((c) => c.updateDisplay());
@@ -105,7 +100,7 @@ const sceneControl = gui
   .name('scene (← →)')
   .onChange(() => {
     // Each scene starts with its own settings, not the last scene's
-    useDefaults();
+    useDefaults(settings.quality);
     showScene();
   });
 
@@ -119,6 +114,15 @@ export const nextScene = (/** @type {number} */ step) => {
   nextScene(-1);
 /** @type {HTMLElement} */ (caption.querySelector('.next')).onclick = () =>
   nextScene(1);
+gui
+  .add(settings, 'quality', Object.keys(qualities))
+  .name('quality')
+  .onChange(() => {
+    applyQuality();
+    saveSettings();
+    gui.controllersRecursive().forEach((c) => c.updateDisplay());
+    renderer.resize();
+  });
 gui.add(view, 'paused').name('pause (space)').listen();
 gui.add({reset: resetCamera}, 'reset').name('reset view (r)');
 gui
@@ -126,6 +130,7 @@ gui
     {
       resetSettings: () => {
         useDefaults();
+        refreshEnvironment();
         // Pixel scale may have changed
         renderer.resize();
       },
@@ -140,10 +145,75 @@ gui
   .onChange(changed);
 gui.add(settings, 'fog', 0, 0.02, 0.0001).onChange(changed);
 gui
-  .add(settings, 'exposure', -4, 4, 0.1)
+  .add(settings, 'exposure', -4, 4, 0.05)
   .name('exposure (stops)')
   .onChange(brightnessChanged);
 
+const lighting = gui.addFolder('HDR environment').close();
+const presets = ['off', 'studio', 'loft', 'dusk', 'local'];
+const switchMap = () => {
+  refreshEnvironment();
+  saveSettings();
+};
+const mapControl = lighting
+  .add(settings, 'environment', presets)
+  .name('lighting')
+  .onChange(switchMap)
+  .listen();
+const localOption = mapControl.$select.options[presets.indexOf('local')];
+localOption.disabled = true;
+lighting
+  .add(settings, 'environmentEV', -8, 5, 0.05)
+  .name('intensity (EV)')
+  .onChange(() => {
+    saveSettings();
+    objectsChanged();
+  });
+lighting
+  .add(settings, 'rotation', -180, 180, 1)
+  .name('rotation (°)')
+  .onChange(changed);
+const input = document.createElement('input');
+input.type = 'file';
+input.hidden = true;
+document.body.append(input);
+input.accept = '.hdr';
+const loadMap = lighting
+  .add({open: () => input.click()}, 'open')
+  .name('open local .hdr');
+input.onchange = () => {
+  const file = input.files?.[0];
+  if (!file) return;
+  input.value = '';
+  if (file.size > 256 * 1024 ** 2) {
+    alert('Choose an HDR file under 256 MB');
+    return;
+  }
+  const worker = new Worker(new URL('./hdr-worker.js', import.meta.url), {
+    type: 'module',
+  });
+  loadMap.disable().name('reading HDR…');
+  const finish = () => {
+    worker.terminate();
+    loadMap.enable().name('open local .hdr');
+  };
+  worker.onerror = () => {
+    finish();
+    alert('Could not decode this panorama');
+  };
+  worker.onmessage = ({data}) => {
+    finish();
+    if (data.error) {
+      alert(data.error);
+      return;
+    }
+    environments.set('local', data);
+    settings.environment = 'local';
+    localOption.disabled = false;
+    switchMap();
+  };
+  worker.postMessage(file);
+};
 addObjectsFolder(gui);
 
 // The rest: finer control of light and display, and for comparing methods
@@ -171,6 +241,36 @@ light
   .onChange(changed);
 
 const display = advanced.addFolder('Display');
+// Applying a look fills the ordinary controls, which stay independently
+// editable and are saved as values in the URL.
+const look = {preset: ''};
+const lookControl = display
+  .add(look, 'preset', ['', ...Object.keys(looks)])
+  .name('apply look')
+  .onChange(() => {
+    if (!look.preset) return;
+    const values = looks[/** @type {keyof typeof looks} */ (look.preset)];
+    Object.assign(settings, values, {
+      exposure: +((scene.defaults?.exposure ?? 0) + values.exposure).toFixed(2),
+    });
+    look.preset = '';
+    lookControl.updateDisplay();
+    gui.controllersRecursive().forEach((c) => c.updateDisplay());
+    brightnessChanged();
+  });
+display
+  .add(settings, 'temperature', 2000, 12000, 50)
+  .name('white balance (K)')
+  .onChange(brightnessChanged);
+display
+  .add(settings, 'tint', -1, 1, 0.01)
+  .name('green / magenta')
+  .onChange(brightnessChanged);
+display.add(settings, 'saturation', 0, 2, 0.01).onChange(brightnessChanged);
+display
+  .add(settings, 'strength', 0, 1, 0.05)
+  .name('denoise mix')
+  .onChange(displayChanged);
 display
   .add(settings, 'denoise')
   .name('denoise (d)')
@@ -200,13 +300,13 @@ display
     clip: 'clip',
   })
   .name('SDR tone curve (t)')
-  .onChange(changed)
+  .onChange(brightnessChanged)
   .listen();
-display.add(view, 'hdr').name('HDR (h)').onChange(hdrChanged).listen();
+
 display
   .add(settings, 'headroom', 1, 16, 0.5)
   .name('HDR headroom')
-  .onChange(changed);
+  .onChange(brightnessChanged);
 
 const sampling = advanced.addFolder('Sampling');
 sampling
