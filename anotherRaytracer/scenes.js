@@ -1219,6 +1219,7 @@ function planetScene() {
       {
         ...mandelbulb(100, [0, 0, 0], 0, 8, [0.9, 0.9, 0.9], DIFFUSE, 1, 0.05),
         tilt: 60,
+        finish: finish.fractal,
       },
     ],
     // Just above the surface, with a wide lens, so it rises to the horizon

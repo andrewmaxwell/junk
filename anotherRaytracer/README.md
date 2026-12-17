@@ -11,7 +11,7 @@ A progressive path tracer in a WebGPU compute shader. Shapes: balls, panels, rou
 - Keys: ← → change scenes, space pauses, **r** resets the view, **d** toggles the denoiser, **t** cycles tone curves, **n** shows refining tiles, Backspace deletes, Esc deselects.
 - The URL holds the scene, view, edits and settings, so it can be shared. `photons=false`, `sampling=light|bsdf`, `detail=0` and `timing` are for comparisons.
 - **Quality**: interactive (0.5×, 128 spp), preview (1×, 512 spp, the default) or final (2×, 4096 spp, no noise target or clamp, tent filter). Images are capped at 10 megapixels.
-- **Objects** edits the selection: material, finish (wood, marble, brushed metal and others), color, size, glass's frost, index and haze, and a fractal's levels or power. **add object** adds a shape.
+- **Objects** edits the selection: material, finish (wood, marble, brushed metal and others, and for Mandelbulbs, fractal colors, whose bands pattern scale spreads), color, size, glass's frost, index and haze, and a fractal's levels or power. **add object** adds a shape.
 - **Lighting → HDR map** adds generated studio, loft or dusk light, or a local `.hdr` panorama.
 - **Photography** sets the field of view and depth of field, and adjusts white balance, exposure, contrast, tone and lens effects without restarting the render. Depth of field is the lens radius as a fraction of the focus distance, so it looks the same at any scale.
 - **Save** exports an Ultra HDR JPEG, a 16-bit PQ PNG or an SDR PNG.
@@ -28,6 +28,7 @@ cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), cau
 - **Caustics**: progressive photon mapping, gathered at the first diffuse surface or point in fog. Lasers are photon emitters only.
 - **Fog**: equiangular sampling. Uneven fog uses delta and ratio tracking. A scene's `atmosphere` makes fog thin exponentially with height around an object, bounded at 8 scale heights. Rays that miss everything still cross it, which gives the sky and the glowing rim. Below a scale height or so, it shrinks to fit the camera's height above the ground (`atmosphere()` in camera.js), so close-ups get the same fade with distance as wide views.
 - **Sky**: Nishita's model of sunlight through the atmosphere.
+- **Fractal colors**: the Mandelbulb's distance tracks orbit traps, how close each iteration comes to the origin and the axis planes (`bulbTrap`), and `fractalColor` maps them through a cosine palette tinted by the object's color, paler on up-facing flats and darker deep down. It skips `detail`, so it works with surface detail off.
 - **Geometry**: teapots and big scenes use a BVH. Diamonds are the inside of 73 facet planes. Fractals are sphere traced.
 - **Sampling**: Sobol sequences. Adaptive 8×8 tiles stop once they meet the noise target.
 - **Denoising**: SVGF with firefly rejection, plus temporal history while moving.

@@ -13,6 +13,7 @@ export const finishes = [
   {name: 'velvet', gloss: 0, roughness: 0},
   {name: 'brushed', gloss: 0, roughness: 0.12},
   {name: 'scratched', gloss: 0, roughness: 0},
+  {name: 'fractal', gloss: 1, roughness: 0.05},
 ];
 export const finishId = Object.fromEntries(
   finishes.map(({name}, i) => [name, i]),

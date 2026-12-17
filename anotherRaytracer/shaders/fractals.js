@@ -87,6 +87,15 @@ fn spongeDistance(p: vec3f, levels: i32) -> f32 {
 
 
 /**
+ * Orbit traps from the last bulbDistance: how close z came, over its
+ * iterations, to the planes through the origin (xyz) and to the origin
+ * itself (w, squared). Points near each other on the surface have similar
+ * orbits, so these change smoothly across it and color it in bands that
+ * follow its structure, as they do the Mandelbrot set. See fractalColor.
+ */
+var<private> bulbTrap: vec4f;
+
+/**
  * Distance from p to the Mandelbulb of this power, at most: the Mandelbrot
  * set's z -> z^2 + c in 3D, raising a point to a power by multiplying its
  * angles from the vertical and around it. Negative inside, though only
@@ -96,12 +105,14 @@ fn bulbDistance(p: vec3f, power: f32) -> f32 {
   var z = p;
   var dr = 1.;
   var r = length(z);
+  bulbTrap = vec4f(abs(z), r * r);
   for (var i = 0; i < BULB_ITERATIONS && r <= 2.; i++) {
     let theta = acos(clamp(z.y / r, -1., 1.)) * power;
     let phi = atan2(z.z, z.x) * power;
     dr = pow(r, power - 1.) * power * dr + 1.;
     z = pow(r, power) * vec3f(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)) + p;
     r = length(z);
+    bulbTrap = min(bulbTrap, vec4f(abs(z), r * r));
   }
   return 0.5 * log(r) * r / dr;
 }

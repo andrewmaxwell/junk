@@ -34,10 +34,36 @@ struct Surface {
   sheen: f32,
 }
 
+/**
+ * A Mandelbulb's own colors at p, where its normal is n: its orbit traps
+ * (bulbTrap) through a palette, the object's color tinting it, and like
+ * terrain, paler where it faces away from its center, as dust settles on
+ * flats, and darker deep down, so ground reads as ground. Pattern scale
+ * spreads the palette over more or fewer bands.
+ */
+fn fractalColor(obj: Shape, p: vec3f, n: vec3f) -> vec3f {
+  let q = ownSpace(p, vec3f(0.), obj)[0];
+  _ = boundedDistance(q, obj);
+  let trap = bulbTrap;
+  let t = obj.finish.y * (0.9 * sqrt(trap.w) + 0.6 * trap.y + 0.7 * trap.x);
+  let palette = vec3f(0.55, 0.47, 0.42) + vec3f(0.35, 0.32, 0.32) * cos(2. * PI * (t + vec3f(0., 0.18, 0.4)));
+  var color = palette * obj.colorMaterial.rgb;
+  let up = dot(n, normalize(p - obj.centerRadius.xyz));
+  color = mix(color, vec3f(0.85, 0.8, 0.72) * peak(obj.colorMaterial.rgb), 0.6 * smoothstep(0.5, 0.95, up));
+  color *= mix(0.45, 1., smoothstep(0.45, 0.75, length(q)));
+  return min(color, vec3f(0.95));
+}
+
 fn surfaceAt(s: u32, p: vec3f, n: vec3f, v: vec3f, depth: i32) -> Surface {
   let obj = objects[s];
   let kind = u32(obj.finish.x);
   var surf = Surface(obj.colorMaterial.rgb, n, n, roughness(s), perpendicular(n), 1., 0.);
+  // Mandelbulbs' colors are their shape's, not surface detail, so they
+  // don't need it
+  if (kind == FINISH_FRACTAL) {
+    if (i32(obj.normalShape.w) == MANDELBULB) { surf.color = fractalColor(obj, p, n); }
+    return surf;
+  }
   if (params.detail <= 0.) { return surf; }
   if (kind == FINISH_PLAIN) {
     if (depth < 2 && i32(obj.colorMaterial.w) == DIFFUSE) { surf.normal = bumpNormal(n,p); }

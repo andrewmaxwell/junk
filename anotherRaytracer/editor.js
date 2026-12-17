@@ -232,7 +232,11 @@ export const showEdit = () => {
     editControls.finish.$select.options,
   ).entries()) {
     option.disabled =
-      i === finishId.scratched ? !solidGlass : i !== 0 && solidGlass;
+      i === finishId.scratched
+        ? !solidGlass
+        : i === finishId.fractal
+          ? o.shape !== MANDELBULB || solidGlass
+          : i !== 0 && solidGlass;
   }
   editControls.finish.show(opaque || solidGlass);
   editControls.textureScale.show(o.finish !== 0);
