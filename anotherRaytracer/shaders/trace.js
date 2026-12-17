@@ -20,7 +20,7 @@ const PI = 3.14159265359;
 
 /**
  * Two per pixel. First, summed squared color, each channel separately, for
- * estimating noise. Second, the per-frame photon statistics in w.
+ * estimating noise. Second, the brightest individual sample in rgb.
  * The two w components store the summed
  * squares and sum of each frame's average brightness from photons, for
  * the tile shader: a frame's samples all gather from the same photons, so
@@ -626,6 +626,7 @@ fn main(@builtin(global_invocation_id) localId: vec3u) {
   var sum = vec3f(0.);
   var sqSum = vec3f(0.);
   var photonSum = vec3f(0.);
+  var brightest = prevPhotons.rgb;
   for (var i = 0u; i < params.samplesPerFrame; i++) {
     sampleIndex = u32(prev.w) + i;
     dimension = 0u;
@@ -665,6 +666,7 @@ fn main(@builtin(global_invocation_id) localId: vec3u) {
     // stick in the sum forever, and the lens glow would spread it into a
     // big black square. NaN fails every comparison, so this drops it.
     if (all(abs(c) < vec3f(1e30))) {
+      if (brightness(c) > brightness(brightest)) { brightest = c; }
       sum += c;
       sqSum += c * c;
       photonSum += photonLight;
@@ -673,7 +675,7 @@ fn main(@builtin(global_invocation_id) localId: vec3u) {
   let photonFrame = brightness(photonSum / f32(params.samplesPerFrame));
   sums[index] = prev + vec4f(sum, f32(params.samplesPerFrame));
   moments[2u * index] = prevSq + vec4f(sqSum, photonFrame * photonFrame);
-  moments[2u * index + 1u] = prevPhotons + vec4f(0.,0.,0., photonFrame);
+  moments[2u * index + 1u] = vec4f(brightest, prevPhotons.w + photonFrame);
   albedoSums[index] = vec4f(prevAlbedo.rgb + albedoSum, select(-1., f32(firstHit), firstHit != NONE));
   normalDepthSums[index] = prevNormalDepth + normalDepthSum;
 }

@@ -1,0 +1,119 @@
+<!doctype html><meta charset="utf-8" /><title>Raytracer filter tests</title>
+<pre>Checking GPU…</pre>
+<script type="module">
+  import {denoiseShader} from '../shaders/denoise.js';
+  const log = document.querySelector('pre');
+  try {
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    device.addEventListener(
+      'uncapturederror',
+      (e) => (log.textContent += e.error.message),
+    );
+    const module = device.createShaderModule({code: denoiseShader});
+    const problems = (await module.getCompilationInfo()).messages.filter(
+      (m) => m.type === 'error',
+    );
+    if (problems.length) throw Error(problems.map((m) => m.message).join('\n'));
+    // prepare receives accumulated radiance, moments and geometry guides.
+    // Feed resolveImage a known flat filtered image to isolate its mix.
+    const n = 16 * 16,
+      size = n * 16;
+    const make = (
+      bytes,
+      usage = GPUBufferUsage.STORAGE |
+        GPUBufferUsage.COPY_SRC |
+        GPUBufferUsage.COPY_DST,
+    ) => device.createBuffer({size: bytes, usage});
+    const params = new Uint32Array(64);
+    params[18] = params[19] = 16;
+    new Float32Array(params.buffer)[55] = 0.45;
+    const buffers = {
+      0: make(256, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST),
+      2: make(2 * size),
+    };
+    for (const i of [1, 3, 4, 5, 6, 8, 9, 13]) buffers[i] = make(size);
+    device.queue.writeBuffer(buffers[0], 0, params);
+    // Use Final's sample count and an isolated sample as bright as Window's sun.
+    const count = 4096;
+    const sums = new Float32Array(n * 4),
+      moments = new Float32Array(n * 8),
+      guide = new Float32Array(n * 4);
+    const set = (i, normal, bright = normal, extra = 0) => {
+      sums.set(
+        [1, 1, 1].map(() => normal * (count - 1) + bright).concat(count),
+        4 * i,
+      );
+      moments.set(
+        [1, 1, 1]
+          .map(() => normal ** 2 * (count - 1) + bright ** 2 + extra)
+          .concat(0, bright, bright, bright, 0),
+        8 * i,
+      );
+      guide.set([0, 1, 0, 5 * count], 4 * i);
+    };
+    for (let i = 0; i < n; i++) set(i, 0.01);
+    set(34, 0.01, 8e6);
+    set(38, 6);
+    set(42, 0.01, 10000);
+    set(43, 0.01, 10000);
+    set(162, 0.014, 0.014, 80);
+    set(168, 0.014);
+    for (const [i, data] of [
+      [1, sums],
+      [2, moments],
+      [4, guide],
+    ])
+      device.queue.writeBuffer(buffers[i], 0, data);
+    const encoder = device.createCommandEncoder();
+    const dispatch = (entryPoint, indices) => {
+      const pipeline = device.createComputePipeline({
+        layout: 'auto',
+        compute: {module, entryPoint},
+      });
+      const group = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: indices.map((binding) => ({
+          binding,
+          resource: {buffer: buffers[binding]},
+        })),
+      });
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(2, 2);
+      pass.end();
+    };
+    dispatch('prepare', [0, 1, 2, 3, 4, 5, 6, 9]);
+    encoder.copyBufferToBuffer(buffers[9], 0, buffers[13], 0, size);
+    const filtered = new Float32Array(n * 4).fill(0.01);
+    device.queue.writeBuffer(buffers[8], 0, filtered);
+    dispatch('resolveImage', [0, 1, 2, 8, 9, 13]);
+    const out = make(
+      size * 2,
+      GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    );
+    encoder.copyBufferToBuffer(buffers[13], 0, out, 0, size);
+    encoder.copyBufferToBuffer(buffers[9], 0, out, size, size);
+    device.queue.submit([encoder.finish()]);
+    await out.mapAsync(GPUMapMode.READ);
+    const values = new Float32Array(out.getMappedRange());
+    const pairs = [
+      ['isolated spike', 34, 0.01],
+      ['steady glint', 38, 6],
+      ['adjacent highlights', 42, 0.01 + 9999.99 / count],
+      ['noisy surface', n + 162, 0.01],
+      ['quiet detail', n + 168, 0.0122],
+    ];
+    log.textContent = pairs
+      .map(([label, i, expected]) =>
+        [
+          Math.abs(values[4 * i] - expected) < 1e-5 ? 'PASS' : 'FAIL',
+          label,
+          values[4 * i],
+        ].join(' '),
+      )
+      .join('\n');
+  } catch (error) {
+    log.textContent = String(error);
+  }
+</script>

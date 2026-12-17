@@ -145,10 +145,11 @@ const glowPipelines = ['downsample', 'blurRows', 'blurColumns'].map((entry) =>
   computePipeline(glowModule, entry),
 );
 const denoiseModule = compile(denoiseShader);
-const [preparePipeline, blurPipeline, reprojectPipeline] = [
+const [preparePipeline, blurPipeline, reprojectPipeline, resolvePipeline] = [
   'prepare',
   'blur',
   'reproject',
+  'resolveImage',
 ].map((entry) => computePipeline(denoiseModule, entry));
 
 /** @type {(data: ArrayBufferView, usage: number) => GPUBuffer} */
@@ -292,6 +293,8 @@ let glowBindGroups = [];
 let denoiseBindGroups = [];
 /** @type {GPUBindGroup} */
 let reprojectBindGroup;
+/** @type {GPUBindGroup} */
+let resolveBindGroup;
 export let width = 0;
 export let height = 0;
 export let tileCount = 0;
@@ -346,7 +349,7 @@ const bind = () => {
     pixelBuffers.tileFrames,
   ]);
   glowBindGroups = [
-    {0: paramsBuffer, 1: sums, 3: small},
+    {0: paramsBuffer, 1: sums, 2: filtered[0], 3: small},
     {0: paramsBuffer, 3: small, 4: rows},
     {0: paramsBuffer, 4: rows, 5: glow},
   ].map((buffers, i) => bindGroup(glowPipelines[i], buffers));
@@ -381,12 +384,21 @@ const bind = () => {
     13: pixelBuffers.nextHistory,
     14: temporalBuffer,
   });
+  // Reuse the idle wavelet buffer for the resolved display and glow.
+  resolveBindGroup = bindGroup(resolvePipeline, {
+    0: paramsBuffer,
+    1: sums,
+    2: moments,
+    8: filtered[1],
+    9: filtered[0],
+    13: pixelBuffers.nextHistory,
+  });
   displayBindGroup = bindGroup(displayPipeline, [
     paramsBuffer,
     sums,
     tiles,
     glow,
-    filtered[1],
+    filtered[0],
     albedoSums,
   ]);
 };
@@ -775,6 +787,9 @@ const render = (
         pass.dispatchWorkgroups(...groups);
       }
     }
+    pass.setPipeline(resolvePipeline);
+    pass.setBindGroup(0, resolveBindGroup);
+    pass.dispatchWorkgroups(...groups);
     pass.end();
     const {history, historyGuide, nextHistory, normalDepth} = pixelBuffers;
     encoder.copyBufferToBuffer(nextHistory, 0, history, 0, history.size);

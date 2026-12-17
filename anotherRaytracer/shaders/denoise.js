@@ -9,11 +9,9 @@ import {common} from './common.js';
  * It averages each pixel with its neighbors, but only ones that saw the same
  * surface (by trace's guides: color, normal and distance), and whose
  * brightness differs by no more than the noise could explain. Five passes,
- * each reaching twice as far as the last, blur up to 62 pixels away. It knows
- * each pixel's noise exactly, from its samples' spread, so as samples add up
- * and the noise fades, it stops averaging, and the result becomes the plain
- * average of the samples. It only changes what's shown: adaptive sampling,
- * the lens glow and the sums all use the samples themselves.
+ * each reaching twice as far as the last, blur up to 62 pixels away.
+ * Correct isolated outliers before filtering, then adapt the mix to local
+ * detail and noise. Sampling and the raw view retain the original sums.
  */
 export const denoiseShader = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read> sums: array<vec4f>;
@@ -116,13 +114,47 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
   let i = pixelIndex(p);
   let s = sums[i];
   let count = max(s.w, 1.);
-  let color = s.rgb / count;
+  var color = s.rgb / count;
+  var squares = moments[2u * i].rgb;
+  // A firefly has two signatures: one path dominates its pixel and even
+  // the brightest adjacent pixel is much dimmer. Repeated highlights
+  // and glints supported by adjacent pixels keep their full HDR range.
+  let top = moments[2u * i + 1u].rgb;
+  let share = brightness(top) / max(brightness(s.rgb), 1e-12);
+  if (count >= 8. && share > 0.35) {
+    var nearby = 0.;
+    var sum = vec3f(0.);
+    var n = 0.;
+    for (var y = -1; y <= 1; y++) {
+      for (var x = -1; x <= 1; x++) {
+        let q = p + vec2i(x,y);
+        if (!inImage(q) || (x == 0 && y == 0)) { continue; }
+        let c = meanColor(q);
+        nearby = max(nearby, brightness(c));
+        sum += c;
+        n += 1.;
+      }
+    }
+    let ratio = brightness(color) / max(nearby, 1e-5);
+    if (n > 0. && ratio > 1.6) {
+      // Estimate this pixel from its other paths, preserving their hue.
+      // Where several spikes remain or f32 subtraction has lost the
+      // background, fall back to the local estimate.
+      let rest = max(s.rgb - top, vec3f(0.)) / (count - 1.);
+      let unstable = brightness(rest) > 2.*nearby || share > 0.9999;
+      let replacement = select(rest, sum/n, unstable);
+      let reject = smoothstep(0.35,0.65,share) * smoothstep(1.6,3.,ratio);
+      color = mix(color, replacement, reject);
+      let remaining = max(squares - top*top, vec3f(0.)) * (count/(count-1.));
+      squares = mix(squares, min(remaining, vec3f(count*count*nearby*nearby)), reject);
+    }
+  }
   let nd = normalDepthSums[i] / count;
   normalDepth[i] = vec4f(nd.xyz / max(length(nd.xyz), 1e-6), nd.w);
   albedoSlope[i] = vec4f(albedoSums[i].rgb / count, depthSlope(p, nd.w));
   // The variance of the average's brightness: the samples' variance over
   // their count, in each channel, weighted like brightness
-  let channels = max(vec3f(0.), moments[2u * i].rgb / count - color * color) / count;
+  let channels = max(vec3f(0.), squares / count - color * color) / count;
   var variance = brightness(channels);
   // With only a few samples, their spread says little, so use how much the
   // averages of the pixels around vary instead
@@ -201,6 +233,61 @@ fn blur(@builtin(global_invocation_id) id: vec3u) {
   }
   // The center always counts, so weightSum > 0
   result[i] = vec4f(sum.rgb / weightSum, sum.w / (weightSum * weightSum));
+}
+
+fn standardError(i: u32) -> f32 {
+  let count = max(sums[i].w, 1.);
+  let mean = sums[i].rgb / count;
+  let variance = max(vec3f(0.), moments[2u*i].rgb / count - mean*mean) / count;
+  return sqrt(brightness(variance));
+}
+
+// A pixel that missed a rare light can look both dark and deceptively
+// certain. Pool adjacent estimates, dropping the noisiest neighbor so
+// one firefly cannot raise the noise floor for the whole neighborhood.
+fn nearbyError(p: vec2i) -> f32 {
+  var largest = 0.;
+  var total = 0.;
+  var n = 0.;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let q = p + vec2i(x,y);
+      if (!inImage(q) || (x == 0 && y == 0)) { continue; }
+      let err = standardError(pixelIndex(q));
+      total += min(largest,err);
+      largest = max(largest,err);
+      n += 1.;
+    }
+  }
+  return total / max(n - 1.,1.);
+}
+
+/**
+ * nextHistory holds the corrected input before wavelet filtering.
+ * Compare the filter residual with sampling error. Trust the filter in
+ * noisy regions, but preserve detail when a local edge or texture is
+ * stronger than sampling noise. Never mix a rejected sample back in.
+ */
+@compute @workgroup_size(8, 8)
+fn resolveImage(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2i(id.xy);
+  if (!inImage(p)) { return; }
+  let i = pixelIndex(p);
+  let clean = nextHistory[i].rgb;
+  let filtered = source[i].rgb;
+  let count = max(sums[i].w, 1.);
+  var amount = params.denoiseMix;
+  if (amount > 0. && amount < 1. && count >= 8.) {
+    let sigma = max(standardError(i), nearbyError(p));
+    // Include chromatic detail such as stained glass at equal luminance.
+    let delta = clean - filtered;
+    let residual = sqrt(brightness(delta*delta));
+    let signal = brightness(clean);
+    let noise = smoothstep(0.012,0.10,sigma/(signal+0.002));
+    let detail = smoothstep(2.,4.,residual/(sigma+1e-6));
+    amount = mix(amount, 1., noise*(1.-detail));
+  }
+  result[i] = vec4f(mix(clean,filtered,amount),1.);
 }
 
 /**

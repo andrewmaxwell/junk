@@ -9,6 +9,7 @@ import {common} from './common.js';
  */
 export const glowShader = /* wgsl */ `${common}
 @group(0) @binding(1) var<storage, read> sums: array<vec4f>;
+@group(0) @binding(2) var<storage, read> resolved: array<vec4f>;
 /** Each tile's average, in scene-linear units */
 @group(0) @binding(3) var<storage, read_write> small: array<vec4f>;
 /** small blurred along rows: narrow and wide, two per texel */
@@ -31,8 +32,12 @@ fn downsample(@builtin(global_invocation_id) id: vec3u) {
   for (var y = id.y * TILE; y < min((id.y + 1u) * TILE, params.height); y++) {
     for (var x = id.x * TILE; x < min((id.x + 1u) * TILE, params.width); x++) {
       let i = y * params.width + x;
-      let s = sums[i];
-      sum += s.rgb / max(s.w, 1.);
+      if (params.denoise == 1u) {
+        sum += resolved[i].rgb;
+      } else {
+        let s = sums[i];
+        sum += s.rgb / max(s.w, 1.);
+      }
       count += 1.;
     }
   }

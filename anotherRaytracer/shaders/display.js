@@ -47,10 +47,9 @@ fn glowAt(pos: vec2f) -> vec3f {
 fn pixel(p: vec2i) -> vec3f {
   let q = clamp(p, vec2i(0), vec2i(i32(params.width), i32(params.height)) - 1);
   let i = u32(q.y) * params.width + u32(q.x);
+  if (params.denoise == 1u) { return denoised[i].rgb; }
   let s = sums[i];
-  let raw = s.rgb / max(s.w, 1.);
-  if (params.denoise == 1u) { return mix(raw, denoised[i].rgb, params.denoiseMix); }
-  return raw;
+  return s.rgb / max(s.w, 1.);
 }
 
 /** The image's color at any position, blending the nearest four pixels */
