@@ -9,6 +9,7 @@ import {
   pan,
   pivotAt,
   pointerRay,
+  relevel,
   resetCamera,
   saveCamera,
   zoomBy,
@@ -158,7 +159,8 @@ const click = (/** @type {number} */ x, /** @type {number} */ y) => {
   camera.focus = t * dot(forward, d);
   pivotAt(camera.focus);
   saveCamera();
-  if (settings.dof > 0) restart();
+  // On a planet, a new pivot can level the horizon differently
+  if (relevel() || settings.dof > 0) restart();
 };
 
 const pointerEnd = (/** @type {PointerEvent} */ e) => {

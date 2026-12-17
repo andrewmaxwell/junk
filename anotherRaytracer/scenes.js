@@ -32,6 +32,7 @@ import {cross, normalize} from './vec.js';
  *   objects: Shape[],
  *   camera: {position: number[], target: number[], zoom: number, focus?: number},
  *   sky?: {sun: number[], haze?: number},
+ *   atmosphere?: {around: number, base: number, height: number},
  *   lasers?: import('./photons.js').Laser[],
  *   size?: number,
  *   gathers?: number,
@@ -47,6 +48,9 @@ import {cross, normalize} from './vec.js';
  * lens and surface detail; it defaults to the camera's distance from its
  * target. `gathers` is how many of a path's scatters gather photons, 1 by
  * default: more lights a room by the light caustics bounce off, at a cost.
+ * `atmosphere` makes the fog thin with height around object `around`: the
+ * `fog` setting's density at `base` from its center, e times thinner every
+ * `height` above that, both as fractions of its radius.
  */
 
 /** @type {() => Scene} */
@@ -1197,6 +1201,38 @@ function fractalographyScene() {
   };
 }
 
+/**
+ * A Mandelbulb the size of a planet, in white porcelain, in space. The sun
+ * is as wide as it looks from Earth, half a degree, so shadows are sharp up
+ * close and soften with distance, and nothing else lights it but its air:
+ * blue haze that thins with height, pools in its valleys, fades distant
+ * ridges, glows as sky over it, and reddens sunlight that crosses a lot of
+ * it. No surface detail or depth of field: either would make it look like a
+ * model.
+ * @type {() => Scene} */
+function planetScene() {
+  const far = 50000;
+  const sun = normalize([-0.8, 0.45, 0.25]).map((x) => x * far);
+  return {
+    objects: [
+      sphere(far * 0.00465, sun, [50000, 49000, 47000], LIGHT),
+      {
+        ...mandelbulb(100, [0, 0, 0], 0, 8, [0.9, 0.9, 0.9], DIFFUSE, 1, 0.05),
+        tilt: 60,
+      },
+    ],
+    // Just above the surface, with a wide lens, so it rises to the horizon
+    // and past the top of the frame
+    camera: {
+      position: [0, 74.22, 0],
+      target: [-3.42, 74.22, -9.397],
+      zoom: 1.155,
+    },
+    atmosphere: {around: 1, base: 0.65, height: 0.05},
+    defaults: {dof: 0, detail: 0, exposure: 1, fog: 0.04, fogBlue: 1},
+  };
+}
+
 /** @type {Record<string, () => Scene>} */
 export const scenes = {
   cornell: cornellScene,
@@ -1215,6 +1251,7 @@ export const scenes = {
   neon: neonScene,
   window: windowScene,
   studio: studioScene,
+  planet: planetScene,
 };
 
 /** What each scene shows, in a line, for the caption when it opens */
@@ -1237,5 +1274,6 @@ export const captions = {
   rgb: 'Red, green and blue lights casting cyan, magenta and yellow shadows',
   neon: 'A dark gallery lit by colored tubes, after Dan Flavin',
   studio: 'Rounded porcelain, brushed metal and optical glass',
+  planet: 'A porcelain Mandelbulb the size of a planet, lit by the sun',
   window: 'Late sun through stained glass into a hazy attic',
 };

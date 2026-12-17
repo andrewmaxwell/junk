@@ -3,8 +3,9 @@
 
 import {restart} from './renderer.js';
 import {saveParamSoon, settings, urlParams} from './settings.js';
+import {distanceTo} from './shapes.js';
 import {cross, dot, normalize} from './vec.js';
-import {detailScale, scene, selectedOnGpu} from './world.js';
+import {detailScale, objects, scene, selectedOnGpu} from './world.js';
 
 const canvas = /** @type {HTMLCanvasElement} */ (
   document.querySelector('canvas')
@@ -12,6 +13,12 @@ const canvas = /** @type {HTMLCanvasElement} */ (
 
 /** Orbits target. `focus` is the distance that depth of field keeps sharp. */
 export const camera = {
+  /**
+   * Which way is up: the world's y, or on a planet, away from its center
+   * below the target, so its horizon is level wherever you are. Yaw and
+   * pitch are measured from it.
+   */
+  up: [0, 1, 0],
   target: [0, 0, 0],
   yaw: 0,
   pitch: 0,
@@ -38,6 +45,7 @@ let sceneCamera = '';
 
 /** Call whenever the camera changes */
 export const cameraMoved = () => {
+  relevel();
   restart(true);
   saveCamera();
 };
@@ -49,14 +57,55 @@ export const saveCamera = () =>
     return value === sceneCamera ? null : value;
   });
 
+/** The scene's planet, the object its atmosphere is around, if it has one */
+const planet = () => scene.atmosphere && objects[scene.atmosphere.around];
+
+/** Up at a point: away from the planet's center, or the world's y */
+const upAt = (/** @type {number[]} */ p) => {
+  const o = planet();
+  const away = o && p.map((x, i) => x - o.center[i]);
+  return away && Math.hypot(...away) > 0 ? normalize(away) : [0, 1, 0];
+};
+
+/**
+ * Directions along the ground for up: z and x when up is the world's y, so
+ * yaw and pitch mean what they always have there
+ */
+const groundAxes = (/** @type {number[]} */ up) => {
+  const ref = Math.abs(up[2]) < 0.99 ? [0, 0, 1] : [1, 0, 0];
+  const z = normalize(ref.map((r, i) => r - up[i] * dot(ref, up)));
+  return {x: cross(up, z), z};
+};
+
+/** Points the camera back along `back` from the target, from up's point of view */
+const aim = (/** @type {number[]} */ back) => {
+  const {x, z} = groundAxes(camera.up);
+  camera.pitch = Math.asin(Math.max(-1, Math.min(1, dot(back, camera.up))));
+  camera.yaw = Math.atan2(dot(back, x), dot(back, z));
+};
+
+/**
+ * On a planet, turns up to point away from its center below the target,
+ * keeping the view's direction, so the horizon levels out as you move
+ * around it. True if that changed the view (its roll).
+ */
+export const relevel = () => {
+  const up = upAt(camera.target);
+  if (dot(up, camera.up) > 1 - 1e-12) return false;
+  const {forward} = cameraBasis();
+  camera.up = up;
+  aim(forward.map((f) => -f));
+  return true;
+};
+
 /** Moves the camera to the scene's own view */
 export const resetCamera = () => {
   const {position, target} = scene.camera;
   const offset = position.map((p, i) => p - target[i]);
   camera.target = [...target];
   camera.distance = Math.hypot(...offset);
-  camera.yaw = Math.atan2(offset[0], offset[2]);
-  camera.pitch = Math.asin(offset[1] / camera.distance);
+  camera.up = upAt(target);
+  aim(offset.map((x) => x / camera.distance));
   camera.focus = scene.camera.focus ?? camera.distance;
   sceneCamera = cameraParam();
   restart();
@@ -68,6 +117,7 @@ export const loadCamera = () => {
   const values = urlParams.get('camera')?.split('_').map(Number);
   if (values?.length !== 7 || !values.every(isFinite)) return;
   camera.target = values.slice(0, 3);
+  camera.up = upAt(camera.target);
   [camera.yaw, camera.pitch, camera.distance, camera.focus] = values.slice(3);
   cameraMoved();
 };
@@ -85,16 +135,52 @@ const viewZoom = () =>
 /** Camera position and unit forward, right and up vectors */
 export const cameraBasis = () => {
   const {target, yaw, pitch, distance} = camera;
-  const back = [
-    Math.cos(pitch) * Math.sin(yaw),
-    Math.sin(pitch),
-    Math.cos(pitch) * Math.cos(yaw),
-  ];
+  const {x, z} = groundAxes(camera.up);
+  const back = camera.up.map(
+    (u, i) =>
+      Math.cos(pitch) * (Math.sin(yaw) * x[i] + Math.cos(yaw) * z[i]) +
+      Math.sin(pitch) * u,
+  );
   const position = target.map((t, i) => t + back[i] * distance);
   const forward = back.map((b) => -b);
-  const right = normalize(cross(forward, [0, 1, 0]));
+  const right = normalize(cross(forward, camera.up));
   const up = cross(right, forward);
   return {position, forward, right, up};
+};
+
+/**
+ * How many times the camera's height above the ground an atmosphere's scale
+ * height may be, at most
+ */
+const HAZE_HEIGHTS = 4;
+
+/**
+ * The scene's atmosphere, if it has one, around the object it's around,
+ * wherever that is now and however big: its center, scale height and base
+ * radius, as Params' atmosphere and atmosphereBase, and the fog's density
+ * at its base. All 0 without one.
+ *
+ * A fractal planet has landscapes at every size, so its air shrinks to fit
+ * the one in view: once the camera is lower than HAZE_HEIGHTS scale heights,
+ * the atmosphere is as it would be around a planet that much smaller, its
+ * scale height HAZE_HEIGHTS times the camera's height, and as many scale
+ * heights from the camera to its base, and denser in proportion, so things
+ * the same number of camera heights away fade alike.
+ */
+const atmosphere = () => {
+  const o = planet();
+  if (!scene.atmosphere || !o) return {air: [0, 0, 0, 0, 0], fog: settings.fog};
+  const physical = scene.atmosphere.height * o.radius;
+  const base = scene.atmosphere.base * o.radius;
+  const {position} = cameraBasis();
+  const fromCenter = Math.hypot(...position.map((p, i) => p - o.center[i]));
+  const ground = Math.max(distanceTo(o, position), 1e-9 * o.radius);
+  const height = Math.min(physical, HAZE_HEIGHTS * ground);
+  const shrink = height / physical;
+  return {
+    air: [...o.center, height, fromCenter - (fromCenter - base) * shrink],
+    fog: settings.fog / shrink,
+  };
 };
 
 /** What the renderer needs to draw a frame from here */
@@ -106,6 +192,7 @@ export const frameView = () => ({
   detailScale,
   gathers: scene.gathers ?? 1,
   selected: selectedOnGpu(),
+  ...atmosphere(),
 });
 
 /** The ray from the camera through a point on the canvas, in CSS pixels */

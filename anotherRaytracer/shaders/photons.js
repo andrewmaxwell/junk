@@ -279,7 +279,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // it does, it's stored.
     let densities = mediumDensities(inside);
     if (any(densities > vec3f(0.))) {
-      let uneven = inside < 0 && params.fogWisps > 0.;
+      let uneven = inside < 0 && unevenFog();
       if (!stores && uneven) {
         power *= fogTransmittance(o, d, end);
       } else if (!stores) {

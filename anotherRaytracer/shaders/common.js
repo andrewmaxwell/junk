@@ -157,6 +157,14 @@ struct Params {
   envWidth: u32,
   envHeight: u32,
   envRotation: f32,
+  /**
+   * An atmosphere around a planet: fog that thins with height. Its center in
+   * xyz, and in w how far up it thins by a factor of e (its scale height),
+   * or 0 for fog as thick everywhere. See atmosphereAt in shaders/fog.js.
+   */
+  atmosphere: vec4f,
+  /** The atmosphere's radius where it's params.fogDensity thick */
+  atmosphereBase: f32,
 }
 
 const NONE = 0xffffffffu;

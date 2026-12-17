@@ -168,8 +168,8 @@ const strideBuffers = [1, 2, 4, 8, 16].map((stride) =>
 /** For rough reflections' lost light; see ggx.js */
 const singleBounceBuffer = bufferWith(albedoTable(), GPUBufferUsage.UNIFORM);
 
-// 64 words matching Params in shaders/common.js
-const paramsData = new ArrayBuffer(256);
+// 72 words matching Params in shaders/common.js (69, padded to its vec4f)
+const paramsData = new ArrayBuffer(288);
 const paramsF32 = new Float32Array(paramsData);
 const paramsU32 = new Uint32Array(paramsData);
 const paramsBuffer = device.createBuffer({
@@ -618,6 +618,7 @@ export const isDone = () =>
  * @typedef {{
  *   position: number[], forward: number[], right: number[], up: number[],
  *   zoom: number, lensRadius: number, focus: number, detailScale: number,
+ *   air: number[], fog: number,
  *   gathers: number, selected: number, exporting?: boolean,
  * }} FrameView
  */
@@ -649,7 +650,7 @@ const writeParams = (
   paramsU32[19] = height;
   paramsF32[20] = hdr ? Math.max(1, settings.headroom) : 1;
   paramsU32[21] = hdr ? 3 : toneCurves.indexOf(settings.tone);
-  paramsF32[22] = settings.fog;
+  paramsF32[22] = v.fog;
   paramsF32[23] = settings.dispersion;
   paramsF32[24] = settings.noise;
   paramsU32[25] = +(overlays && view.showTiles);
@@ -691,6 +692,7 @@ const writeParams = (
   paramsU32[61] = envWidth;
   paramsU32[62] = envHeight;
   paramsF32[63] = (settings.rotation * Math.PI) / 180;
+  paramsF32.set(v.air, 64);
   device.queue.writeBuffer(paramsBuffer, 0, paramsData);
 };
 

@@ -233,13 +233,18 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
     // ray that hits nothing has left it. Otherwise rays escaping an open
     // scene would wander on through endless fog, far from any light, which
     // took most of the time in foggy scenes and added nothing visible.
-    // Or in hazy glass, its haze, where no light shines straight in
+    // Or in hazy glass, its haze, where no light shines straight in. An
+    // atmosphere is bounded already, so rays that leave the scene cross it,
+    // and the sky over a planet glows.
     let densities = mediumDensities(inside);
-    let foggy = any(densities > vec3f(0.)) && hit >= 0;
+    let atmosphere = params.atmosphere.w > 0. && inside < 0;
+    let foggy = any(densities > vec3f(0.)) && (hit >= 0 || atmosphere);
+    // Where fog along this ray can be
+    let fogEnd = select(end, fogSpan(o, d, end).y, atmosphere);
     let fogLit = foggy && inside < 0 && params.sampling != 2u && params.lightCount > 0u;
     // Only on rays the camera sees directly, where the glow around lights
     // shows the most. Later bounces aren't worth the extra shadow ray.
-    let equiangular = fogLit && seenByCamera;
+    let equiangular = fogLit && seenByCamera && fogEnd > 0.;
 
     // Direct light on the fog along this ray, at a distance picked by
     // equiangular sampling. Scattering in the fog below finds it too, so
@@ -250,7 +255,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       let u = rand2();
       rayTotal = lightGuessTotal(o, d, true);
       let light = pickLight(o, d, true, u.x, rayTotal);
-      let eq = sampleEquiangular(o, d, end, light, u.y);
+      let eq = sampleEquiangular(o, d, fogEnd, light, u.y);
       let p = o + d * eq.x;
       let ls = sampleLight(p, light);
       let visible = lightVisibility(p, ls, light);
@@ -282,7 +287,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
     var fogDist = 1e30;
     // The fog's density where it scatters
     var local = densities;
-    if (foggy && inside < 0 && params.fogWisps > 0.) {
+    if (foggy && inside < 0 && unevenFog()) {
       let scatter = sampleUnevenFog(o, d, end);
       through *= scatter.weight;
       fogDist = scatter.dist;
@@ -325,7 +330,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
           var weight = 1.;
           if (equiangular) {
             let scatterPdf = fogScatterPdf(local, exp(-densities * fogDist)) * pick;
-            let eqPdf = lightPickProb(o, d, true, light, rayTotal) * equiangularPdf(o, d, end, light, fogDist);
+            let eqPdf = lightPickProb(o, d, true, light, rayTotal) * equiangularPdf(o, d, fogEnd, light, fogDist);
             weight = powerHeuristic(scatterPdf, eqPdf);
           }
           let ph = phase(d, ls.xyz);

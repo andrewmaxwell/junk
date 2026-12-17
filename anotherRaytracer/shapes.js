@@ -572,6 +572,17 @@ function solidDistance(o, p) {
   );
 }
 
+/**
+ * How far world point p is from bounded shape s's surface, at most, in
+ * world units
+ * @type {(s: Shape, p: number[]) => number}
+ */
+export const distanceTo = (s, p) => {
+  const rel = p.map((x, i) => (x - s.center[i]) / s.radius);
+  const own = ownAxes(s.turn, s.tilt).map((a) => dot(rel, a));
+  return boundedDistance(s, own) * s.radius;
+};
+
 /** Match the shader's distance query for selection and depth of field.
  * @type {(s:Shape,p:number[])=>number} */
 function boundedDistance(s, p) {

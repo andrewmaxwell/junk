@@ -19,14 +19,14 @@ A progressive path tracer in a WebGPU compute shader. Shapes: balls, panels, rou
 
 ## Scenes
 
-cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), caustics, teapots, diamond, fractals, fractalography (a quaternion Julia set), lasers (a ball lens, checked against Snell's law), mirrors, bokeh, sunset, rgb, neon, window (stained glass beams in haze), studio (rounded solids under HDR light).
+cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), caustics, teapots, diamond, fractals, fractalography (a quaternion Julia set), lasers (a ball lens, checked against Snell's law), mirrors, bokeh, sunset, rgb, neon, window (stained glass beams in haze), studio (rounded solids under HDR light), planet (a porcelain Mandelbulb in sunlit space, with air that thins with height).
 
 ## How it renders
 
 - **Lights**: each bounce sends one shadow ray to a light picked by its brightness and also bounces at random, and MIS weighs the two. Paths end by Russian roulette on throughput.
 - **Materials**: GGX with visible-normal sampling and energy compensation. Fresnel coats. Glass picks reflection exactly by Fresnel, with dispersion (one wavelength per path). Panes are thin, and wavy when rough.
 - **Caustics**: progressive photon mapping, gathered at the first diffuse surface or point in fog. Lasers are photon emitters only.
-- **Fog**: equiangular sampling. Uneven fog uses delta and ratio tracking.
+- **Fog**: equiangular sampling. Uneven fog uses delta and ratio tracking. A scene's `atmosphere` makes fog thin exponentially with height around an object, bounded at 8 scale heights. Rays that miss everything still cross it, which gives the sky and the glowing rim. Below a scale height or so, it shrinks to fit the camera's height above the ground (`atmosphere()` in camera.js), so close-ups get the same fade with distance as wide views.
 - **Sky**: Nishita's model of sunlight through the atmosphere.
 - **Geometry**: teapots and big scenes use a BVH. Diamonds are the inside of 73 facet planes. Fractals are sphere traced.
 - **Sampling**: Sobol sequences. Adaptive 8×8 tiles stop once they meet the noise target.
@@ -58,9 +58,11 @@ cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), cau
 - Photons from far lights are snapped back onto spheres and plates because of float error.
 - `box` leaves out the bottom of boxes that sit on something. Floating boxes need `floating`, or shadow rays leak in.
 - Panes pass shadow rays only when flat. Wavy panes bend light, so photons carry it.
-- Fog ends at the farthest surface, so open windows need something outside.
+- Fog ends at the farthest surface, so open windows need something outside. An atmosphere is the exception.
+- Fog's majorant (`fogSpan`) is the atmosphere's density at the ray's closest point to its center, clipped to its top. Without that, rays to a far sun took hundreds of wasted steps.
 - Scene edits in URLs are stored by object index. Add new objects at the end of a scene.
 - Mandelbulbs are hit within half a pixel as the camera sees them (`bulbHit`), clamped between 1/1000 and 1/1,000,000 of their radius, and rays leave them from twice that (`surfaceLift`), not EPSILON, so crevices keep their shadows. 32-bit floats give out near the floor: about 100× closer than a view filling the screen with a radius-52 bulb. More iterations than 8 added nothing visible even there. Clicks pick them within a millionth of their radius.
+- On a planet (a scene with an `atmosphere`), up points away from its center below the camera's target, so the horizon stays level. Yaw and pitch in the URL are measured from that up.
 - The camera in the URL keeps the target to a ten-thousandth of its distance, and angles to five places, so close-ups reload where they were.
 - Fractal hits require a shrinking distance and never come on the first step, so rays leaving a surface don't hit it again. Glass sponges march by the distance's sign and need a threshold well under EPSILON.
 - Avoid `backdrop-filter` over the canvas, which stalls the GPU.

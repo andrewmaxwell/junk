@@ -59,14 +59,67 @@ fn fogScatterPdf(densities: vec3f, transmittance: vec3f) -> f32 {
 
 
 /**
- * Uneven fog: its density at p, as a multiple of fogDensities(). Noise over a
- * few sizes makes wisps where it's thicker and gaps where it's nearly clear,
- * averaging about 1, so the fog is about as bright overall as even fog.
+ * Uneven fog's density at p, as a multiple of fogDensities(): wisps, and an
+ * atmosphere's thinning with height
+ */
+fn fogWisp(p: vec3f) -> f32 {
+  return wisps(p) * atmosphereAt(p);
+}
+
+/** Whether fog's density varies, so rays must step through it */
+fn unevenFog() -> bool {
+  return params.fogWisps > 0. || params.atmosphere.w > 0.;
+}
+
+/**
+ * An atmosphere's density at p, as a multiple of fogDensities(): 1 at its
+ * base radius, e times thinner every scale height up, and thicker below,
+ * up to ATMOSPHERE_DEEPEST, so haze pools in valleys without the steps
+ * through it getting too many. 1 without one.
+ */
+const ATMOSPHERE_DEEPEST = 20.;
+/** Scale heights above its base where it ends: e^-8 is 0.03% as thick */
+const ATMOSPHERE_REACH = 8.;
+fn atmosphereAt(p: vec3f) -> f32 {
+  let a = params.atmosphere;
+  if (a.w <= 0.) { return 1.; }
+  return min(exp((params.atmosphereBase - length(p - a.xyz)) / a.w), ATMOSPHERE_DEEPEST);
+}
+
+/**
+ * The part of the ray o + t d, from t = 0 to end, that fog can be in, and
+ * the most its density gets there, as a multiple of fogDensities(): all of
+ * it, without an atmosphere. With one, only inside its top, and densest
+ * where the ray gets closest to its center, since it thins with height. A
+ * ray stepping through it at that density wastes few steps, and none
+ * outside it, where rays to the sun spend almost all their way.
+ */
+fn fogSpan(o: vec3f, d: vec3f, end: f32) -> vec3f {
+  let a = params.atmosphere;
+  if (a.w <= 0.) { return vec3f(0., end, 1.); }
+  let c = a.xyz - o;
+  let b = dot(c, d);
+  let top = params.atmosphereBase + ATMOSPHERE_REACH * a.w;
+  // From the distance between the center and the ray's closest point,
+  // rather than b^2 - |c|^2, which loses precision from far away
+  let miss = c - d * b;
+  let det = top * top - dot(miss, miss);
+  if (det <= 0.) { return vec3f(0.); }
+  let t0 = max(b - sqrt(det), 0.);
+  let t1 = min(b + sqrt(det), end);
+  if (t1 <= t0) { return vec3f(0.); }
+  return vec3f(t0, t1, atmosphereAt(o + d * clamp(b, t0, t1)));
+}
+
+/**
+ * Wisps: noise over a few sizes makes them where fog is thicker and gaps
+ * where it's nearly clear, averaging about 1, so the fog is about as bright
+ * overall as even fog. 1 without them.
  */
 const WISP_OCTAVES = 3;
 /** How far the noise moves the density, at params.fogWisps 1 */
 const WISP_CONTRAST = 3.;
-fn fogWisp(p: vec3f) -> f32 {
+fn wisps(p: vec3f) -> f32 {
   if (params.fogWisps <= 0.) { return 1.; }
   var n = 0.;
   var strength = 0.5;
@@ -80,7 +133,7 @@ fn fogWisp(p: vec3f) -> f32 {
 }
 
 /**
- * The most fogWisp can be. The noise rarely gets past half its range, so
+ * The most wisps can be. The noise rarely gets past half its range, so
  * the thickest spots are capped there: a lower ceiling means fewer steps
  * through the fog in fogTransmittance and trace.
  */
@@ -112,14 +165,15 @@ fn wispNoise(p: vec3f) -> f32 {
  */
 fn fogTransmittance(o: vec3f, d: vec3f, dist: f32) -> vec3f {
   let densities = fogDensities();
-  if (params.fogWisps <= 0.) { return exp(-densities * dist); }
-  let majorant = peak(densities) * wispMax();
+  if (!unevenFog()) { return exp(-densities * dist); }
+  let span = fogSpan(o, d, dist);
+  let majorant = peak(densities) * wispMax() * span.z;
   if (majorant <= 0.) { return vec3f(1.); }
-  var t = 0.;
+  var t = span.x;
   var through = vec3f(1.);
   for (var i = 0; i < 256; i++) {
     t -= log(1. - rand()) / majorant;
-    if (t >= dist) { break; }
+    if (t >= span.y) { break; }
     through *= 1. - densities * fogWisp(o + d * t) / majorant;
   }
   return through;
@@ -148,12 +202,14 @@ struct FogScatter {
  */
 fn sampleUnevenFog(o: vec3f, d: vec3f, end: f32) -> FogScatter {
   let densities = fogDensities();
-  let majorant = peak(densities) * wispMax();
+  let span = fogSpan(o, d, end);
+  let majorant = peak(densities) * wispMax() * span.z;
   var result = FogScatter(1e30, densities, vec3f(1.));
-  var t = 0.;
+  if (majorant <= 0.) { return result; }
+  var t = span.x;
   for (var i = 0; i < 256; i++) {
     t -= log(1. - rand()) / majorant;
-    if (t >= end) { break; }
+    if (t >= span.y) { break; }
     let here = densities * fogWisp(o + d * t);
     let scatterProb = dot(here, vec3f(1. / 3.)) / majorant;
     if (rand() < scatterProb) {
