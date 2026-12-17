@@ -163,7 +163,11 @@ actions.append(pause.domElement, reset.domElement, save.domElement, picker);
 
 const display = gui.addFolder('Photography').close();
 display
-  .add(settings, 'dof', 0, 0.05, 0.001)
+  .add(settings, 'fov', 1, 120, 0.1)
+  .name('field of view (°)')
+  .onChange(changed);
+display
+  .add(settings, 'dof', 0, 0.05, 0.0001)
   .name('depth of field')
   .onChange(changed);
 const lighting = gui.addFolder('Lighting').close();

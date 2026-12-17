@@ -4,14 +4,16 @@ A progressive path tracer in a WebGPU compute shader. Shapes: balls, panels, rou
 
 ## Use
 
-- Drag to orbit. Shift-drag or right-drag to pan. Scroll or pinch to zoom.
-- Click to select and focus. Drag a selected ball or teapot to move it.
+- Drag to orbit. Shift-drag or right-drag to pan. Alt-drag to look around in place. Pinch to zoom.
+- Scroll to zoom toward whatever is under the pointer. Each step covers a fraction of the distance, so you can keep closing in on any detail.
+- Click to select, focus and orbit at that depth.
+- Drag a selected ball or teapot to move it. Fractals move only with ctrl or ⌘ held, so clicking them while exploring is safe.
 - Keys: ← → change scenes, space pauses, **r** resets the view, **d** toggles the denoiser, **t** cycles tone curves, **n** shows refining tiles, Backspace deletes, Esc deselects.
 - The URL holds the scene, view, edits and settings, so it can be shared. `photons=false`, `sampling=light|bsdf`, `detail=0` and `timing` are for comparisons.
 - **Quality**: interactive (0.5×, 128 spp), preview (1×, 512 spp, the default) or final (2×, 4096 spp, no noise target or clamp, tent filter). Images are capped at 10 megapixels.
 - **Objects** edits the selection: material, finish (wood, marble, brushed metal and others), color, size, glass's frost, index and haze, and a fractal's levels or power. **add object** adds a shape.
 - **Lighting → HDR map** adds generated studio, loft or dusk light, or a local `.hdr` panorama.
-- **Photography** adjusts white balance, exposure, contrast, tone and lens effects without restarting the render.
+- **Photography** sets the field of view and depth of field, and adjusts white balance, exposure, contrast, tone and lens effects without restarting the render. Depth of field is the lens radius as a fraction of the focus distance, so it looks the same at any scale.
 - **Save** exports an Ultra HDR JPEG, a 16-bit PQ PNG or an SDR PNG.
 - Check the denoiser at `tests/denoise.html`.
 
@@ -58,7 +60,8 @@ cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), cau
 - Panes pass shadow rays only when flat. Wavy panes bend light, so photons carry it.
 - Fog ends at the farthest surface, so open windows need something outside.
 - Scene edits in URLs are stored by object index. Add new objects at the end of a scene.
-- Mandelbulbs stop within half a pixel as the camera sees them (`bulbHit`), clamped between 1/1000 and 1/100,000 of their radius. More iterations than 8 added nothing visible.
+- Mandelbulbs are hit within half a pixel as the camera sees them (`bulbHit`), clamped between 1/1000 and 1/1,000,000 of their radius, and rays leave them from twice that (`surfaceLift`), not EPSILON, so crevices keep their shadows. 32-bit floats give out near the floor: about 100× closer than a view filling the screen with a radius-52 bulb. More iterations than 8 added nothing visible even there. Clicks pick them within a millionth of their radius.
+- The camera in the URL keeps the target to a ten-thousandth of its distance, and angles to five places, so close-ups reload where they were.
 - Fractal hits require a shrinking distance and never come on the first step, so rays leaving a surface don't hit it again. Glass sponges march by the distance's sign and need a threshold well under EPSILON.
 - Avoid `backdrop-filter` over the canvas, which stalls the GPU.
 - Temporal history is display-only and fades to zero weight by 16 samples.

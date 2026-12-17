@@ -33,11 +33,23 @@ const FRACTAL_HIT = 2.5e-4;
  * side of it, only leave it.
  */
 const BULB_HIT = 1e-3;
-const BULB_FINEST = 1e-5;
+const BULB_FINEST = 1e-6;
 
 /** Steps before a ray gives up: one that only grazes it */
 const FRACTAL_STEPS = 300;
 const BULB_STEPS = 1000;
+
+/**
+ * How far rays leaving a surface at p start off it: EPSILON, or less off a
+ * Mandelbulb seen close up, twice the distance it's hit within, so rays
+ * don't skip over detail smaller than that and close-ups keep the shadows
+ * in their crevices. Rays can leave it from so close because a hit must be
+ * approaching.
+ */
+fn surfaceLift(s: Shape, p: vec3f) -> f32 {
+  if (i32(s.normalShape.w) != MANDELBULB) { return EPSILON; }
+  return min(EPSILON, 2. * bulbHit(length(p - params.camPos), s.centerRadius.w));
+}
 
 /**
  * How close a ray must get to a Mandelbulb of radius r, dist from the

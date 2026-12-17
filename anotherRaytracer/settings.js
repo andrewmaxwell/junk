@@ -72,13 +72,14 @@ export const defaults = {
   /** Brightens or darkens the display, in stops (doublings). Scenes can change this default. */
   exposure: 0,
   /**
-   * Depth of field: the camera lens's radius, as a fraction of how far the
-   * scene's own camera is from what it looks at. 0 keeps everything sharp.
-   * Click the image to focus. Scenes can change this default. (A fraction
-   * of the distance in focus would make focusing on the sky blur
-   * everything else away.)
+   * Depth of field: the camera lens's radius, as a fraction of the distance
+   * in focus, so close-ups blur as much as wide views. 0 keeps everything
+   * sharp. Click the image to focus (not the sky). Scenes can change this
+   * default.
    */
   dof: 0,
+  /** The camera's field of view, top to bottom, in degrees. Each scene sets its own default. */
+  fov: 36,
 };
 /** @typedef {typeof defaults} Settings */
 
@@ -111,8 +112,11 @@ export const applyQuality = () =>
   Object.assign(settings, preset(), {denoise: true});
 const sceneDefaults = new Map();
 function currentDefaults() {
-  if (!sceneDefaults.has(settings.scene))
-    sceneDefaults.set(settings.scene, scenes[settings.scene]().defaults ?? {});
+  if (!sceneDefaults.has(settings.scene)) {
+    const {camera, defaults} = scenes[settings.scene]();
+    const fov = +((360 / Math.PI) * Math.atan(camera.zoom / 2)).toFixed(2);
+    sceneDefaults.set(settings.scene, {fov, ...defaults});
+  }
   return sceneDefaults.get(settings.scene);
 }
 
@@ -127,6 +131,7 @@ const sceneKeys = [
   'wisps',
   'wispSize',
   'dof',
+  'fov',
   'dispersion',
   'exposure',
   'contrast',

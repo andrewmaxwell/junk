@@ -360,7 +360,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       if (rand() >= q) { return; }
       power *= kept / q;
       d = next;
-      o = p + nl * EPSILON;
+      o = p + nl * surfaceLift(objects[s], p);
       continue;
     }
 
@@ -419,7 +419,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // A frosted facet can send it the wrong way across; flip it back
     if ((dot(next, nl) > 0.) != reflected) { next -= 2. * dot(next, nl) * nl; }
     d = next;
-    o = p + nl * select(-EPSILON, EPSILON, dot(d, nl) > 0.);
+    let lift = surfaceLift(objects[s], p);
+    o = p + nl * select(-lift, lift, dot(d, nl) > 0.);
   }
 }
 `;

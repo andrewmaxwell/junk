@@ -84,7 +84,9 @@ export const hitFractal = (o, d, distance, tolerance) => {
   const leave = (-b + Math.sqrt(det)) / a;
   const scale = 1 / Math.sqrt(a);
   let t = Math.max(0, (-b - Math.sqrt(det)) / a);
-  for (let i = 0; i < 300 && t < leave; i++) {
+  // Mandelbulbs, picked within a millionth of their radius, so clicks find
+  // the detail of close-ups, creep up on it
+  for (let i = 0; i < 3000 && t < leave; i++) {
     const p = o.map((x, k) => x + d[k] * t);
     const dist = distance(p) * scale;
     if (dist < tolerance) return t;

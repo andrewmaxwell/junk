@@ -481,7 +481,7 @@ export const hitObject = (objects, o, d) => {
       if (isFractal(s) || isSolid(s)) {
         const tolerance =
           s.shape === MANDELBULB
-            ? 0.001 * s.radius
+            ? 1e-6 * s.radius
             : s.shape === JULIA
               ? Math.max(0.00025, 0.0002 * s.radius)
               : 0.00025;

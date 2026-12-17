@@ -41,7 +41,7 @@ import {cross, normalize} from './vec.js';
  * given. `zoom` is the image height at distance 1. `defaults` overrides the
  * panel's defaults for this scene (see `defaults` in settings.js): `fog` is the
  * fog's density, the chance per unit of distance that light scatters off
- * it, and `dof` the lens size.
+ * it, and `dof` the lens radius, as a fraction of the distance in focus.
  * `sky` colors sky domes: as the real sky looks with the sun in direction
  * `sun`, and `haze` times as hazy as usual (see sky.js). `size` scales the
  * lens and surface detail; it defaults to the camera's distance from its
@@ -103,7 +103,7 @@ function cornellScene() {
       zoom: 0.5,
       focus: 262.872,
     },
-    defaults: {dof: 0.004},
+    defaults: {dof: 0.0052},
   };
 }
 
@@ -161,7 +161,7 @@ function veachScene() {
       zoom: 0.6,
       focus: 18.7,
     },
-    defaults: {dof: 0.004},
+    defaults: {dof: 0.0045},
   };
 }
 
@@ -274,7 +274,7 @@ function causticsScene() {
       zoom: 0.65,
       focus: 95.674,
     },
-    defaults: {dof: 0.004},
+    defaults: {dof: 0.0042},
   };
 }
 
@@ -342,7 +342,7 @@ function teapotsScene() {
     },
     // Shallow, as in a product photo, so the table's far edge blurs
     defaults: {
-      dof: 0.008,
+      dof: 0.0077,
       exposure: -0.5,
       environment: 'loft',
       environmentEV: -4,
@@ -636,7 +636,7 @@ function sunsetScene() {
       fog: 0.0001,
       fogForward: 0.7,
       fogBlue: 1,
-      dof: 0.004,
+      dof: 0.007,
     },
   };
 }
@@ -694,7 +694,7 @@ function rgbShadowsScene() {
     size: 109.6,
     // The lights are each one primary color, so glass has no white light to
     // split into rainbows; dispersion would only add noise
-    defaults: {fog: 0.0004, dispersion: 0, exposure: -1.5, dof: 0.004},
+    defaults: {fog: 0.0004, dispersion: 0, exposure: -1.5, dof: 0.0054},
   };
 }
 
@@ -1098,7 +1098,7 @@ function windowScene() {
     // The room is lit by light bounced off the colored patches and the
     // beams, which come from photons, and in the haze it bounces many times
     gathers: 16,
-    defaults: {exposure: 0.35, fog: 0.01, fogForward: 0.5, dof: 0.0015},
+    defaults: {exposure: 0.35, fog: 0.01, fogForward: 0.5, dof: 0.0049},
   };
 }
 
@@ -1193,7 +1193,7 @@ function fractalographyScene() {
       zoom: 0.54,
       focus: 32,
     },
-    defaults: {environment: 'studio', environmentEV: -1, dof: 0.002},
+    defaults: {environment: 'studio', environmentEV: -1, dof: 0.0021},
   };
 }
 

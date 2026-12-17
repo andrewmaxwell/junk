@@ -402,6 +402,8 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
     }
 
     let p = o + d * end;
+    // How far rays leaving here start off the surface
+    let lift = surfaceLift(shape, p);
     var n = shape.normalShape.xyz;
     // The real surface's normal, which decides which side light is on.
     // Teapots' triangles are flat, but n is the curved patches' they were
@@ -460,7 +462,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
         // Only counts if the light is in front of this surface, and nothing
         // is in the way
         var visible = vec3f(0.);
-        if (cosSurface > 0. && dot(l, nl) > 0.) { visible = lightVisibility(p + nl * EPSILON, ls, light); }
+        if (cosSurface > 0. && dot(l, nl) > 0.) { visible = lightVisibility(p + nl * lift, ls, light); }
         if (any(visible > vec3f(0.))) {
           // radiance * BSDF * cos(theta) / pdf, where the pdf is the chance
           // of picking this light over the cone's solid angle
@@ -593,7 +595,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
     // toward. From p itself, rounding can put it just inside a sphere, where
     // a grazing ray hits the sphere again from the inside and gets trapped,
     // leaving dark specks along the edges of mirror and glass balls.
-    o = p + nl * select(-EPSILON, EPSILON, dot(d, nl) > 0.);
+    o = p + nl * select(-lift, lift, dot(d, nl) > 0.);
   }
   return color;
 }

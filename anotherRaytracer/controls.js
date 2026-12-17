@@ -4,18 +4,21 @@
 import {
   camera,
   cameraMoved,
+  look,
   orbit,
   pan,
+  pivotAt,
   pointerRay,
   resetCamera,
   saveCamera,
   zoomBy,
+  zoomToward,
 } from './camera.js';
 import {objectsEdited, removeSelected, select} from './editor.js';
 import {brightnessChanged, displayChanged, nextScene} from './panel.js';
 import {redraw, restart} from './renderer.js';
 import {settings, toneCurves, view} from './settings.js';
-import {PLATE, hitObject} from './shapes.js';
+import {PLATE, hitObject, isFractal} from './shapes.js';
 import {dot} from './vec.js';
 import * as world from './world.js';
 
@@ -27,9 +30,9 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 /** Pointers that are down, by id, at their last position */
 const pointers = new Map();
 /**
- * What dragging does: 'orbit', 'pan', 'move' (the selected ball or teapot),
- * 'pinch' (two fingers: zoom and pan), or 'none' (after a pinch, until every
- * finger lifts, so the last one doesn't suddenly orbit)
+ * What dragging does: 'orbit', 'pan', 'look' (turn in place), 'move' (the
+ * selected object), 'pinch' (two fingers: zoom and pan), or 'none' (after a
+ * pinch, until every finger lifts, so the last one doesn't suddenly orbit)
  */
 let dragMode = 'orbit';
 // How far the pointer has moved since it went down, to tell clicks from drags
@@ -56,10 +59,12 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (pointers.size > 2) return;
   dragged = 0;
-  dragMode = e.shiftKey || e.button > 0 ? 'pan' : 'orbit';
-  // Dragging the selected ball or teapot moves it
+  dragMode = e.shiftKey || e.button > 0 ? 'pan' : e.altKey ? 'look' : 'orbit';
+  // Dragging the selected ball or teapot moves it. Fractals are explored
+  // by clicking them, so they move only with ctrl or ⌘ held.
   const o = world.objects[world.selected];
-  if (dragMode === 'orbit' && o && o.shape !== PLATE) {
+  const grab = e.ctrlKey || e.metaKey || (o && !isFractal(o));
+  if (dragMode === 'orbit' && o && o.shape !== PLATE && grab) {
     const {position, d} = pointerRay(e.offsetX, e.offsetY);
     const hit = hitObject(world.gpuObjects, position, d);
     const level = meetLevel(position, d, o.center[1]);
@@ -107,6 +112,7 @@ canvas.addEventListener('pointermove', (e) => {
     return;
   }
   if (dragMode === 'pan') pan(dx, dy);
+  else if (dragMode === 'look') look(dx, dy);
   else orbit(dx, dy);
   cameraMoved();
 });
@@ -116,24 +122,41 @@ canvas.addEventListener(
   (e) => {
     e.preventDefault();
     // Trackpad pinches come as wheel events with ctrl held
-    zoomBy(Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.001)));
+    const factor = Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.001));
+    // Toward whatever is under the pointer, slowing as it nears, so any
+    // detail can be reached; the sky or nothing zooms toward the target
+    const {d, t} = surfaceAt(e.offsetX, e.offsetY);
+    if (t) zoomToward(d, t, factor);
+    else zoomBy(factor);
     cameraMoved();
   },
   {passive: false},
 );
 
-/** Selects the object at a point on the canvas, and focuses on it */
-const click = (/** @type {number} */ x, /** @type {number} */ y) => {
+/**
+ * What's under a point on the canvas, and how far along the ray through it,
+ * or 0 for the sky. Sky domes aren't things you can pick up or fly to.
+ */
+const surfaceAt = (/** @type {number} */ x, /** @type {number} */ y) => {
   const {position, forward, d} = pointerRay(x, y);
   const {index, t} = hitObject(world.gpuObjects, position, d);
   const hit = world.gpuObjects[index];
-  // Sky domes aren't things you can pick up. Clicking the selection again
-  // lets it go.
-  const id = hit && !hit.sky ? hit.id : -1;
+  const solid = hit && !hit.sky && isFinite(t);
+  return {id: solid ? hit.id : -1, t: solid ? t : 0, forward, d};
+};
+
+/**
+ * Selects the object at a point on the canvas, focuses on it, and orbits
+ * at its depth from then on
+ */
+const click = (/** @type {number} */ x, /** @type {number} */ y) => {
+  const {id, t, forward, d} = surfaceAt(x, y);
+  // Clicking the selection again lets it go
   select(id === world.selected ? -1 : id);
-  if (!isFinite(t)) return;
+  if (!t) return;
   // The lens focuses on a plane, so it's the depth that matters
   camera.focus = t * dot(forward, d);
+  pivotAt(camera.focus);
   saveCamera();
   if (settings.dof > 0) restart();
 };

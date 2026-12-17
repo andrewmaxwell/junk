@@ -3,8 +3,8 @@
 
 import {restart} from './renderer.js';
 import {saveParamSoon, settings, urlParams} from './settings.js';
-import {cross, normalize} from './vec.js';
-import {detailScale, sceneSize, scene, selectedOnGpu} from './world.js';
+import {cross, dot, normalize} from './vec.js';
+import {detailScale, scene, selectedOnGpu} from './world.js';
 
 const canvas = /** @type {HTMLCanvasElement} */ (
   document.querySelector('canvas')
@@ -19,11 +19,20 @@ export const camera = {
   focus: 1,
 };
 
-/** The camera as the URL keeps it: target, yaw, pitch, distance and focus */
-const cameraParam = () =>
-  [...camera.target, camera.yaw, camera.pitch, camera.distance, camera.focus]
-    .map((x) => +x.toFixed(3))
+/**
+ * The camera as the URL keeps it: target, yaw, pitch, distance and focus.
+ * The target to a ten-thousandth of the distance, so close-ups stay put.
+ */
+const cameraParam = () => {
+  const places = Math.max(3, 4 - Math.floor(Math.log10(camera.distance)));
+  return [
+    ...camera.target.map((x) => x.toFixed(places)),
+    ...[camera.yaw, camera.pitch].map((x) => x.toFixed(5)),
+    ...[camera.distance, camera.focus].map((x) => x.toPrecision(5)),
+  ]
+    .map(Number)
     .join('_');
+};
 /** cameraParam for the scene's own camera, which the URL leaves out */
 let sceneCamera = '';
 
@@ -69,11 +78,12 @@ export const loadCamera = () => {
  * upright, so narrow screens show at least as much width as a 5:4 one.
  */
 const viewZoom = () =>
-  scene.camera.zoom *
+  2 *
+  Math.tan((settings.fov * Math.PI) / 360) *
   Math.max(1, 1.25 / (canvas.clientWidth / canvas.clientHeight));
 
 /** Camera position and unit forward, right and up vectors */
-const cameraBasis = () => {
+export const cameraBasis = () => {
   const {target, yaw, pitch, distance} = camera;
   const back = [
     Math.cos(pitch) * Math.sin(yaw),
@@ -91,7 +101,7 @@ const cameraBasis = () => {
 export const frameView = () => ({
   ...cameraBasis(),
   zoom: viewZoom(),
-  lensRadius: settings.dof * sceneSize,
+  lensRadius: settings.dof * camera.focus,
   focus: camera.focus,
   detailScale,
   gathers: scene.gathers ?? 1,
@@ -126,6 +136,50 @@ export const zoomBy = (/** @type {number} */ factor) => {
   camera.distance *= factor;
   // Moving toward the target, keep the same thing in focus
   camera.focus *= factor;
+};
+
+/**
+ * Moves the camera a factor of the way toward a point t along direction d
+ * from it, such as what's under the pointer, without turning: zooming in
+ * on it, ever closer
+ */
+export const zoomToward = (
+  /** @type {number[]} */ d,
+  /** @type {number} */ t,
+  /** @type {number} */ factor,
+) => {
+  const {position, forward} = cameraBasis();
+  const move = t * (1 - factor);
+  const ahead = move * dot(forward, d);
+  camera.distance = Math.max(camera.distance - ahead, t * factor * 0.5);
+  camera.focus = Math.max(camera.focus - ahead, 1e-9);
+  const moved = position.map((p, i) => p + d[i] * move);
+  camera.target = moved.map((p, i) => p + forward[i] * camera.distance);
+};
+
+/** Orbits around the point `depth` ahead from now on, without moving */
+export const pivotAt = (/** @type {number} */ depth) => {
+  const {position, forward} = cameraBasis();
+  camera.distance = depth;
+  camera.target = position.map((p, i) => p + forward[i] * depth);
+};
+
+/** Turns the camera where it stands, by dx, dy CSS pixels of dragging */
+export const look = (/** @type {number} */ dx, /** @type {number} */ dy) => {
+  const {position} = cameraBasis();
+  const perPixel = viewZoom() / canvas.clientHeight;
+  camera.yaw -= dx * perPixel;
+  camera.pitch = Math.max(-1.5, Math.min(1.5, camera.pitch + dy * perPixel));
+  const {forward} = cameraBasis();
+  camera.target = position.map((p, i) => p + forward[i] * camera.distance);
+};
+
+/** Moves the camera and what it orbits by right, up and forward amounts */
+export const fly = (/** @type {number[]} */ [x, y, z]) => {
+  const {forward, right, up} = cameraBasis();
+  camera.target = camera.target.map(
+    (t, i) => t + right[i] * x + up[i] * y + forward[i] * z,
+  );
 };
 
 /** Orbits by dx, dy CSS pixels of dragging */
