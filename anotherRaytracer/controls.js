@@ -158,7 +158,12 @@ canvas.addEventListener('pointerup', pointerEnd);
 canvas.addEventListener('pointercancel', pointerEnd);
 
 document.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement) return;
+  if (
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLSelectElement
+  )
+    return;
+  if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
   if (e.code === 'Space') {
     e.preventDefault();
     view.paused = !view.paused;

@@ -2,7 +2,19 @@
 // fractals. Packed into arrays for the shader, and hit by rays for picking.
 
 import {DIAMOND_BOTTOM, hitDiamond} from './diamond.js';
-import {BULB_BOTTOM, SPONGE_HALF, hitFractal} from './fractal.js';
+import {
+  BULB_BOTTOM,
+  BULB_REACH,
+  bulbDistance,
+  spongeDistance,
+  SPONGE_HALF,
+  hitFractal,
+  foldedDistance,
+  TETRA,
+  OCTA,
+  FLAKE,
+  JULIA,
+} from './fractal.js';
 import {buildHierarchy} from './hierarchy.js';
 import {TEAPOT_BOTTOM, hitTeapot} from './teapot.js';
 import {cross, dot} from './vec.js';
@@ -214,8 +226,36 @@ export const mandelbulb = (
   level: power,
 });
 
-/** @type {(o: Shape) => boolean} */
-export const isFractal = (o) => o.shape === SPONGE || o.shape === MANDELBULB;
+export const fractalTypes = [
+  {shape: SPONGE, name: 'Menger sponge', level: 4, min: 0, max: 6},
+  {shape: MANDELBULB, name: 'Mandelbulb', level: 8, min: 3, max: 12},
+  {shape: TETRA, name: 'Sierpinski tetrahedron', level: 5, min: 0, max: 8},
+  {shape: OCTA, name: 'Octahedral snowflake', level: 5, min: 0, max: 8},
+  {shape: FLAKE, name: 'Sphereflake', level: 4, min: 1, max: 6},
+  {shape: JULIA, name: 'Quaternion Julia', level: 12, min: 6, max: 18},
+];
+/** @param {Shape} o */
+export const isSolid = (o) => o.shape >= BOX && o.shape <= TORUS;
+/** @param {Shape} o */
+export const isFractal = (o) =>
+  o.shape === SPONGE ||
+  o.shape === MANDELBULB ||
+  (o.shape >= TETRA && o.shape <= JULIA);
+/** Escape-time fractals lack a reliable interior for refraction.
+ * @param {Shape} o */
+export const opaqueOnly = (o) => o.shape === MANDELBULB || o.shape === JULIA;
+
+/** @type {(type: typeof fractalTypes[number], radius:number, floor:number[], turn:number)=>Shape} */
+export function fractal(type, radius, floor, turn) {
+  const o = {
+    ...sphere(radius, [...floor], [0.97, 0.69, 0.36], MIRROR, 0, 0.105),
+    shape: type.shape,
+    level: type.level,
+    turn,
+  };
+  o.center[1] += radius * bottomOf(o);
+  return o;
+}
 
 /**
  * Teapots, diamonds and fractals: shapes that fit in a ball of their
@@ -224,7 +264,7 @@ export const isFractal = (o) => o.shape === SPONGE || o.shape === MANDELBULB;
  * @type {(o: Shape) => boolean}
  */
 export const isBounded = (o) =>
-  o.shape === TEAPOT || o.shape === DIAMOND || isFractal(o) || o.shape >= BOX;
+  o.shape === TEAPOT || o.shape === DIAMOND || isFractal(o) || isSolid(o);
 
 /**
  * How far below its center a shape's lowest point is, as a fraction of its
@@ -232,7 +272,11 @@ export const isBounded = (o) =>
  * @type {(o: Shape) => number}
  */
 export const bottomOf = (o) => {
-  if (o.shape >= BOX) {
+  if (o.shape === TETRA) return 0.57;
+  if (o.shape === OCTA) return 0.99;
+  if (o.shape === FLAKE) return 0.66 - 0.33 / 3 ** o.level;
+  if (o.shape === JULIA) return 0.645;
+  if (isSolid(o)) {
     const [x, y, z, b] = o.dimensions;
     const a = (o.tilt * Math.PI) / 180;
     return (
@@ -434,12 +478,15 @@ export const hitObject = (objects, o, d) => {
       const rel = p.map((x) => -x / s.radius);
       const ownO = axes.map((a) => dot(rel, a));
       const ownD = axes.map((a) => dot(d, a) / s.radius);
-      t =
-        s.shape >= BOX
-          ? hitFractal(ownO, ownD, false, 0, (p) => solidDistance(s, p))
-          : isFractal(s)
-            ? hitFractal(ownO, ownD, s.shape === MANDELBULB, s.level)
-            : (s.shape === TEAPOT ? hitTeapot : hitDiamond)(ownO, ownD);
+      if (isFractal(s) || isSolid(s)) {
+        const tolerance =
+          s.shape === MANDELBULB
+            ? 0.001 * s.radius
+            : s.shape === JULIA
+              ? Math.max(0.00025, 0.0002 * s.radius)
+              : 0.00025;
+        t = hitFractal(ownO, ownD, (p) => boundedDistance(s, p), tolerance);
+      } else t = (s.shape === TEAPOT ? hitTeapot : hitDiamond)(ownO, ownD);
     } else {
       const facing = dot(d, s.normal);
       if (facing === 0 || (s.oneSided && facing > 0)) continue;
@@ -523,4 +570,25 @@ function solidDistance(o, p) {
     Math.min(0, Math.max(...q)) -
     b
   );
+}
+
+/** Match the shader's distance query for selection and depth of field.
+ * @type {(s:Shape,p:number[])=>number} */
+function boundedDistance(s, p) {
+  if (isSolid(s)) return Math.abs(solidDistance(s, p));
+  if (s.shape === MANDELBULB)
+    return (
+      bulbDistance(
+        p.map((x) => x * BULB_REACH),
+        s.level,
+      ) / BULB_REACH
+    );
+  if (s.shape === SPONGE)
+    return (
+      spongeDistance(
+        p.map((x) => x / SPONGE_HALF),
+        s.level,
+      ) * SPONGE_HALF
+    );
+  return foldedDistance(s.shape, p, s.level);
 }

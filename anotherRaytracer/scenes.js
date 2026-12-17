@@ -12,6 +12,8 @@ import {
   MIRROR,
   diamond,
   mandelbulb,
+  fractal,
+  fractalTypes,
   ownAxes,
   plate,
   skyDome,
@@ -20,7 +22,7 @@ import {
   teapot,
 } from './shapes.js';
 import {finishId as finish} from './finishes.js';
-import {BULB_BOTTOM} from './fractal.js';
+import {BULB_BOTTOM, JULIA} from './fractal.js';
 import {cross, normalize} from './vec.js';
 
 /** @typedef {import('./shapes.js').Shape} Shape */
@@ -1171,6 +1173,30 @@ function studioScene() {
   };
 }
 
+// A single subject for macro work. Swap its shape without moving the lights.
+function fractalographyScene() {
+  const julia = /** @type {typeof fractalTypes[number]} */ (
+    fractalTypes.find((t) => t.shape === JULIA)
+  );
+  return {
+    objects: [
+      plate([0, 0, 0], [0, 1, 0], [1, 0, 0], 500, 500, [0.034, 0.046, 0.065], {
+        gloss: 0.6,
+        roughness: 0.22,
+        oneSided: true,
+      }),
+      fractal(julia, 10, [0, 0, 0], -18),
+    ],
+    camera: {
+      position: [6, 17, 32],
+      target: [0, 6.45, 0],
+      zoom: 0.54,
+      focus: 32,
+    },
+    defaults: {environment: 'studio', environmentEV: -1, dof: 0.002},
+  };
+}
+
 /** @type {Record<string, () => Scene>} */
 export const scenes = {
   cornell: cornellScene,
@@ -1180,6 +1206,7 @@ export const scenes = {
   teapots: teapotsScene,
   diamond: diamondScene,
   fractals: fractalsScene,
+  fractalography: fractalographyScene,
   lasers: lasersScene,
   mirrors: mirrorsScene,
   bokeh: bokehScene,
@@ -1202,6 +1229,7 @@ export const captions = {
     "A round brilliant in a jeweler's light tent. Most light leaves by the top",
   fractals:
     'A glass Menger sponge, a gold Mandelbulb, and a sponge lit down its tunnels',
+  fractalography: 'Click the sculpture to focus and choose a different fractal',
   lasers: 'Green lasers through a glass ball lens. The outer beams cross first',
   mirrors: 'Two facing mirrors, and glowing orbs repeating into the distance',
   bokeh: 'Fairy lights blurred into discs, behind balls on a walnut table',

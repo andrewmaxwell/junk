@@ -41,6 +41,56 @@
       canvas:active {
         cursor: grabbing;
       }
+      body .lil-gui.lil-root {
+        --width: min(288px, 95vw);
+        --widget-height: 23px;
+        --font-size: 12px;
+        --background-color: #181818ed;
+        --title-background-color: #151515;
+        --number-color: #ffcd89;
+        --string-color: #ffcd89;
+        border-radius: 0 0 8px 8px;
+      }
+      .lil-gui .lil-option .lil-widget {
+        min-width: 0;
+      }
+      .actions {
+        display: grid;
+        grid-template-columns: auto 1fr 1.35fr 24px;
+        align-items: center;
+        padding: 4px;
+        gap: 2px;
+      }
+      .lil-gui .actions .lil-controller {
+        margin: 0;
+        padding: 0;
+      }
+      .lil-gui .actions .lil-name {
+        width: auto;
+        padding-right: 4px;
+      }
+      .actions .format-picker {
+        position: relative;
+        display: grid;
+        place-items: center;
+        height: var(--widget-height);
+        border-radius: 3px;
+      }
+      .lil-gui .actions .lil-controller:last-of-type button,
+      .actions .format-picker {
+        background: #f4c17d;
+        color: #26190e;
+      }
+      .actions .format-picker:focus-within {
+        outline: 2px solid white;
+      }
+      .actions select {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        opacity: 0;
+        cursor: pointer;
+      }
       #stats {
         position: fixed;
         bottom: calc(8px + env(safe-area-inset-bottom));
@@ -70,7 +120,16 @@
         line-height: 1.35;
         transition: opacity 0.8s;
       }
+      #hints {
+        display: block;
+        font-size: 11px;
+        color: #ddd;
+      }
       #caption.hidden {
+        visibility: hidden;
+        transition:
+          opacity 0.8s,
+          visibility 0s 0.8s;
         opacity: 0;
         pointer-events: none;
       }
@@ -114,7 +173,7 @@
     <div id="stats"></div>
     <div id="caption" class="hidden">
       <button class="prev" aria-label="Previous scene">‹</button>
-      <div><b></b><span></span></div>
+      <div><b></b><span></span><small id="hints"></small></div>
       <button class="next" aria-label="Next scene">›</button>
     </div>
     <script type="module" src="main.js"></script>

@@ -606,7 +606,7 @@ export const isDone = () =>
  * @typedef {{
  *   position: number[], forward: number[], right: number[], up: number[],
  *   zoom: number, lensRadius: number, focus: number, detailScale: number,
- *   gathers: number, selected: number,
+ *   gathers: number, selected: number, exporting?: boolean,
  * }} FrameView
  */
 
@@ -617,7 +617,11 @@ const imagePlane = (/** @type {FrameView} */ v) => ({
 });
 
 /** Fills in Params in shaders/common.js */
-const writeParams = (/** @type {FrameView} */ v, hdr = view.hdr) => {
+const writeParams = (
+  /** @type {FrameView} */ v,
+  hdr = view.hdr,
+  overlays = true,
+) => {
   paramsF32.set(v.position, 0);
   paramsU32[3] = frame;
   paramsF32.set(v.forward, 4);
@@ -636,7 +640,7 @@ const writeParams = (/** @type {FrameView} */ v, hdr = view.hdr) => {
   paramsF32[22] = settings.fog;
   paramsF32[23] = settings.dispersion;
   paramsF32[24] = settings.noise;
-  paramsU32[25] = +view.showTiles;
+  paramsU32[25] = +(overlays && view.showTiles);
   paramsF32[26] = 2 ** settings.exposure;
   paramsF32[27] = v.lensRadius;
   paramsF32[28] = v.focus;
@@ -686,12 +690,17 @@ const batchRows = () =>
     : Math.max(1, Math.floor(400000 / (width * 8)));
 
 /** Adds samples, then shows them. With trace false, only shows them. */
-const render = (/** @type {FrameView} */ v, trace = true, hdr = view.hdr) => {
+const render = (
+  /** @type {FrameView} */ v,
+  trace = true,
+  hdr = view.hdr,
+  output = /** @type {GPUTexture | null} */ (null),
+) => {
   if (trace && rowOffset === 0) {
     sweepSeed = randomSeed++;
     sweepGeneration = restarts;
   }
-  writeParams(v, hdr);
+  writeParams(v, hdr, !v.exporting);
   const encoder = device.createCommandEncoder();
   const groups = [Math.ceil(width / 8), Math.ceil(height / 8)];
   if (trace) {
@@ -788,7 +797,7 @@ const render = (/** @type {FrameView} */ v, trace = true, hdr = view.hdr) => {
   const display = encoder.beginRenderPass({
     colorAttachments: [
       {
-        view: context.getCurrentTexture().createView(),
+        view: (output ?? context.getCurrentTexture()).createView(),
         loadOp: 'clear',
         storeOp: 'store',
       },
@@ -890,13 +899,54 @@ export const step = (/** @type {() => FrameView} */ describe) => {
   }
 };
 
-/**
- * An SDR PNG, without the selection's outline. A WebGPU
- * canvas only keeps its image until the frame ends, so this draws it again
- * and captures it right away.
- * @type {(v: FrameView) => Promise<{blob: Blob, samples: number} | null>}
- */
-export const capture = async (v) => {
+/** @type {(v:FrameView,jpeg:boolean)=>Promise<Blob>} */
+async function captureHDR(v, jpeg) {
+  // Keep the full floating-point display result. Canvas toBlob would
+  // discard extended values before the encoder could see them.
+  const w = width,
+    h = height;
+  const bytesPerRow = Math.ceil((w * 8) / 256) * 256;
+  const texture = device.createTexture({
+    size: [w, h],
+    format: 'rgba16float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+  });
+  const buffer = device.createBuffer({
+    size: bytesPerRow * h,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+  });
+  let pixels;
+  try {
+    render(v, false, true, texture);
+    const encoder = device.createCommandEncoder();
+    encoder.copyTextureToBuffer({texture}, {buffer, bytesPerRow}, [w, h]);
+    device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    pixels = buffer.getMappedRange().slice(0);
+  } finally {
+    texture.destroy();
+    buffer.destroy();
+  }
+  const worker = new Worker(new URL('./export-worker.js', import.meta.url), {
+    type: 'module',
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.onmessage = ({data}) =>
+        data.error ? reject(Error(data.error)) : resolve(data.blob);
+      worker.onerror = (e) => reject(Error(e.message));
+      worker.postMessage({jpeg, pixels, width: w, height: h, bytesPerRow}, [
+        pixels,
+      ]);
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
+/** Capture a complete sweep without editor overlays.
+ * @type {(v:FrameView,hdr?:boolean,jpeg?:boolean)=>Promise<{blob:Blob,samples:number}|null>} */
+export const capture = async (v, hdr = view.hdr, jpeg = false) => {
   // Pause requests finish their current sweep. Wait for its last band
   // before exporting so all rows use the same camera and sample budget.
   const generation = restarts;
@@ -905,10 +955,11 @@ export const capture = async (v) => {
     if (failure || generation !== restarts) return null;
   }
   if (!frame) return null;
-  // PNG is SDR. Use the selected SDR shoulder instead of clipping HDR highlights.
-  render({...v, selected: -1}, false, false);
-  redrawSoon = true;
   const samples = samplesPerPixel;
+  const clean = {...v, selected: -1, exporting: true};
+  if (hdr) return {blob: await captureHDR(clean, jpeg), samples};
+  render(clean, false, false);
+  redrawSoon = true;
   return new Promise((resolve) =>
     canvas.toBlob((blob) => resolve(blob ? {blob, samples} : null)),
   );

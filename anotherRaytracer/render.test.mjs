@@ -4,6 +4,10 @@ import {environmentMap} from './environment.js';
 import {decodeHDR} from './rgbe.js';
 import {scenes} from './scenes.js';
 import {
+  fractal,
+  fractalTypes,
+  isSolid,
+  isFractal,
   BOX,
   CYLINDER,
   TORUS,
@@ -86,5 +90,83 @@ test('environment CDFs are monotone, end at one and normalize spherical luminanc
     }
     near(integral / (2 * w), 1);
     assert.equal(last, 1);
+  }
+});
+
+test('HDR export preserves highlights, tags PQ and skips padded GPU rows', async () => {
+  const {hdrPng} = await import('./hdr-png.js');
+  const {inflateSync, crc32} = await import('node:zlib');
+  const pixels = new Uint16Array(256);
+  pixels.fill(0x3c00, 0, 3); // sRGB white
+  pixels.fill(0x4000, 128, 131); // extended sRGB 2
+  const png = Buffer.from(
+    await (await hdrPng(pixels, 1, 2, 256)).arrayBuffer(),
+  );
+  const chunks = {};
+  for (let i = 8; i < png.length; ) {
+    const end = i + 8 + png.readUInt32BE(i);
+    assert.equal(png.readUInt32BE(end), crc32(png.subarray(i + 4, end)));
+    chunks[png.toString('ascii', i + 4, i + 8)] = png.subarray(i + 8, end);
+    i = end + 4;
+  }
+  assert.equal(chunks.IHDR[8], 16);
+  assert.deepEqual([...chunks.cICP], [9, 16, 0, 1]);
+  const rows = inflateSync(chunks.IDAT);
+  assert.equal(rows.length, 14);
+  assert.ok(Math.abs(rows.readUInt16BE(1) / 65535 - 0.580689) < 0.00002);
+  assert.ok(rows.readUInt16BE(8) > rows.readUInt16BE(1));
+  assert.ok(chunks.cLLI.readUInt32BE(0) > 1000 * 10000);
+});
+
+test('Ultra HDR JPEG indexes the gain map and carries ISO and XMP metadata', async () => {
+  const {packageJpeg} = await import('./hdr-jpeg.js');
+  const base = Buffer.from([255, 216, 1, 2, 3, 255, 217]);
+  const gain = Buffer.from([255, 216, 4, 5, 255, 217]);
+  const blob = packageJpeg(base, gain, 3);
+  assert.equal(blob.type, 'image/jpeg');
+  const data = Buffer.from(await blob.arrayBuffer());
+  const tiff = data.indexOf('MPF\0') + 4;
+  const second = data.indexOf(Buffer.from([255, 216]), 2);
+  assert.equal(data.readUInt32BE(tiff + 54), second);
+  assert.equal(data.readUInt32BE(tiff + 74) + tiff, second);
+  assert.equal(data.readUInt32BE(tiff + 70), data.length - second);
+  assert.ok(data.includes('Item:Length="' + (data.length - second) + '"'));
+  assert.ok(data.includes('hdrgm:GainMapMax="3"'));
+  const iso = data.indexOf('urn:iso:std:iso:ts:21496:-1\0', second);
+  assert.ok(iso > second);
+  assert.equal(data.readUInt32BE(iso + 28 + 5 + 8), 3 * 65536);
+});
+
+test('each named fractal is selectable, supported and packed with its own depth', () => {
+  assert.equal(new Set(fractalTypes.map((t) => t.shape)).size, 6);
+  for (const type of fractalTypes) {
+    const o = fractal(type, 10, [1, 2, 3], 19);
+    assert.ok(isFractal(o) && !isSolid(o));
+    near(o.center[1] - 10 * bottomOf(o), 2);
+    const record = packObjects([o]);
+    assert.equal(record[7], type.shape);
+    assert.equal(record[11], type.level);
+    const ray = (x, y) =>
+      hitObject([o], [1 + x, o.center[1] + y, 23], [0, 0, -1]);
+    assert.equal(ray(11, 0).index, -1);
+    let hits = 0;
+    for (let y = -8; y <= 8; y++)
+      for (let x = -8; x <= 8; x++) {
+        const {index, t} = ray(x, y);
+        if (index === 0) {
+          assert.ok(t >= 10 && t <= 30);
+          hits++;
+        }
+      }
+    assert.ok(hits > 5, type.name);
+  }
+});
+
+test('sphereflake lowest sphere touches the floor at every depth', () => {
+  const type = fractalTypes.find((t) => t.name === 'Sphereflake');
+  for (let level = type.min; level <= type.max; level++) {
+    const o = fractal({...type, level}, 10, [0, 0, 0], 0);
+    const {t} = hitObject([o], [0, -2, 0], [0, 1, 0]);
+    near(t, 2);
   }
 });

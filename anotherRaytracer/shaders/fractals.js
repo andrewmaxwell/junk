@@ -1,6 +1,7 @@
 // Fractals, Menger sponges and Mandelbulbs, found by sphere tracing their
 // distance estimates. fractal.js has the same, for picking.
 
+import {TETRA, OCTA, FLAKE, JULIA} from '../fractal.js';
 export const fractals = /* wgsl */ `
 const SPONGE = 4;
 
@@ -80,12 +81,61 @@ fn bulbDistance(p: vec3f, power: f32) -> f32 {
 }
 
 
-/**
- * Fractal s's signed distance from p, in its own space. Its level is a
- * sponge's levels or a Mandelbulb's power.
- */
+const TETRA = ${TETRA};
+const OCTA = ${OCTA};
+const FLAKE = ${FLAKE};
+const JULIA = ${JULIA};
+
+// Match foldedDistance in fractal.js. Keep all folds in local space.
+fn foldedDistance(kind: i32, p: vec3f, levels: i32) -> f32 {
+  if (kind == JULIA) {
+    var q = vec4f(1.65*p,0.);
+    var derivative = 1.;
+    for(var i=0; i<=levels; i++) {
+      let r = length(q);
+      if (r>4. || i==levels) {
+        return 0.5*r*log(max(r,1e-8))/(1.65*max(derivative,1e-8));
+      }
+      derivative *= 2.*r;
+      q = vec4f(q.x*q.x-dot(q.yzw,q.yzw), 2.*q.x*q.yzw) + vec4f(-0.2,0.7,0.,0.1);
+    }
+  }
+  var q = p;
+  var scale = 1.;
+  var nearest = 1e20;
+  for(var i=0; i<=levels; i++) {
+    if(kind==TETRA) {
+      if(q.x+q.y<0.) {q=vec3f(-q.y,-q.x,q.z);}
+      if(q.x+q.z<0.) {q=vec3f(-q.z,q.y,-q.x);}
+      if(q.y+q.z<0.) {q=vec3f(q.x,-q.z,-q.y);}
+      if(i==levels) {
+        let a = min(q.x+q.y+q.z,q.x-q.y-q.z);
+        let b = min(q.y-q.x-q.z,q.z-q.x-q.y);
+        return (-min(a,b)-0.57)*scale*0.57735027;
+      }
+      q = 2.*q-0.57;
+      scale *= 0.5;
+    } else {
+      q=abs(q);
+      if(q.x<q.y) {q=q.yxz;}
+      if(q.x<q.z) {q=q.zyx;}
+      if(kind==OCTA) {
+        if(i==levels) {return (q.x+q.y+q.z-0.99)*scale*0.57735027;}
+        q=2.*q-vec3f(0.99,0.,0.);
+        scale *= 0.5;
+      } else {
+        nearest=min(nearest,(length(q)-0.33)*scale);
+        q=3.*q-vec3f(1.32,0.,0.);
+        scale /= 3.;
+      }
+    }
+  }
+  return nearest;
+}
+
 fn boundedDistance(p: vec3f, s: Shape) -> f32 {
   let kind = i32(s.normalShape.w);
+  if (kind >= TETRA) {return foldedDistance(kind,p,clamp(i32(s.uHalf.w),0,18));}
   if (kind >= BOX) {
     let b = s.dimensions.w;
     if (kind == BOX) {
@@ -128,13 +178,14 @@ fn intersectDistance(o: vec3f, d: vec3f, s: Shape, tMax: f32) -> f32 {
   let start = own[0] + u * enter;
   let side = select(1., -1., enter == 0. && boundedDistance(start, s) < 0.);
   let close = select(FRACTAL_HIT, BULB_HIT * r, i32(s.normalShape.w) == MANDELBULB);
+  let tolerance = select(close, max(FRACTAL_HIT, 0.0002*r), i32(s.normalShape.w)==JULIA);
   var t = 0.;
   var last = 1e30;
   for (var i = 0; i < FRACTAL_STEPS && enter + t < leave; i++) {
     let dist = side * boundedDistance(start + u * t, s) * r;
-    if (dist < close && dist <= last && i > 0) { return (enter + t) * r; }
+    if (dist < tolerance && dist <= last && i > 0) { return (enter + t) * r; }
     last = dist;
-    t += max(dist, close) / r;
+    t += max(dist, tolerance) / r;
   }
   return tMax;
 }
@@ -148,7 +199,8 @@ fn intersectDistance(o: vec3f, d: vec3f, s: Shape, tMax: f32) -> f32 {
  */
 fn distanceNormal(s: Shape, p: vec3f) -> vec3f {
   let q = ownSpace(p, vec3f(0.), s)[0];
-  let h = select(0.5 * FRACTAL_HIT / s.centerRadius.w, 0.5 * BULB_HIT, i32(s.normalShape.w) == MANDELBULB);
+  let base = select(0.5 * FRACTAL_HIT / s.centerRadius.w, 0.5 * BULB_HIT, i32(s.normalShape.w) == MANDELBULB);
+  let h = select(base,max(base,0.0001),i32(s.normalShape.w)==JULIA);
   var corners = array(vec3f(1., -1., -1.), vec3f(-1., -1., 1.), vec3f(-1., 1., -1.), vec3f(1., 1., 1.));
   var n = vec3f(0.);
   for (var i = 0; i < 4; i++) {

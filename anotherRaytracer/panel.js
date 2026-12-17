@@ -39,15 +39,6 @@ export const brightnessChanged = () => {
   renderer.keepGoing();
 };
 
-/**
- * A lower noise target or more samples just keeps going, without starting
- * over
- */
-const keepGoing = () => {
-  saveSettings();
-  renderer.keepGoing();
-};
-
 const caption = /** @type {HTMLElement} */ (document.querySelector('#caption'));
 let captionTimer = 0;
 /** Shows what the scene is for a few seconds, longer if hovered */
@@ -72,25 +63,46 @@ export const showScene = () => {
   showCaption();
 };
 
-/** Downloads an SDR PNG */
-const saveImage = async () => {
-  const result = await renderer.capture(frameView());
-  if (!result) return;
-  const {blob, samples} = result;
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = `anotherRaytracer-${settings.scene}-${samples}spp.png`;
-  link.click();
-  URL.revokeObjectURL(link.href);
+const saveImage = async (
+  /** @type {'HDR JPG'|'HDR PNG'|'SDR PNG'} */ format,
+) => {
+  const jpeg = format === 'HDR JPG';
+  const hdr = format !== 'SDR PNG';
+  const sceneName = settings.scene;
+  const button = save;
+  formatMenu.disabled = true;
+  button.disable().name('saving…');
+  try {
+    const result = await renderer.capture(frameView(), hdr, jpeg);
+    if (!result)
+      throw Error(
+        'No complete frame available. Try again after rendering starts.',
+      );
+    const {blob, samples} = result;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `anotherRaytracer-${sceneName}-${samples}spp-${hdr ? 'HDR' : 'SDR'}.${jpeg ? 'jpg' : 'png'}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (error) {
+    alert('Could not save ' + format + '. ' + error);
+  } finally {
+    formatMenu.disabled = false;
+    button.enable().name('Save ' + format);
+  }
 };
 
 const gui = new GUI({title: 'Another Raytracer'});
 if (innerWidth < 600) gui.close();
 
 /** Puts every setting but the scene back to its default, or the scene's */
-const useDefaults = (quality = defaults.quality) => {
-  Object.assign(settings, defaults, {scene: settings.scene, quality});
+const useDefaults = () => {
+  Object.assign(settings, defaults, {
+    scene: settings.scene,
+    quality: settings.quality,
+  });
   useSceneDefaults();
+  showMapSettings();
   saveSettings();
   gui.controllersRecursive().forEach((c) => c.updateDisplay());
 };
@@ -100,7 +112,7 @@ const sceneControl = gui
   .name('scene (← →)')
   .onChange(() => {
     // Each scene starts with its own settings, not the last scene's
-    useDefaults(settings.quality);
+    useDefaults();
     showScene();
   });
 
@@ -123,56 +135,68 @@ gui
     gui.controllersRecursive().forEach((c) => c.updateDisplay());
     renderer.resize();
   });
-gui.add(view, 'paused').name('pause (space)').listen();
-gui.add({reset: resetCamera}, 'reset').name('reset view (r)');
-gui
-  .add(
-    {
-      resetSettings: () => {
-        useDefaults();
-        refreshEnvironment();
-        // Pixel scale may have changed
-        renderer.resize();
-      },
-    },
-    'resetSettings',
-  )
-  .name('reset settings');
-gui.add({saveImage}, 'saveImage').name('save image');
-gui
-  .add(settings, 'dof', 0, 0.05, 0.001)
-  .name('depth of field (click to focus)')
-  .onChange(changed);
-gui.add(settings, 'fog', 0, 0.02, 0.0001).onChange(changed);
 gui
   .add(settings, 'exposure', -4, 4, 0.05)
-  .name('exposure (stops)')
+  .name('exposure (EV)')
   .onChange(brightnessChanged);
 
-const lighting = gui.addFolder('HDR environment').close();
+const pause = gui.add(view, 'paused').name('pause').listen();
+const reset = gui.add({reset: resetCamera}, 'reset').name('Reset view');
+const formats = /** @type {const} */ (['HDR JPG', 'HDR PNG', 'SDR PNG']);
+const formatMenu = document.createElement('select');
+formatMenu.setAttribute('aria-label', 'Image format');
+for (const format of formats) formatMenu.add(new Option(format, format));
+const format = () => formats[formatMenu.selectedIndex];
+const save = gui
+  .add({save: () => saveImage(format())}, 'save')
+  .name('Save ' + format());
+formatMenu.onchange = () => save.name('Save ' + format());
+const actions = document.createElement('div');
+actions.className = 'actions';
+pause.domElement.before(actions);
+const picker = document.createElement('label');
+picker.className = 'format-picker';
+picker.textContent = '▾';
+picker.title = 'Image format';
+picker.append(formatMenu);
+actions.append(pause.domElement, reset.domElement, save.domElement, picker);
+
+const display = gui.addFolder('Photography').close();
+display
+  .add(settings, 'dof', 0, 0.05, 0.001)
+  .name('depth of field')
+  .onChange(changed);
+const lighting = gui.addFolder('Lighting').close();
 const presets = ['off', 'studio', 'loft', 'dusk', 'local'];
 const switchMap = () => {
   refreshEnvironment();
+  showMapSettings();
   saveSettings();
 };
 const mapControl = lighting
   .add(settings, 'environment', presets)
-  .name('lighting')
+  .name('HDR map')
   .onChange(switchMap)
   .listen();
 const localOption = mapControl.$select.options[presets.indexOf('local')];
 localOption.disabled = true;
-lighting
+const intensity = lighting
   .add(settings, 'environmentEV', -8, 5, 0.05)
   .name('intensity (EV)')
   .onChange(() => {
     saveSettings();
     objectsChanged();
   });
-lighting
+const rotation = lighting
   .add(settings, 'rotation', -180, 180, 1)
   .name('rotation (°)')
   .onChange(changed);
+const showMapSettings = () => {
+  const enabled = settings.environment !== 'off';
+  intensity.show(enabled);
+  rotation.show(enabled);
+};
+showMapSettings();
 const input = document.createElement('input');
 input.type = 'file';
 input.hidden = true;
@@ -214,33 +238,13 @@ input.onchange = () => {
   };
   worker.postMessage(file);
 };
-addObjectsFolder(gui);
-
-// The rest: finer control of light and display, and for comparing methods
-// and trading speed for accuracy
-const advanced = gui.addFolder('Advanced').close();
-
-const light = advanced.addFolder('Light');
-light
-  .add(settings, 'fogForward', -0.9, 0.9, 0.05)
-  .name('fog scatters forward')
-  .onChange(changed);
-light.add(settings, 'fogBlue', 0, 1, 0.05).name('fog blue').onChange(changed);
-light.add(settings, 'wisps', 0, 1, 0.05).name('fog wisps').onChange(changed);
-light
-  .add(settings, 'wispSize', 1, 100, 1)
-  .name('fog wisp size')
-  .onChange(changed);
-light
+lighting.add(settings, 'fog', 0, 0.02, 0.0001).onChange(changed);
+lighting
   .add(settings, 'dispersion', 0, 5, 0.1)
   .name('glass dispersion')
   .onChange(changed);
-light
-  .add(settings, 'detail', 0, 3, 0.1)
-  .name('surface detail')
-  .onChange(changed);
+addObjectsFolder(gui);
 
-const display = advanced.addFolder('Display');
 // Applying a look fills the ordinary controls, which stay independently
 // editable and are saved as values in the URL.
 const look = {preset: ''};
@@ -262,20 +266,7 @@ display
   .add(settings, 'temperature', 2000, 12000, 50)
   .name('white balance (K)')
   .onChange(brightnessChanged);
-display
-  .add(settings, 'tint', -1, 1, 0.01)
-  .name('green / magenta')
-  .onChange(brightnessChanged);
 display.add(settings, 'saturation', 0, 2, 0.01).onChange(brightnessChanged);
-display
-  .add(settings, 'strength', 0, 1, 0.05)
-  .name('denoise mix')
-  .onChange(displayChanged);
-display
-  .add(settings, 'denoise')
-  .name('denoise (d)')
-  .onChange(displayChanged)
-  .listen();
 display
   .add(settings, 'glow', 0, 0.2, 0.005)
   .name('lens glow')
@@ -286,62 +277,15 @@ display
   .onChange(brightnessChanged)
   .listen();
 display
-  .add(settings, 'grain', 0, 0.1, 0.005)
-  .name('film grain')
-  .onChange(displayChanged);
-display
-  .add(settings, 'aberration', 0, 0.01, 0.0005)
-  .name('color fringes')
-  .onChange(displayChanged);
-display
-  .add(settings, 'tone', {
-    filmic: 'filmic',
-    'ease into white': 'ease',
-    clip: 'clip',
-  })
-  .name('SDR tone curve (t)')
-  .onChange(brightnessChanged)
-  .listen();
-
-display
-  .add(settings, 'headroom', 1, 16, 0.5)
-  .name('HDR headroom')
-  .onChange(brightnessChanged);
-
-const sampling = advanced.addFolder('Sampling');
-sampling
-  .add(settings, 'sampling', {
-    'both (MIS)': 'mis',
-    'aim at lights': 'light',
-    'random bounces': 'bsdf',
-  })
-  .name('method')
-  .onChange(changed);
-sampling
-  .add(settings, 'photons')
-  .name('photons for caustics')
-  .onChange(changed);
-sampling
-  .add(settings, 'clamp', 0, 100, 1)
-  .name('indirect clamp (0: none)')
-  .onChange(changed);
-sampling
-  .add(settings, 'scale', 0.25, 2, 0.25)
-  .name('pixel scale')
-  .onChange(() => {
-    saveSettings();
-    renderer.resize();
-  });
-sampling
-  .add(settings, 'noise', 0, 0.1, 0.005)
-  .name('noise target (0: none)')
-  .onChange(keepGoing);
-sampling
-  .add(settings, 'spp', 16, 16384, 16)
-  .name('max spp')
-  .onChange(keepGoing);
-sampling
-  .add(view, 'showTiles')
-  .name('show refining tiles (n)')
-  .onChange(renderer.redraw)
-  .listen();
+  .add(
+    {
+      resetSettings: () => {
+        useDefaults();
+        refreshEnvironment();
+        // Pixel scale may have changed
+        renderer.resize();
+      },
+    },
+    'resetSettings',
+  )
+  .name('Reset photography & lighting');

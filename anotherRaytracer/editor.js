@@ -14,7 +14,10 @@ import {
   SPHERE,
   TEAPOT,
   DIAMOND,
-  SPONGE,
+  fractalTypes,
+  fractal,
+  isSolid,
+  opaqueOnly,
   MANDELBULB,
   BOX,
   CYLINDER,
@@ -26,9 +29,7 @@ import {
   hitObject,
   isBounded,
   isFractal,
-  mandelbulb,
   sphere,
-  sponge,
   teapot,
 } from './shapes.js';
 import * as world from './world.js';
@@ -67,6 +68,7 @@ const materialName = (/** @type {number} */ material) =>
 
 /** The selected object's settings, as the panel shows them */
 const edit = {
+  fractal: '',
   material: 'paint',
   finish: 'plain',
   textureScale: 1,
@@ -98,12 +100,11 @@ const describe = (/** @type {Shape} */ o) => {
       : o.material === GLASS && o.roughness > 0
         ? 'frosted '
         : '';
-  if (o.shape >= BOX)
+  if (isSolid(o))
     return [coat + material, Object.keys(solids)[o.shape - BOX]].join(' ');
   if (o.shape === SPHERE) return `${coat}${material} ball`;
   if (o.shape === TEAPOT) return `${coat}${material} teapot`;
-  if (o.shape === SPONGE) return `${coat}${material} sponge`;
-  if (o.shape === MANDELBULB) return `${coat}${material} Mandelbulb`;
+  if (isFractal(o)) return material + ' fractal';
   if (o.shape === DIAMOND) {
     return o.material === GLASS
       ? `${coat}diamond`
@@ -123,9 +124,14 @@ let undoControl;
 
 /** Adds the Objects folder to the panel */
 export const addObjectsFolder = (/** @type {GUI} */ gui) => {
-  folder = gui.addFolder('Objects');
+  folder = gui.addFolder('Objects').close();
   const onChange = () => applyEdit();
   editControls = {
+    fractal: folder.add(
+      edit,
+      'fractal',
+      fractalTypes.map((t) => t.name),
+    ),
     material: folder.add(edit, 'material', Object.keys(materials)),
     finish: folder.add(
       edit,
@@ -156,39 +162,51 @@ export const addObjectsFolder = (/** @type {GUI} */ gui) => {
   editControls.deselect = folder
     .add({deselect: () => select(-1)}, 'deselect')
     .name('deselect (esc, or click it again)');
-  folder.add({addBall}, 'addBall').name('add a ball');
-  folder.add({addTeapot}, 'addTeapot').name('add a teapot');
+  /** @type {Record<string, () => void>} */
+  const shapes = {ball: addBall, teapot: addTeapot};
   for (const [name, kind] of Object.entries(solids)) {
-    folder
-      .add(
-        {
-          add: () => {
-            const r = camera.distance / 20;
-            const half =
-              kind === BOX
-                ? [0.95, 0.75, 0.85]
-                : kind === TORUS
-                  ? [1.2, 0.26]
-                  : kind === CAPSULE
-                    ? [0.56, 1.32]
-                    : [0.85, 1];
-            const o = solid(
-              kind,
-              floorSpot(r),
-              half.map((v) => v * r),
-              r * 0.12,
-              randomPaint(),
-              DIFFUSE,
-            );
-            o.center[1] += bottomOf(o) * o.radius;
-            addOne([o]);
-          },
-        },
-        'add',
-      )
-      .name('add a ' + name);
+    shapes[name] = () => {
+      const r = camera.distance / 20;
+      const half =
+        kind === BOX
+          ? [0.95, 0.75, 0.85]
+          : kind === TORUS
+            ? [1.2, 0.26]
+            : kind === CAPSULE
+              ? [0.56, 1.32]
+              : [0.85, 1];
+      const o = solid(
+        kind,
+        floorSpot(r),
+        half.map((v) => v * r),
+        r * 0.12,
+        randomPaint(),
+        DIFFUSE,
+      );
+      o.center[1] += bottomOf(o) * o.radius;
+      addOne([o]);
+    };
   }
-  folder.add({addFractal}, 'addFractal').name('add a fractal');
+  for (const type of fractalTypes) {
+    shapes[type.name] = () => {
+      // Repeated additions should not grow with the median object size.
+      const radius = +Math.min(
+        typicalRadius(),
+        camera.distance / 11,
+      ).toPrecision(2);
+      addOne([fractal(type, radius, floorSpot(radius, true), 20)]);
+    };
+  }
+  const choice = {shape: 'Choose…'};
+  const add = folder
+    .add(choice, 'shape', [choice.shape, ...Object.keys(shapes)])
+    .name('add object')
+    .onChange(() => {
+      const create = shapes[choice.shape];
+      choice.shape = 'Choose…';
+      add.updateDisplay();
+      create?.();
+    });
   undoControl = folder.add({undo: undoEdits}, 'undo').name('undo all edits');
 };
 
@@ -200,9 +218,7 @@ let sizeRangeFor = -1;
 /** Shows the selected object's settings in the panel, or a hint */
 export const showEdit = () => {
   const o = world.objects[world.selected];
-  folder.title(
-    o ? `Objects: ${describe(o)}` : 'Objects (click one to edit it)',
-  );
+  folder.title(o ? `Objects: ${describe(o)}` : 'Objects');
   for (const c of Object.values(editControls)) c.show(!!o);
   undoControl.show(!!editsParam());
   if (!o) return;
@@ -245,29 +261,30 @@ export const showEdit = () => {
   }
   edit.turn = o.turn;
   edit.tilt = o.tilt;
-  edit.bevel =
-    o.shape >= BOX
-      ? +(
-          (100 * o.dimensions[3]) /
-          Math.min(...o.dimensions.slice(0, 3))
-        ).toFixed(3)
-      : 0;
-  editControls.tilt.show(o.shape >= BOX);
+  edit.bevel = isSolid(o)
+    ? +(
+        (100 * o.dimensions[3]) /
+        Math.min(...o.dimensions.slice(0, 3))
+      ).toFixed(3)
+    : 0;
+  editControls.tilt.show(isSolid(o));
   editControls.bevel.show(o.shape === BOX || o.shape === CYLINDER);
   edit.level = o.level;
   editControls.size.show(o.shape !== PLATE);
   editControls.turn.show(isBounded(o));
-  // Sponges past 6 levels have holes too small to see, and Mandelbulbs
-  // below power 3 outgrow their ball
-  editControls.level.show(isFractal(o));
-  if (o.shape === SPONGE) editControls.level.name('levels').min(0).max(6);
-  if (o.shape === MANDELBULB) editControls.level.name('power').min(3).max(12);
-  // Teapots, diamonds and fractals can't be lights, and Mandelbulbs can't
-  // be glass
+  const type = fractalTypes.find((t) => t.shape === o.shape);
+  editControls.fractal.show(!!type);
+  editControls.level.show(!!type);
+  if (type) {
+    edit.fractal = type.name;
+    editControls.level
+      .name(o.shape === MANDELBULB ? 'power' : 'levels')
+      .min(type.min)
+      .max(type.max);
+  }
   const options = editControls.material.$select.options;
   options[Object.keys(materials).indexOf('light')].disabled = isBounded(o);
-  options[Object.keys(materials).indexOf('glass')].disabled =
-    o.shape === MANDELBULB;
+  options[Object.keys(materials).indexOf('glass')].disabled = opaqueOnly(o);
   editControls.gloss.show(o.material === DIFFUSE);
   editControls.roughness.show(
     o.material === MIRROR ||
@@ -287,6 +304,21 @@ export const showEdit = () => {
 const applyEdit = () => {
   const o = world.objects[world.selected];
   if (!o) return;
+  if (isFractal(o)) {
+    const type = fractalTypes.find((t) => t.name === edit.fractal);
+    const before = bottomOf(o);
+    if (type && type.shape !== o.shape) {
+      o.shape = type.shape;
+      // Preserve the composition across different bounding spheres.
+      edit.level = o.level = type.level;
+      edit.size = o.radius = (o.radius * before) / bottomOf(o);
+      sizeRangeFor = -1;
+      if (opaqueOnly(o) && edit.material === 'glass') edit.material = 'metal';
+    } else {
+      o.level = edit.level;
+      o.center[1] += (bottomOf(o) - before) * o.radius;
+    }
+  }
   const finish = finishId[edit.finish] ?? 0;
   if (finish !== o.finish && finish !== 0) {
     const preset = finishes[finish];
@@ -337,7 +369,7 @@ const applyEdit = () => {
     o.center[1] += (edit.size - o.radius) * bottomOf(o);
     o.radius = edit.size;
   }
-  if (o.shape >= BOX) {
+  if (isSolid(o)) {
     const before = bottomOf(o);
     o.tilt = edit.tilt;
     if (o.shape <= CYLINDER)
@@ -346,7 +378,7 @@ const applyEdit = () => {
     o.center[1] += (bottomOf(o) - before) * o.radius;
   }
   if (isBounded(o)) o.turn = edit.turn;
-  if (isFractal(o)) o.level = edit.level;
+
   objectsEdited();
   showEdit();
 };
@@ -360,6 +392,7 @@ export const objectsEdited = () => {
 /** Selects world.objects[index], or nothing with -1 */
 export const select = (/** @type {number} */ index) => {
   world.setSelected(index);
+  folder.open(index >= 0);
   sizeRangeFor = -1;
   showEdit();
   redraw();
@@ -384,12 +417,12 @@ const undoEdits = () => {
  * teapots, or the roomiest place it found, or the point the camera orbits
  * if it found no floor
  */
-const floorSpot = (/** @type {number} */ radius) => {
+const floorSpot = (/** @type {number} */ radius, wide = false) => {
   let best = {spot: [...camera.target], room: -Infinity};
-  for (let tries = 0; tries < 30 && best.room < 0; tries++) {
+  for (let tries = 0; tries < (wide ? 80 : 30) && best.room < 0; tries++) {
     const {position, d} = pointerRay(
-      canvas.clientWidth * (0.3 + 0.4 * Math.random()),
-      canvas.clientHeight * (0.45 + 0.4 * Math.random()),
+      canvas.clientWidth * (0.5 + (wide ? 0.8 : 0.4) * (Math.random() - 0.5)),
+      canvas.clientHeight * (0.45 + (wide ? 0.49 : 0.4) * Math.random()),
     );
     const {index, t} = hitObject(world.gpuObjects, position, d);
     const hit = world.gpuObjects[index];
@@ -492,26 +525,6 @@ const addTeapot = () => {
   ]);
 };
 
-/**
- * Stands a random Menger sponge on the floor, or floats a Mandelbulb over
- * it, near the middle of the view, and selects it. It's sized like the
- * balls and teapots already there, if any.
- */
-const addFractal = () => {
-  const radius = +(1.3 * typicalRadius()).toPrecision(2);
-  const spot = floorSpot(radius);
-  const turn = Math.round(Math.random() * 90 - 45);
-  const center = [spot[0], spot[1] + radius, spot[2]];
-  addOne([
-    sponge(radius, spot, turn, 3, randomPaint(), DIFFUSE),
-    sponge(radius, spot, turn, 4, [0.95, 0.95, 0.95], DIFFUSE, 1, 0.05),
-    sponge(radius, spot, turn, 3, [0.95, 0.75, 0.4], MIRROR, 0, 0.1), // gold
-    sponge(radius, spot, turn, 3, [0.97, 0.97, 0.97], GLASS),
-    mandelbulb(radius, center, turn, 8, randomPaint(), DIFFUSE),
-    mandelbulb(radius, center, turn, 8, [0.95, 0.64, 0.54], MIRROR, 0, 0.2), // copper
-  ]);
-};
-
 /** The fields edits keep, for each object that changed */
 const editFields = /** @type {const} */ ([
   'shape',
@@ -587,7 +600,12 @@ export const loadEdits = () => {
       const o = e === 0 ? null : {...base, ...e};
       // Teapots, diamonds and fractals can't be lights, nor Mandelbulbs glass
       if (o && isBounded(o) && o.material === LIGHT) o.material = DIFFUSE;
-      if (o?.shape === MANDELBULB && o.material === GLASS) o.material = DIFFUSE;
+      if (o && opaqueOnly(o) && o.material === GLASS) o.material = DIFFUSE;
+      const type = fractalTypes.find((t) => t.shape === o?.shape);
+      if (o && type)
+        o.level = Number.isFinite(o.level)
+          ? Math.round(Math.min(type.max, Math.max(type.min, o.level)))
+          : type.level;
       objects[i] = o;
     }
     world.setObjects(objects);

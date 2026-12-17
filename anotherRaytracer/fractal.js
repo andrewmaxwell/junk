@@ -1,7 +1,7 @@
-// Fractals: Menger sponges and Mandelbulbs. They have no surface to solve
+// Fractals. They have no surface to solve
 // for, only a distance estimate: how far a point is from the fractal, at
 // most. A ray steps forward by that much until it's nearly touching
-// (sphere tracing). The shader traces them as `intersectFractal` in
+// (sphere tracing). The shader traces them as `intersectDistance` in
 // shaders/fractals.js; this is the same, for picking.
 
 import {dot} from './vec.js';
@@ -55,7 +55,8 @@ export const bulbDistance = (p, power) => {
   let dr = 1;
   let r = Math.hypot(...z);
   for (let i = 0; i < BULB_ITERATIONS && r <= 2; i++) {
-    const theta = Math.acos(Math.max(-1, Math.min(1, z[1] / r))) * power;
+    const theta =
+      Math.acos(Math.max(-1, Math.min(1, z[1] / Math.max(r, 1e-12)))) * power;
     const phi = Math.atan2(z[2], z[0]) * power;
     dr = r ** (power - 1) * power * dr + 1;
     const zr = r ** power;
@@ -66,17 +67,16 @@ export const bulbDistance = (p, power) => {
     ];
     r = Math.hypot(...z);
   }
-  return (0.5 * Math.log(r) * r) / dr;
+  return (0.5 * Math.log(Math.max(r, 1e-12)) * r) / dr;
 };
 
 /**
  * Where a ray first hits a fractal, or Infinity: from o in direction d in
  * its own space, where it fits in a unit ball, and d is 1 / its radius
- * long, so distances along the ray are the world's. `mandelbulb` picks
- * which, and `level` is a sponge's levels or a Mandelbulb's power.
- * @type {(o: number[], d: number[], mandelbulb: boolean, level: number, distance?: (p:number[])=>number) => number}
+ * long, so distances along the ray are the world's.
+ * @type {(o: number[], d: number[], distance: (p:number[])=>number, tolerance:number) => number}
  */
-export const hitFractal = (o, d, mandelbulb, level, distance) => {
+export const hitFractal = (o, d, distance, tolerance) => {
   const a = dot(d, d);
   const b = dot(o, d);
   const det = b * b - a * (dot(o, o) - 1);
@@ -86,20 +86,84 @@ export const hitFractal = (o, d, mandelbulb, level, distance) => {
   let t = Math.max(0, (-b - Math.sqrt(det)) / a);
   for (let i = 0; i < 300 && t < leave; i++) {
     const p = o.map((x, k) => x + d[k] * t);
-    const dist =
-      (distance
-        ? Math.abs(distance(p))
-        : mandelbulb
-          ? bulbDistance(
-              p.map((x) => x * BULB_REACH),
-              level,
-            ) / BULB_REACH
-          : spongeDistance(
-              p.map((x) => x / SPONGE_HALF),
-              level,
-            ) * SPONGE_HALF) * scale;
-    if (dist < 1e-4 * scale) return t;
+    const dist = distance(p) * scale;
+    if (dist < tolerance) return t;
     t += dist;
   }
   return Infinity;
 };
+
+// Stable shape IDs are part of shared URLs and GPU records.
+export const TETRA = 10,
+  OCTA = 11,
+  FLAKE = 12,
+  JULIA = 13;
+
+/** Fold into the nearest child, then measure the final solid in its own units.
+ * @type {(kind:number, p:number[], levels:number)=>number} */
+export function foldedDistance(kind, p, levels) {
+  let [x, y, z] = p;
+  if (kind === JULIA) {
+    // Real component x, imaginary components y,z,w. Slice at w=0.
+    let w = 0,
+      derivative = 1;
+    x *= 1.65;
+    y *= 1.65;
+    z *= 1.65;
+    for (let i = 0; i <= levels; i++) {
+      const r = Math.hypot(x, y, z, w);
+      if (r > 4 || i === levels)
+        return (
+          (0.5 * r * Math.log(Math.max(r, 1e-8))) /
+          (1.65 * Math.max(derivative, 1e-8))
+        );
+      derivative *= 2 * r;
+      [x, y, z, w] = [
+        x * x - y * y - z * z - w * w - 0.2,
+        2 * x * y + 0.7,
+        2 * x * z,
+        2 * x * w + 0.1,
+      ];
+    }
+    return 0;
+  }
+  let scale = 1,
+    nearest = Infinity;
+  for (let i = 0; i <= levels; i++) {
+    if (kind === TETRA) {
+      if (x + y < 0) [x, y] = [-y, -x];
+      if (x + z < 0) [x, z] = [-z, -x];
+      if (y + z < 0) [y, z] = [-z, -y];
+      if (i === levels)
+        return (
+          ((-Math.min(x + y + z, x - y - z, y - x - z, z - x - y) - 0.57) *
+            scale) /
+          Math.sqrt(3)
+        );
+      x = 2 * x - 0.57;
+      y = 2 * y - 0.57;
+      z = 2 * z - 0.57;
+      scale *= 0.5;
+    } else {
+      x = Math.abs(x);
+      y = Math.abs(y);
+      z = Math.abs(z);
+      if (x < y) [x, y] = [y, x];
+      if (x < z) [x, z] = [z, x];
+      if (kind === OCTA) {
+        if (i === levels) return ((x + y + z - 0.99) * scale) / Math.sqrt(3);
+        x = 2 * x - 0.99;
+        y *= 2;
+        z *= 2;
+        scale *= 0.5;
+      } else {
+        nearest = Math.min(nearest, (Math.hypot(x, y, z) - 0.33) * scale);
+        x = 3 * x - 1.32;
+        y *= 3;
+        z *= 3;
+        scale /= 3;
+      }
+    }
+  }
+  return nearest;
+}
