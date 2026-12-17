@@ -24,15 +24,29 @@ const BULB_ITERATIONS = 8;
 const FRACTAL_HIT = 2.5e-4;
 
 /**
- * Mandelbulbs are hit this close, as a fraction of their radius: their
- * distance estimate creeps up on the surface, so finer takes many more
- * steps. They're never glass, so rays don't need to start on the right side
- * of it, only leave it.
+ * Mandelbulbs are hit within half a pixel, as the camera sees the point,
+ * but no farther than BULB_HIT and no closer than BULB_FINEST, as fractions
+ * of their radius. Finer than a pixel wouldn't show, and their distance
+ * estimate creeps up on the surface, so finer takes many more steps. Below
+ * BULB_FINEST, 32-bit floats blur the distance's differences, and so the
+ * normals. They're never glass, so rays don't need to start on the right
+ * side of it, only leave it.
  */
 const BULB_HIT = 1e-3;
+const BULB_FINEST = 1e-5;
 
 /** Steps before a ray gives up: one that only grazes it */
 const FRACTAL_STEPS = 300;
+const BULB_STEPS = 1000;
+
+/**
+ * How close a ray must get to a Mandelbulb of radius r, dist from the
+ * camera along its path: half a pixel there
+ */
+fn bulbHit(dist: f32, r: f32) -> f32 {
+  let pixel = length(params.camUp) / f32(params.height);
+  return clamp(0.5 * dist * pixel, BULB_FINEST * r, BULB_HIT * r);
+}
 
 
 /**
@@ -177,11 +191,16 @@ fn intersectDistance(o: vec3f, d: vec3f, s: Shape, tMax: f32) -> f32 {
   // off, so 32-bit floats keep their precision near the surface
   let start = own[0] + u * enter;
   let side = select(1., -1., enter == 0. && boundedDistance(start, s) < 0.);
-  let close = select(FRACTAL_HIT, BULB_HIT * r, i32(s.normalShape.w) == MANDELBULB);
-  let tolerance = select(close, max(FRACTAL_HIT, 0.0002*r), i32(s.normalShape.w)==JULIA);
+  let bulb = i32(s.normalShape.w) == MANDELBULB;
+  // How far the ray's path has come from the camera: from a bounce, about
+  // as far as the camera sees o, plus this ray's way
+  let behind = length(o - params.camPos);
+  let steps = select(FRACTAL_STEPS, BULB_STEPS, bulb);
+  var tolerance = select(FRACTAL_HIT, max(FRACTAL_HIT, 0.0002*r), i32(s.normalShape.w)==JULIA);
   var t = 0.;
   var last = 1e30;
-  for (var i = 0; i < FRACTAL_STEPS && enter + t < leave; i++) {
+  for (var i = 0; i < steps && enter + t < leave; i++) {
+    if (bulb) { tolerance = bulbHit(behind + (enter + t) * r, r); }
     let dist = side * boundedDistance(start + u * t, s) * r;
     if (dist < tolerance && dist <= last && i > 0) { return (enter + t) * r; }
     last = dist;
@@ -199,7 +218,9 @@ fn intersectDistance(o: vec3f, d: vec3f, s: Shape, tMax: f32) -> f32 {
  */
 fn distanceNormal(s: Shape, p: vec3f) -> vec3f {
   let q = ownSpace(p, vec3f(0.), s)[0];
-  let base = select(0.5 * FRACTAL_HIT / s.centerRadius.w, 0.5 * BULB_HIT, i32(s.normalShape.w) == MANDELBULB);
+  let r = s.centerRadius.w;
+  let bulb = 0.5 * bulbHit(length(p - params.camPos), r) / r;
+  let base = select(0.5 * FRACTAL_HIT / r, bulb, i32(s.normalShape.w) == MANDELBULB);
   let h = select(base,max(base,0.0001),i32(s.normalShape.w)==JULIA);
   var corners = array(vec3f(1., -1., -1.), vec3f(-1., -1., 1.), vec3f(-1., 1., -1.), vec3f(1., 1., 1.));
   var n = vec3f(0.);
