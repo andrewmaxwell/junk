@@ -1,3 +1,6 @@
+import {cinemaView} from './cinema.js';
+import {inspectBand} from './multiresolution.js';
+
 import {
   ensureMic,
   beginTake,
@@ -20,12 +23,16 @@ import {
   setBusyHandler,
   readAccum,
   snapshot,
+  filamentDetail,
   F_MIN,
 } from './render.js';
 import {fullView, isFullView, zoomFactor, attachGestures} from './zoom.js';
 import {measure} from './probe.js';
 import {drawAxes} from './axes.js';
 import {createLive} from './live.js';
+
+import {spectrum, describe, WINDOW, SIZE} from './spectrum.js';
+import {render as synthesize, SAMPLE_RATE} from './signals/signals.js';
 
 const MIN_SAMPLES = 4096; // ~85 ms; shorter than this there is nothing to transform
 
@@ -91,8 +98,11 @@ function freqLabel(f) {
 const canvas = document.getElementById('view');
 const status = document.getElementById('status');
 const hint = document.getElementById('hint');
-const recBtn = document.getElementById('rec-btn');
-const openBtn = document.getElementById('open-btn');
+const sounds = document.getElementById('sounds');
+const stopRec = document.getElementById('stop-recording');
+const personal = document.querySelector('option[value="personal"]');
+let personalAudio = null,
+  loadVersion = 0;
 const playBtn = document.getElementById('play-btn');
 const saveBtn = document.getElementById('save-btn');
 const fileInput = document.getElementById('file');
@@ -111,6 +121,54 @@ const closeBtn = document.getElementById('close');
 const pinEl = document.getElementById('pin');
 const playheadEl = document.getElementById('playhead');
 
+const cinema = cinemaView(requestFrame);
+const modes = [...document.querySelectorAll('#modes button')];
+const guides = document.getElementById('guides');
+const models = document.getElementById('models');
+let mode = 0;
+let ready = false;
+
+function selectMode(index) {
+  if (recording() || saving) return;
+  hideInspect();
+  mode = index;
+  if (!mode) cinema.hide();
+  if (rec) track(updateAnalysis().then(requestFrame));
+  modes.forEach((btn, i) => btn.setAttribute('aria-pressed', i === mode));
+  saveBtn.title = mode
+    ? 'Save Cinema as SDR PNG (S)'
+    : 'Save a large image (S)';
+  paint();
+  syncButtons();
+}
+modes.forEach(
+  (btn, i) =>
+    (btn.onclick = () => {
+      btn.blur();
+      selectMode(i);
+    }),
+);
+function chooseSound(id, at) {
+  if (recording() || saving) return;
+  if (id === 'upload') return fileInput.click();
+  if (id === 'record') return startRecording(at);
+  if (id === 'music') return loadUrl(DEFAULT_CLIP);
+  loadVersion++;
+  if (id === 'personal') return show(personalAudio);
+  return show({
+    samples: synthesize(id),
+    sampleRate: SAMPLE_RATE,
+    name: id + '.wav',
+    models: id === 'timbre',
+    preset: id,
+  });
+}
+sounds.onchange = (e) => {
+  const id = sounds.value;
+  sounds.value = rec?.preset ?? (rec ? 'personal' : '');
+  sounds.blur();
+  if (id) chooseSound(id, e.timeStamp);
+};
 const accelerated = createRenderer(canvas);
 
 // The analysis runs on a pool of workers, so the page stays live while it is
@@ -172,11 +230,13 @@ function setStatus(text, recording) {
 // The buttons say what is possible right now: nothing to play or save until
 // there is a picture, and record and play each show a stop icon while running.
 function syncButtons() {
-  recBtn.classList.toggle('on', recording());
-  recBtn.title = recording() ? 'Stop recording (R)' : 'Record (R)';
+  sounds.hidden = recording();
+  sounds.disabled = saving;
+  stopRec.hidden = !recording();
   playBtn.classList.toggle('on', audio.isPlaying());
-  playBtn.disabled = !rec;
-  saveBtn.disabled = !rec || saving;
+  playBtn.disabled = !rec || recording();
+  saveBtn.disabled = !rec || saving || recording() || !!(mode && !ready);
+  modes.forEach((btn) => (btn.disabled = recording() || saving));
   hint.classList.toggle('hide', !!rec || recording());
 }
 
@@ -215,6 +275,7 @@ function showZoom() {
 const inspectOpen = () => inspectEl.classList.contains('show');
 
 function hideInspect() {
+  guides.replaceChildren();
   inspectEl.classList.remove('show');
   pinEl.classList.remove('show');
 }
@@ -245,13 +306,21 @@ function showInspectAt(x, y, title, rows) {
   inspectEl.classList.add('show');
 
   const half = inspectEl.offsetWidth / 2 + 8;
-  const above = y - inspectEl.offsetHeight - 14 > 8;
-
-  inspectEl.style.left = `${clamp(x, half, window.innerWidth - half)}px`;
-  inspectEl.style.top = `${above ? y - 14 : y + 14}px`;
-  inspectEl.style.transform = above
-    ? 'translate(-50%, -100%)'
-    : 'translate(-50%, 0)';
+  const height = inspectEl.offsetHeight;
+  const above = y - height - 14;
+  const below = y + 14;
+  const side =
+    Math.max(x, innerWidth - x) > 2 * half + 40 ||
+    (above < 8 && below + height > innerHeight - 8);
+  const center = side ? x + (x < innerWidth / 2 ? 1 : -1) * (half + 36) : x;
+  inspectEl.style.left = clamp(center, half, innerWidth - half) + 'px';
+  inspectEl.style.top =
+    clamp(
+      side ? y - height / 2 : above >= 8 ? above : below,
+      8,
+      innerHeight - height - 8,
+    ) + 'px';
+  inspectEl.style.transform = 'translateX(-50%)';
 
   pinEl.style.left = `${x}px`;
   pinEl.style.top = `${y}px`;
@@ -270,6 +339,30 @@ closeBtn.addEventListener('pointerdown', (e) => {
 // A tap that never became a drag: report what is at that point of the picture
 // instead of doing nothing with it. Available at every zoom, full view
 // included — the numbers are as meaningful there as anywhere.
+function plotSlice(db, rate, f) {
+  const size = 2 * (db.length - 1);
+  const el = document.getElementById('slice'),
+    ctx = el.getContext('2d');
+  const x = (hz) =>
+    (el.width * Math.log(hz / limits.fMin)) / Math.log(rate / 2 / limits.fMin);
+  ctx.clearRect(0, 0, el.width, el.height);
+  ctx.strokeStyle = '#344153';
+  ctx.font = '20px system-ui';
+  ctx.fillStyle = '#a4b8ca';
+  for (const hz of [100, 1000, 10000]) {
+    ctx.fillText(hz < 1000 ? '100 Hz' : hz / 1000 + 'k', x(hz) - 14, 152);
+    ctx.fillRect(x(hz), 0, 1, 124);
+  }
+  ctx.beginPath();
+  for (let k = Math.ceil((limits.fMin * size) / rate); k < db.length; k++)
+    ctx.lineTo(x((k * rate) / size), clamp((-db[k] * 124) / 80, 0, 124));
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#58ded3';
+  ctx.stroke();
+  ctx.fillStyle = '#ffe6a1';
+  ctx.fillRect(x(f), 0, 2, 124);
+}
+
 function inspect(x, y) {
   if (!rec || live.visible()) return;
 
@@ -293,16 +386,27 @@ function inspect(x, y) {
       : `${(ms / 1000).toFixed(Math.max(dp, 2))} s`;
 
   const rows = [['time', timeLabel]];
-  const sample = sampleCell(u, v, f);
+  const local = mode || f < 60 ? inspectBand(rec, t, f) : null;
+  const size = local?.size ?? SIZE;
+  const dbs = local?.db ?? spectrum(rec.samples, t);
+  const {peaks, centroid} = describe(dbs, rec.sampleRate);
+  const sample = mode ? null : sampleCell(u, v, f);
 
-  if (!sample) {
+  if (mode || local) {
+    const k = Math.round((f * size) / rec.sampleRate);
+    rows.push([
+      'bin at ' + ((k * rec.sampleRate) / size).toFixed(1) + ' Hz',
+      dbs[k] < -120 ? 'below −120 dBFS' : dbs[k].toFixed(1) + ' dBFS',
+    ]);
+  }
+  if (!mode && !sample) {
     // Empty is not the same as quiet — nothing landed on this pixel at all,
     // which is a real answer and worth giving rather than a fabricated floor.
-    rows.push(['signal', 'nothing here', true]);
-  } else {
+    rows.push(['pixel', 'no cells here', true]);
+  } else if (sample) {
     const db = Math.round(sample.aboveBg);
 
-    rows.push(['level', `${db >= 0 ? '+' : ''}${db} dB`]);
+    rows.push(['display vs. background', `${db >= 0 ? '+' : ''}${db} dB`]);
     rows.push(['coherence', `${Math.round(sample.conf * 100)}%`]);
 
     // The sweep drive is a coherence-weighted average over everything that
@@ -324,6 +428,42 @@ function inspect(x, y) {
     }
   }
 
+  rows.push([
+    'Hann window',
+    ((1000 * (local?.n ?? WINDOW)) / rec.sampleRate).toFixed(1) +
+      (local && mode
+        ? ' ms · ' + Math.round(local.share * 100) + '% blend weight'
+        : ' ms · full band'),
+  ]);
+  if (centroid !== null)
+    rows.push(['power centroid', Math.round(centroid) + ' Hz']);
+  peaks.forEach(({hz, db}, i) =>
+    rows.push([
+      i ? '' : 'strongest peaks',
+      hz.toFixed(1) + ' Hz  ·  ' + db.toFixed(1) + ' dBFS',
+    ]),
+  );
+  // A ruler, deliberately independent of pitch detection. Unvoiced or
+  // polyphonic audio need not have a single fundamental.
+  let lastLabel = Infinity;
+  for (let n = 2; n <= 16 && n * f < viewport.f1; n++) {
+    const mark = document.createElement('span');
+    const top = (100 * Math.log(viewport.f1 / (n * f))) / (l1 - l0);
+    mark.style.cssText =
+      'position:absolute;color:#ffdfa6;font:11px system-ui;border-top:1px solid #ffdfa694;width:44px;' +
+      'left:' +
+      clamp(x - 22, 0, innerWidth - 44) +
+      'px;top:' +
+      top +
+      '%';
+    const yPx = (top * innerHeight) / 100;
+    if (lastLabel - yPx > 15) {
+      mark.textContent = n + '×';
+      lastLabel = yPx;
+    }
+    guides.append(mark);
+  }
+  plotSlice(dbs, rec.sampleRate, f);
   showInspectAt(x, y, freqLabel(f), rows);
 }
 
@@ -376,6 +516,7 @@ function trackPlayhead() {
 }
 
 function togglePlay() {
+  if (recording()) return;
   if (audio.isPlaying()) {
     stopPlaying();
     return;
@@ -411,7 +552,7 @@ function togglePlay() {
   syncButtons();
 }
 
-// Recording is a button, not a gesture: press to start, press again to stop.
+// The menu or R starts a take. Stop or R ends it.
 // Both ends are timed from the press itself — `beginTake` and `endTake` reach
 // back by how long ago it happened, so neither the click of the button nor a
 // main thread busy with a commit moves where the take starts or stops.
@@ -423,6 +564,7 @@ async function startRecording(pressedAt) {
   stopPlaying();
   hideInspect();
 
+  loadVersion++;
   pressAt = pressedAt;
   opening = true;
   cancelled = false;
@@ -526,6 +668,14 @@ function show(result) {
   hideInspect();
 
   rec = result;
+  if (!rec.preset) {
+    personalAudio = rec;
+    personal.hidden = false;
+    personal.textContent = rec.name ?? 'My recording';
+  }
+  sounds.value = rec.preset ?? 'personal';
+  sounds.title = sounds.selectedOptions[0]?.textContent ?? 'Sound source';
+  ready = false;
 
   limits = {
     tMin: 0,
@@ -537,6 +687,8 @@ function show(result) {
   };
 
   viewport = fullView(limits);
+  if (mode) paint();
+  else models.hidden = true;
 
   // The readout describes the view before there is anything in it, and the
   // spinner beside it says the picture is on its way.
@@ -546,7 +698,7 @@ function show(result) {
   // The live preview, if a take just ended, comes down once the picture that
   // replaces it is on screen — or once it is clear none is coming.
   return track(
-    analyze(canvas, rec, viewport, true)
+    updateAnalysis()
       .then(() => {
         paint();
         showZoom();
@@ -563,7 +715,8 @@ function show(result) {
 // mono, and anything past the length a take can be is left out.
 const DECODE_RATE = 48000;
 
-async function loadAudio(data, name) {
+async function loadAudio(data, name, version, preset) {
+  if (version !== loadVersion) return;
   if (recording()) {
     setStatus('stop recording first', false);
     nagTimer = setTimeout(showZoom, 1600);
@@ -579,6 +732,7 @@ async function loadAudio(data, name) {
       data,
     );
   } catch (err) {
+    if (version !== loadVersion) return;
     setStatus(
       `could not read ${name}: ${err.message || 'unknown format'}`,
       false,
@@ -586,6 +740,7 @@ async function loadAudio(data, name) {
     return;
   }
 
+  if (version !== loadVersion) return;
   const total = decoded.length;
   const n = Math.min(total, Math.round(RING_SECONDS * decoded.sampleRate));
   const samples = new Float32Array(n);
@@ -605,7 +760,7 @@ async function loadAudio(data, name) {
 
   fadeEnds(samples, decoded.sampleRate);
 
-  const done = show({samples, sampleRate: decoded.sampleRate, name});
+  const done = show({samples, sampleRate: decoded.sampleRate, name, preset});
 
   if (n < total) {
     setStatus(
@@ -619,20 +774,25 @@ async function loadAudio(data, name) {
 }
 
 async function loadUrl(url) {
-  const res = await fetch(url);
-
-  if (!res.ok) {
-    setStatus(`could not fetch ${url}: ${res.status}`, false);
-    return;
+  const version = ++loadVersion;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await loadAudio(
+      await res.arrayBuffer(),
+      url.split('/').pop(),
+      version,
+      url === DEFAULT_CLIP ? 'music' : undefined,
+    );
+  } catch (err) {
+    if (version === loadVersion)
+      setStatus('Could not load audio · ' + err.message, false);
   }
-
-  return loadAudio(await res.arrayBuffer(), url.split('/').pop());
 }
-
 function loadFile(file) {
-  return file.arrayBuffer().then((buf) => loadAudio(buf, file.name));
+  const version = ++loadVersion;
+  return file.arrayBuffer().then((buf) => loadAudio(buf, file.name, version));
 }
-
 // The axes describe whatever is on screen: the live preview while there is
 // one, otherwise the picture.
 function paintAxes() {
@@ -650,11 +810,43 @@ function paintAxes() {
   }
 }
 
+// Cinema has its own worker. Defer Filaments calibration until needed,
+// always using the full recording even if Cinema was already zoomed.
+let cloudSource, pendingCloud;
+async function updateAnalysis() {
+  const source = rec,
+    target = viewport;
+  const zoom = zoomFactor(target, limits);
+  const current = () => source === rec && target === viewport;
+  if (mode) {
+    paint();
+    if (zoom <= 1.5 || cinema.hasDetail()) return cinema.idle();
+  }
+  if (cloudSource !== source) {
+    cloudSource = source;
+    pendingCloud = analyze(canvas, source, fullView(limits), true);
+    await pendingCloud;
+    if (!current() || isFullView(target, limits)) return;
+  } else if (pendingCloud) {
+    await pendingCloud;
+    if (!current()) return;
+  }
+  pendingCloud = analyze(canvas, source, target, false);
+  await pendingCloud;
+  if (mode && current() && zoom > 1.5) {
+    const mask = filamentDetail(canvas, target);
+    if (mask) cinema.refine(mask, Math.min(1, Math.log2(zoom / 1.5) / 2));
+    await cinema.idle();
+  }
+}
 function paint() {
   if (rec) {
-    draw(canvas, viewport);
+    models.hidden = !(rec.models && isFullView(viewport, limits));
+    if (mode) {
+      ready = cinema.draw(rec, viewport);
+      saveBtn.disabled = saving || recording() || !ready;
+    } else draw(canvas, viewport);
   }
-
   paintAxes();
 }
 
@@ -674,25 +866,32 @@ function requestFrame() {
 // being displayed, so this is genuinely the same picture at a higher
 // resolution, not an upscale of the screen.
 async function save() {
-  if (saving || !rec) return;
+  if (saving || recording() || !rec || (mode && !ready)) return;
   saving = true;
   syncButtons();
 
   try {
     // Exporting a cloud that is about to be replaced would write out the
     // coarser of the two pictures, and swapping mid-export would tear it.
-    if (analysing) {
+    if (!mode && analysing) {
       setStatus('saving… waiting for the analysis', false);
       await analysing;
     }
 
-    const image = await exportImage(canvas, rec, viewport, (done, total) =>
-      setStatus(`saving… ${Math.round((100 * done) / total)}%`, false),
-    );
+    const output = cinema.canvas;
+    const image = mode
+      ? {
+          blob: await new Promise((resolve) => output.toBlob(resolve)),
+          W: output.width,
+          H: output.height,
+        }
+      : await exportImage(canvas, rec, viewport, (done, total) =>
+          setStatus(`saving… ${Math.round((100 * done) / total)}%`, false),
+        );
 
     // No cloud to draw — the analysis failed — so a save would be a black
     // rectangle the size of a wall.
-    if (!image) {
+    if (!image?.blob) {
       setStatus('nothing to save — the analysis did not finish', false);
       nagTimer = setTimeout(showZoom, 2400);
       return;
@@ -726,6 +925,7 @@ attachGestures(canvas, {
   getLimits: () => limits,
   onGesture: () => {
     if (!rec) return;
+    hideInspect();
     requestFrame();
   },
   // The cloud in hand covers the whole recording until the zoom outruns the
@@ -734,7 +934,7 @@ attachGestures(canvas, {
     if (!rec || saving || live.visible()) return;
 
     track(
-      analyze(canvas, rec, viewport, false).then(() => {
+      updateAnalysis().then(() => {
         paint();
         showZoom();
       }),
@@ -788,21 +988,20 @@ window.addEventListener('pointercancel', () => {
 // also keeps the button from holding focus, where Space would press it again.
 let recDownAt = 0;
 
-recBtn.addEventListener('pointerdown', (e) => {
+stopRec.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   recDownAt = e.timeStamp;
 });
 
-recBtn.addEventListener('click', (e) =>
+stopRec.addEventListener('click', (e) =>
   toggleRecording(e.detail ? recDownAt : e.timeStamp),
 );
 
-for (const btn of [openBtn, playBtn, saveBtn]) {
+for (const btn of [playBtn, saveBtn]) {
   btn.addEventListener('pointerdown', (e) => e.preventDefault());
 }
 
-openBtn.addEventListener('click', () => fileInput.click());
-playBtn.addEventListener('click', togglePlay);
+playBtn.addEventListener('click', () => togglePlay());
 saveBtn.addEventListener('click', save);
 
 fileInput.addEventListener('change', () => {
@@ -833,6 +1032,7 @@ window.addEventListener('drop', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (e.target === sounds) return;
   // A focused button already answers Space and Enter itself.
   if (
     e.target instanceof HTMLButtonElement &&
@@ -858,7 +1058,7 @@ window.addEventListener('keydown', (e) => {
 
     viewport = fullView(limits);
     requestFrame();
-    track(analyze(canvas, rec, viewport, false).then(requestFrame));
+    track(updateAnalysis().then(requestFrame));
     return;
   }
 
@@ -866,9 +1066,11 @@ window.addEventListener('keydown', (e) => {
   // behind a Save Page dialog, or start playback behind a Print one.
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
 
-  if (e.code === 'KeyR') {
+  if (e.code === 'Digit1') selectMode(0);
+  else if (e.code === 'Digit2' || e.code === 'Digit5') selectMode(1);
+  else if (e.code === 'KeyR') {
     toggleRecording(e.timeStamp);
-  } else if (e.code === 'KeyO') {
+  } else if (e.code === 'KeyO' && !recording()) {
     fileInput.click();
   } else if (e.code === 'KeyS') {
     save();
@@ -890,6 +1092,7 @@ window.addEventListener('resize', () => {
       return;
     }
 
+    hideInspect();
     if (!rec) {
       if (accelerated) {
         clear(canvas);
@@ -901,7 +1104,7 @@ window.addEventListener('resize', () => {
     }
 
     track(
-      analyze(canvas, rec, viewport, true).then(() => {
+      updateAnalysis().then(() => {
         paint();
         showZoom();
       }),
@@ -931,7 +1134,7 @@ function setView(v) {
   viewport = v;
   requestFrame();
   track(
-    analyze(canvas, rec, viewport, false).then(() => {
+    updateAnalysis().then(() => {
       paint();
       showZoom();
     }),
@@ -977,10 +1180,19 @@ window.soundViz = {
 // a test signal, usually, so a browser driver needs no microphone — and
 // `?nofile` opens on nothing at all.
 const params = new URLSearchParams(location.search);
+if (params.get('view') === 'cinema') selectMode(1);
+const DEFAULT_CLIP = 'grumpynora-dangerous-elephant-gun-10-sec-edit-652341.mp3';
 const startFile = params.has('nofile')
   ? null
-  : (params.get('file') ?? 'signals/demo.wav');
+  : (params.get('file') ?? DEFAULT_CLIP);
 
 if (startFile && accelerated) {
-  loadUrl(startFile);
+  if (
+    [...sounds.options].some(
+      (opt) =>
+        opt.parentElement.tagName === 'OPTGROUP' && opt.value === startFile,
+    )
+  )
+    chooseSound(startFile);
+  else loadUrl(startFile);
 }

@@ -183,7 +183,11 @@ function offAxis(row, i, ddt, ddf) {
 
 export function buildRidge({samples, sampleRate, winLen, fMin, fMax}) {
   const fftSize = winLen; // unpadded: the map is indexed by the bins every pass shares
-  const bins = fftSize / 2;
+  // A bass-only window needs just its own band and a few shoulder bins.
+  const bins = Math.min(
+    fftSize / 2,
+    Math.ceil((fMax * fftSize) / sampleRate) + 5,
+  );
   const frames = Math.floor(samples.length / REACH) + 1;
 
   const align = -(winLen >> 1);
@@ -524,7 +528,23 @@ function blurAxis(a, lines, inner, step, jump, radius) {
 // The accumulators are blurred, not the shares. Blurring first and dividing
 // afterwards keeps the sum at exactly one, which blurring three ratios
 // separately would not.
-export function blendScales(parts, frames, priors) {
+export function blendScales(parts, frames, priors, bands, rate) {
+  // A short window can lock onto the mirrored lobe of a bass tone,
+  // drawing twice-per-cycle streaks. Ease into each window only once it
+  // spans enough cycles. Taper before normalization to preserve the sum.
+  const weights = priors.map((prior, s) =>
+    Float32Array.from({length: SHARE_ROWS}, (_, r) => {
+      if (!bands) return prior;
+      const {winLen, fMax} = bands[s];
+      const hz = (r / rowScaleFor(rate)) ** 2;
+      const u =
+        fMax < rate / 2
+          ? (fMax - hz) / (fMax * 0.4)
+          : ((hz * winLen) / rate - 3.5) / 3;
+      const x = Math.min(1, Math.max(0, u));
+      return prior * x * x * (3 - 2 * x);
+    }),
+  );
   const n = frames * SHARE_ROWS;
   const S = parts.length;
 
@@ -555,7 +575,8 @@ export function blendScales(parts, frames, priors) {
       sum += p;
       w[s] =
         p > 0
-          ? priors[s] * (parts[s].sumPG[i] / p + FIT_FLOOR) ** FIT_GAMMA
+          ? weights[s][i % SHARE_ROWS] *
+            (parts[s].sumPG[i] / p + FIT_FLOOR) ** FIT_GAMMA
           : 0;
       total += w[s];
     }
@@ -566,8 +587,15 @@ export function blendScales(parts, frames, priors) {
       continue;
     }
 
+    // Round cumulative boundaries. Independent rounding can distribute
+    // 254 or 256 units, e.g. a 1:2:1 split gives 64 + 128 + 64.
+    let cumulative = 0,
+      previous = 0;
     for (let s = 0; s < S; s++) {
-      share[s][i] = Math.round((255 * w[s]) / total);
+      cumulative += w[s];
+      const boundary = Math.round((255 * cumulative) / total);
+      share[s][i] = boundary - previous;
+      previous = boundary;
     }
   }
 

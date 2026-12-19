@@ -87,7 +87,123 @@ const chirpF = (tau) => CHIRP_F0 * Math.exp((CHIRP_K * tau) / CHIRP_LEN);
 
 const DEMO_CLICKS = [1.9, 3.9];
 
+// Three deliberately simple additive models, A4 in each 1.5 s slot.
+// Generate the comparison in memory so a change never leaves a stale WAV.
+function partialsA(t) {
+  const slot = Math.floor(t / 1.5);
+  const u = t - 1.5 * slot;
+  if (u < 0.08 || u >= 1.42) return [];
+  const vibrato = [4.5, 0, 6][slot] * Math.sin(TAU * [5.8, 0, 4.8][slot] * u);
+  return Array.from({length: [24, 16, 12][slot]}, (_, i) => {
+    const k = i + 1;
+    return slot === 1
+      ? 440 * k * Math.sqrt(1 + 0.00032 * (k * k - 1))
+      : (440 + vibrato) * k;
+  });
+}
+
+const components = [24, 16, 12].map((length, slot) =>
+  Array.from({length}, (_, i) => {
+    const k = i + 1;
+    const f = 440 * k;
+    const gain = [
+      (1 + 0.48 * Math.sin(1.8 * k)) / k ** 0.88,
+      1 / k ** 0.85,
+      (0.4 +
+        2 * Math.exp(-(((f - 870) / 180) ** 2)) +
+        1.4 * Math.exp(-(((f - 2630) / 270) ** 2))) /
+        k ** 1.3,
+    ][slot];
+    return {
+      k,
+      gain,
+      frequency: slot === 1 ? f * Math.sqrt(1 + 0.00032 * (k * k - 1)) : f,
+    };
+  }),
+);
+
+function timbre(t) {
+  const slot = Math.floor(t / 1.5);
+  const u = t - 1.5 * slot;
+  const g = gate(u, 0.08, 1.42, [0.14, 0.004, 0.1][slot]);
+  if (!g) return 0;
+  const omega = TAU * [5.8, 1, 4.8][slot];
+  const phaseOffset = (-[4.5, 0, 6][slot] * Math.cos(omega * u)) / omega;
+  let sum = 0;
+  for (const {k, gain, frequency} of components[slot]) {
+    const decay = slot === 1 ? Math.exp(-(u - 0.08) * (1.9 + 0.7 * k)) : 1;
+    sum +=
+      gain *
+      decay *
+      Math.sin(TAU * (frequency * u + k * phaseOffset) + 0.73 * k * k);
+  }
+  return 0.195 * g * sum;
+}
+
+// Inharmonic bell modes, a falling drum pitch, and overlapping sweeps.
+// Integrate the instantaneous pitch so the phase follows the named curve.
+const bellModes = [1, 2.32, 4.25, 6.63, 9.38];
+const bells = [330, 494, 659];
+const kickHz = (t) => 38 + 150 * Math.exp(-36 * t);
+const laserHz = (t) => 180 + 5700 * Math.exp(-8 * t);
 export const SIGNALS = {
+  bells: {
+    seconds: 4,
+    wave: (t) =>
+      bells.reduce((sum, f, i) => {
+        const u = t - 0.15 - 0.57 * i;
+        if (u < 0) return sum;
+        return (
+          sum +
+          0.25 *
+            (1 - Math.exp(-500 * u)) *
+            bellModes.reduce(
+              (v, m, k) =>
+                v +
+                (Math.sin(TAU * f * m * u) * Math.exp(-(1.6 + k * 0.8) * u)) /
+                  (1 + k),
+              0,
+            )
+        );
+      }, 0),
+    partials: (t) =>
+      bells.flatMap((f, i) =>
+        t >= 0.15 + 0.57 * i ? bellModes.map((m) => m * f) : [],
+      ),
+  },
+  kick: {
+    seconds: 3,
+    wave: (t) => {
+      const u = (t % 1) - 0.1;
+      if (u < 0) return 0;
+      return (
+        0.85 *
+        Math.sin(TAU * (38 * u + (150 / 36) * (1 - Math.exp(-36 * u)))) *
+        Math.exp(-8 * u)
+      );
+    },
+    partials: (t) => (t % 1 >= 0.1 ? [kickHz((t % 1) - 0.1)] : []),
+  },
+  laser: {
+    seconds: 2.5,
+    wave: (t) =>
+      [0.12, 0.45, 0.73, 1.38].reduce((sum, start) => {
+        const u = t - start;
+        return u < 0
+          ? sum
+          : sum +
+              0.32 *
+                (1 - Math.exp(-250 * u)) *
+                Math.exp(-5 * u) *
+                Math.sin(TAU * (180 * u + (5700 / 8) * (1 - Math.exp(-8 * u))));
+      }, 0),
+    partials: (t) =>
+      [0.12, 0.45, 0.73, 1.38]
+        .filter((start) => t >= start)
+        .map((start) => laserHz(t - start)),
+  },
+
+  timbre: {seconds: 4.5, wave: timbre, partials: partialsA},
   demo: {
     seconds: 4,
     wave: (t) => {

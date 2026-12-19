@@ -2,7 +2,8 @@ import {REACH, SHARE_ROWS, rowScaleFor} from './ridge.js';
 import {createView} from './glview.js';
 import {bandCost} from './czt.js';
 
-export const F_MIN = 60;
+import {BASS_FLOOR as F_MIN} from './multiresolution.js';
+export {F_MIN};
 
 // Window duration is fixed in milliseconds and has nothing to do with the
 // viewport. It sets the character of the analysis — how finely harmonics are
@@ -63,18 +64,8 @@ const WIN_MAX = 4096;
 const SCALE_STEPS = [0.25, 1, 2];
 const SCALE_WEIGHTS = [1, 2, 1];
 
-// Below about this many cycles inside its window, a phase estimate is being
-// read out of noise — which is the reasoning that used to put a floor under
-// `F_MIN`, now applied per scale instead. A short window therefore does not bid
-// for the bottom of the picture at all: at 48 kHz the 5.3 ms window says
-// nothing below 281 Hz, the 21 ms one nothing below 70, and only the 43 ms one
-// reaches `F_MIN` itself — with room to spare, since it is honest down to about
-// 35 Hz. A window's fitness below its own floor is zero, so the arena hands the
-// whole of the low end to the windows that can actually measure it.
-//
-// That spare room means `F_MIN = 60` is no longer a limit, only where the log
-// axis starts. See the note in CLAUDE.md before lowering it: the cost is that
-// everything above gets compressed, which is Andrew's call and not a free win.
+// A phase estimate needs several cycles. Add a bass-only window below
+// 160 Hz so extending the axis never asks the short scales to guess.
 const MIN_CYCLES = 1.5;
 
 // How far zero padding may go. This is not a resolution limit — the window
@@ -567,7 +558,7 @@ function sharesAt(vp, sampleRate, count) {
 // spectrum and adds bins inside it rather than shifting the band. The margins
 // are wide enough that a small pan reuses the cloud in hand instead of
 // triggering a pass.
-function bandFor(vp, sampleRate, winLen, fMin, pad) {
+function bandFor(vp, sampleRate, winLen, fMin, fMax, pad) {
   const nyquist = (winLen * pad) / 2;
   const unpadded = sampleRate / winLen; // one unpadded bin, Hz
   const lobe = LOBE_BINS * unpadded;
@@ -576,7 +567,7 @@ function bandFor(vp, sampleRate, winLen, fMin, pad) {
   // below it however far down the viewport reaches.
   const reach = (vp.f1 / vp.f0) ** FREQ_MARGIN;
   const lo = Math.max(0, Math.max(vp.f0 / reach, fMin) - lobe);
-  const hi = Math.min(sampleRate / 2, vp.f1 * reach + lobe);
+  const hi = Math.min(sampleRate / 2, Math.min(fMax, vp.f1 * reach) + lobe);
 
   const k0 = Math.max(0, Math.floor(lo / unpadded));
   const k1 = Math.min(winLen / 2, Math.ceil(hi / unpadded));
@@ -617,7 +608,7 @@ function bandFor(vp, sampleRate, winLen, fMin, pad) {
 function grids(rec, vp, w, h, sc, cells, cost) {
   const {samples, sampleRate} = rec;
   const n = samples.length;
-  const {winLen, fMin} = sc;
+  const {winLen, fMin, fMax} = sc;
 
   const span = vp.t1 - vp.t0;
   const pxPerSample = w / span;
@@ -634,7 +625,7 @@ function grids(rec, vp, w, h, sc, cells, cost) {
 
   for (let pad = 1; winLen * pad <= MAX_FFT; pad *= 2) {
     const fftSize = winLen * pad;
-    const {bin0, bins} = bandFor(vp, sampleRate, winLen, fMin, pad);
+    const {bin0, bins} = bandFor(vp, sampleRate, winLen, fMin, fMax, pad);
 
     // What one frame of this grid costs: the cells it emits, which is memory,
     // plus its transforms, which is time. Padding buys frequency detail at no
@@ -891,7 +882,7 @@ function regionsFor(frames, hop) {
 // the right degradation — a 60 ms take has nothing an 85 ms window could
 // measure — and it means the scale count is never something the rest of the
 // file has to be told.
-function scalesFor(rec) {
+export function scalesFor(rec) {
   const {samples, sampleRate} = rec;
 
   const cap = Math.min(WIN_MAX, Math.max(WIN_MIN, pow2(samples.length / 4)));
@@ -917,6 +908,18 @@ function scalesFor(rec) {
     });
   });
 
+  // Use roughly 170 ms for 3.4 cycles at 20 Hz. Short clips are
+  // zero-extended by Spectra, just like the edges of longer recordings.
+  const bass = Math.max(4096, pow2(sampleRate * 0.17));
+  if (!out.some((sc) => sc.winLen === bass))
+    out.push({
+      index: out.length,
+      winLen: bass,
+      weight: 0.5,
+      fMin: F_MIN,
+      // Leave overlap with the next scale even on a very short take.
+      fMax: Math.max(160, (7 * sampleRate) / out.at(-1).winLen),
+    });
   return out;
 }
 
@@ -943,8 +946,7 @@ function scalesFor(rec) {
 // leave the recording drawn with the last one's exposure, or with none at all.
 // So a pass for a recording not yet calibrated waits for the calibrating pass
 // in flight, then runs. If nothing in flight will calibrate it, it calibrates
-// itself, from whatever stretch it covers: worse than the full view, but the
-// same degradation a resize while zoomed already accepts.
+// itself from whatever stretch it covers as a fallback after failure.
 export async function analyze(canvas, rec, viewport, calibrate) {
   if (calibrate) {
     latest = rec;
@@ -992,7 +994,9 @@ async function pass(canvas, rec, viewport, calibrate) {
   // do — which is exactly the low end, where the log axis spreads the bins
   // widest and the extra frames are worth most. The whole band is always
   // covered by the longest scale, so this can never empty the list.
-  const inBand = all.filter((sc) => viewport.f1 > sc.fMin);
+  const inBand = all.filter(
+    (sc) => viewport.f1 > sc.fMin && viewport.f0 < sc.fMax,
+  );
 
   // And a scale the arena has already decided draws nothing here is not worth a
   // pass either — see `SCALE_FLOOR`. The largest share always survives, so this
@@ -1077,13 +1081,16 @@ async function pass(canvas, rec, viewport, calibrate) {
   wanted = {};
 
   for (const a of active) {
+    const lo = (a.grid.bin0 * sampleRate) / a.grid.fftSize;
+    const hi = ((a.grid.bin0 + a.grid.bins) * sampleRate) / a.grid.fftSize;
+    // Outside a scale's support there is nothing extra to request.
     wanted[a.index] = {
       start: a.grid.start,
       end: a.grid.start + a.grid.frames * a.grid.hop,
       hop: a.grid.hop,
       fftSize: a.grid.fftSize,
-      fLo: (a.grid.bin0 * sampleRate) / a.grid.fftSize,
-      fHi: ((a.grid.bin0 + a.grid.bins) * sampleRate) / a.grid.fftSize,
+      fLo: lo <= a.fMin ? 0 : lo,
+      fHi: hi >= a.fMax ? Infinity : hi,
     };
   }
 
@@ -1140,6 +1147,7 @@ async function pass(canvas, rec, viewport, calibrate) {
         frames: built[0].frames,
         parts: built.map((b) => ({sumP: b.sumP, sumPG: b.sumPG})),
         priors: all.map((sc) => sc.weight),
+        bands: all,
       });
 
       if (gen !== generation) {
@@ -1398,6 +1406,10 @@ export function draw(canvas, viewport) {
 // drive. u, v are fractions of the canvas (v downwards from the top); f is the
 // frequency already known to correspond to v, so the background lookup does
 // not have to be redone here.
+export function filamentDetail(canvas, viewport) {
+  draw(canvas, viewport);
+  return view.detail(viewport);
+}
 export function sampleCell(u, v, f) {
   return view.sampleCell(u, v, f);
 }

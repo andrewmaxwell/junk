@@ -51,7 +51,8 @@ function hann(n) {
 function filterSize(sampleRate, f0, f1) {
   const wanted = (MIN_BAND_BINS * sampleRate) / Math.max(f1 - f0, 1e-6);
 
-  let n = MIN_FILTER_FFT;
+  // Resolve deep bass even when the upper edge is many octaves away.
+  let n = f0 < 60 ? 8192 : MIN_FILTER_FFT;
 
   while (n < wanted && n < MAX_FILTER_FFT) {
     n *= 2;
@@ -228,19 +229,23 @@ export function stop() {
     return;
   }
 
-  const {node} = current;
+  const {node, gain} = current;
   current = null;
 
-  node.onended = null;
-  node.stop();
-  node.disconnect();
+  const now = node.context.currentTime;
+  gain.gain.cancelScheduledValues(now);
+  gain.gain.setValueAtTime(gain.gain.value, now);
+  gain.gain.linearRampToValueAtTime(0, now + 0.008);
+  node.onended = () => {
+    node.disconnect();
+    gain.disconnect();
+  };
+  node.stop(now + 0.008);
 }
 
 // Loops until stopped. A single pass of a 120 ms clip is not enough to judge
 // anything by, and at these zooms the clip is often exactly that short.
 export function play(ctx, rec, view) {
-  stop();
-
   const clip = clipFor(rec, view);
 
   if (!clip.samples.length) {
@@ -253,12 +258,26 @@ export function play(ctx, rec, view) {
   const node = ctx.createBufferSource();
   node.buffer = buffer;
   node.loop = true;
-  node.connect(ctx.destination);
-  node.start();
+  const gain = ctx.createGain();
+  node.connect(gain);
+  gain.connect(ctx.destination);
+  // Let the previous layer run while preparing the new clip, then
+  // crossfade at the same sample so comparisons stay in time.
+  const at = playhead(ctx);
+  stop();
+  const now = ctx.currentTime;
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.linearRampToValueAtTime(1, now + 0.008);
+  const offset =
+    at !== null && at >= clip.t0 && at < clip.t1
+      ? (at - clip.t0) / clip.sampleRate
+      : 0;
+  node.start(now, offset);
 
   current = {
     node,
-    startedAt: ctx.currentTime,
+    gain,
+    startedAt: now - offset,
     duration: buffer.duration,
     t0: clip.t0,
     t1: clip.t1,

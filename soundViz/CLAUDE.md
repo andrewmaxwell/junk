@@ -1,24 +1,30 @@
 # soundViz
 
-Record from the microphone (the record button, or `R`) or open an audio file
-(the open button, `O`, or drop one on the window), and the sound is drawn
+Record from the sound menu or press `R`. Open an audio file
+with Upload, `O`, or drag and drop, and the sound is drawn
 full-screen as a **reassigned spectrogram**. Scroll or pinch to zoom, drag to
 pan, tap a point to read off what is there, `P` or Space to hear the part you
 are looking at, `S` to save it as a large PNG. Served from
 `http://localhost:3000/soundViz/`. No build step, no dependencies — plain ES
 modules loaded by `index.html`.
 
-The page opens on `signals/demo.wav` (a synthesised voice, bird trills and two
-clicks) so it is never blank; `?file=` opens another file and `?nofile` opens
-on nothing. While a take is recording, `live.js` draws a plain scrolling
+The page opens on the ten-second GrumpyNora MP3 (`DEFAULT_CLIP` in `main.js`).
+Use `?file=signals/demo.wav` for the synthetic voice, trills and clicks used
+in the original benchmarks. Use `?nofile` for an empty view. While a take is recording, `live.js` draws a plain scrolling
 spectrogram as a preview, which the real picture replaces when its analysis
 lands. Faint ticks on the left and bottom edges (`axes.js`) label frequency and
 time for whatever is on screen.
 
-The controls are four small buttons in the top-left corner and nothing else;
+Play and Save share a row with the sound menu, Filaments (1) and Cinema (2).
 Andrew asked for them to stay minimal so they do not obscure the picture.
 Recording used to be "hold anywhere", and was removed because it made
 accidental recordings too easy — a press on the picture never records.
+
+Both modes share a 20 Hz floor. Cinema (`?view=cinema`) uses a separate
+worker for its seven-scale preview. After zoom settles it adds the Filaments
+intensity and coherence measured at the same bounds, before bloom. The
+inspector measures a fresh spectrum with the dominant window. Keep the SDR
+export available when WebGPU HDR is active. Run `node --test *.test.mjs`.
 
 The look being chased is the MATLAB spectrograms from Mythbusters: fine bright
 filaments on black, not fuzzy blobs.
@@ -120,7 +126,7 @@ does. Support gates coherence, **never power**.
 **The share arena** (`ridge.js`) divides the energy between the window lengths,
 on a grid of absolute instant against `sqrt(f)`. Each window is a complete
 account of the sound, so drawing all three at full power would treble the
-brightness. The shares sum to one, so the total is untouched.
+brightness. The quantized shares sum to 255 wherever active. This partitions the weights, but different windows can disagree on the local power.
 
 ## How the budget is dealt out
 
@@ -488,7 +494,7 @@ again:
 
 ## Testing
 
-There is no test runner. Verification is by driving real Chrome (Playwright MCP,
+Run `node --test analysis.test.mjs` here for the signal and blend checks. See README.md for Cinema and the shared viewport. Verification is by driving real Chrome (Playwright MCP,
 or CDP with Node's built-in `WebSocket`), plus things checkable in Node alone.
 Scripts live in the session scratchpad, not the repo; recreate as needed.
 
@@ -654,12 +660,9 @@ signal and is not.
   The coherence gate was doing the polyline's job all along: only cells on
   locally straight ridges ever earn a long stroke. Two more floats per cell and a
   new vertex shader would buy a third of a pixel.
-- **`F_MIN = 60` is a choice, not a limit.** It was the floor of a 25 ms window;
-  the 43 ms one measures phase honestly to about 35 Hz, and the arena already
-  hands it the bottom of the picture. Lowering it would open up a band the
-  picture has never shown — but it is also the bottom of the _log axis_, so
-  dropping it compresses everything above. Andrew's call, not one to take
-  quietly.
+- **The shared floor is 20 Hz.** Filaments adds a long bass window and
+  limits the ridge map and grid to its band. Older three-scale timing and
+  quality measurements below predate this change.
 - **A click reads brighter than it used to, by up to 6 dB.** Tones and noise are
   scale-invariant under the normalisation, but an impulse is a spectral _density_
   and density depends on how much time the window spread it over. Inherent to the
@@ -684,14 +687,7 @@ signal and is not.
   brightening moves pixels up a ramp that desaturates towards the top, and mean
   chroma over lit pixels fell 0.628 to 0.502 at 68x and 0.582 to 0.488 at 333x.
   `SHOULDER_KNEE` is the knob that trades it back if that reads wrong.
-- **Resizing the window while zoomed re-measures the exposure from a partial
-  cloud.** The resize handler passes `calibrate: true` at whatever viewport is
-  current, and `view.calibrate` reads `fullSpan(rec)` out of a cloud that only
-  covers the analysed stretch. It degrades rather than breaks — unsampled bands
-  are marked dead and borrow the nearest measured level. The fix is to
-  recalibrate only when the cloud covers the whole recording, but whether a
-  resize should hold the old exposure is an aesthetic call, and the exposure is
-  meant to be measured once per recording.
+- **Resize keeps the original exposure** so a partial cloud never recalibrates the recording.
 - **A superseded pass still finishes the regions it has running.** The commit no
   longer blocks: each region is uploaded into a buffer of its own as it lands,
   in 10 MB slices, the exposure is read back without waiting on the GPU, and

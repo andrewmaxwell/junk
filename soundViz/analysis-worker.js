@@ -69,7 +69,13 @@ self.onmessage = ({data}) => {
     // fitnesses are all in; the shares it returns are then copied to every
     // worker along with the maps.
     case 'blend': {
-      const {share, power} = blendScales(data.parts, data.frames, data.priors);
+      const {share, power} = blendScales(
+        data.parts,
+        data.frames,
+        data.priors,
+        data.bands,
+        sampleRate,
+      );
 
       postMessage({job: data.job, share, power}, [
         ...share.map((a) => a.buffer),

@@ -443,6 +443,7 @@ uniform vec2  uLogF;      // viewport log-frequency span
 uniform vec2  uBgLogF;    // span the background was measured over
 uniform float uFloorDb;
 uniform float uRange;
+uniform bool uDetail;
 uniform float uLift;      // dB, undoing this viewport's geometric dilution
 
 in vec2 uv;
@@ -475,6 +476,10 @@ void main() {
     ? x
     : 1.0 - (1.0 - knee) * exp(-(x - knee) / (1.0 - knee));
 
+  if(uDetail){
+    frag=vec4(clamp(x/1.65,0.0,1.0),clamp(acc.a/max(power,1e-20),0.0,1.0),0.0,1.0);
+    return;
+  }
   vec3 rgb = texture(uLut, vec2(intensity, 0.5)).rgb;
 
   if (power > 0.0) {
@@ -1003,7 +1008,7 @@ export function createView(canvas) {
     return zoomF > 1 ? DILUTION_GAIN * 10 * Math.log10(zoomF) : 0;
   }
 
-  function present(view, fbo, w, h) {
+  function present(view, fbo, w, h, detail = false) {
     gl.disable(gl.BLEND);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.viewport(0, 0, w, h);
@@ -1038,6 +1043,7 @@ export function createView(canvas) {
     );
     gl.uniform1f(gl.getUniformLocation(presentProg, 'uFloorDb'), floorDb);
     gl.uniform1f(gl.getUniformLocation(presentProg, 'uRange'), range);
+    gl.uniform1i(gl.getUniformLocation(presentProg, 'uDetail'), detail ? 1 : 0);
     gl.uniform1f(gl.getUniformLocation(presentProg, 'uLift'), liftFor(view));
 
     fullScreen(presentProg);
@@ -1173,6 +1179,18 @@ export function createView(canvas) {
 
       accumulate(view, an);
       present(view, null, canvas.width, canvas.height);
+    },
+
+    // Export calibrated intensity and coherence before applying the
+    // Filaments palette. Cinema supplies its own colors and light response.
+    detail(view) {
+      if (!accumFor) return null;
+      const {width: w, height: h} = canvas;
+      const data = new Uint8Array(w * h * 4);
+      present(view, null, w, h, true);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      present(view, null, w, h);
+      return {w, h, data};
     },
 
     // Reads back exactly what the accumulation buffer holds for one screen

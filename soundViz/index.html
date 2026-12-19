@@ -58,8 +58,6 @@
           sans-serif;
         pointer-events: none; /* the whole screen is the button */
       }
-      /* Four small buttons in the corner, and nothing else on top of the
-         picture. Translucent so the spectrogram shows through them. */
       #controls {
         display: flex;
         gap: 6px;
@@ -101,13 +99,33 @@
       .ctl.on .on-icon {
         display: block;
       }
-      #rec-btn {
-        color: #ff5a4a;
+      #stop-recording[hidden],
+      #sounds[hidden] {
+        display: none;
       }
-      #rec-btn.on {
-        border-color: rgba(255, 90, 74, 0.9);
-        background: rgba(255, 90, 74, 0.85);
-        color: #fff;
+      #stop-recording {
+        color: #ff9696;
+        border-color: #993b42;
+        background: #351920;
+      }
+      #sounds,
+      #stop-recording {
+        pointer-events: auto;
+        cursor: pointer;
+        font: 500 12px system-ui;
+        height: 30px;
+        max-width: min(185px, 52vw);
+        padding: 0 8px;
+        border: 1px solid #ffffff30;
+        border-radius: 7px;
+      }
+      #sounds {
+        background: #080e17dc;
+        color: #dfebf6;
+        text-overflow: ellipsis;
+      }
+      #sounds:focus-visible {
+        outline: 2px solid #77dcd6;
       }
       /* Only before there is a picture: what the buttons are for. */
       #hint {
@@ -171,6 +189,7 @@
         }
       }
       #inspect {
+        width: max-content;
         position: fixed;
         display: none;
         pointer-events: none; /* only the close button takes clicks */
@@ -273,47 +292,129 @@
       #pin.show {
         display: block;
       }
+      #cinema,
+      #cinema-hdr {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: black;
+      }
+      #cinema[hidden],
+      #cinema-hdr[hidden],
+      #cinema-key[hidden],
+      #models[hidden] {
+        display: none;
+      }
+      #modes {
+        display: flex;
+        gap: 2px;
+        padding: 2px;
+        border: 1px solid #ffffff26;
+        border-radius: 8px;
+        background: #060a10c9;
+      }
+      #modes button {
+        font: 500 12px system-ui;
+        color: #b8c5d6;
+        background: transparent;
+        cursor: pointer;
+        border: 0;
+        border-radius: 5px;
+        pointer-events: auto;
+        padding: 0 10px;
+      }
+      #modes button[aria-pressed='true'] {
+        background: #21414a;
+        color: #aefff1;
+      }
+      #modes button:hover {
+        color: white;
+        background: #ffffff20;
+      }
+      #cinema-key,
+      #models {
+        position: fixed;
+        pointer-events: none;
+        font: 12px system-ui;
+        color: #bbccdb;
+        text-shadow: 0 1px 3px black;
+      }
+      #cinema-key {
+        right: 18px;
+        bottom: 48px;
+        background: #060a10d9;
+        padding: 7px 10px;
+        border-radius: 6px;
+      }
+      #models {
+        top: 60px;
+        left: 0;
+        width: 100%;
+        display: flex;
+        justify-content: space-around;
+      }
+      @media (max-width: 700px) {
+        #models {
+          top: 94px;
+        }
+      }
+      #models span {
+        padding: 5px 10px;
+        background: #060a10c9;
+        border-radius: 6px;
+      }
+      #slice {
+        display: block;
+        width: 100%;
+        height: 78px;
+        margin-top: 8px;
+      }
     </style>
   </head>
   <body>
     <canvas id="view"></canvas>
+    <canvas id="cinema" hidden></canvas>
+    <canvas id="cinema-hdr" hidden></canvas>
+    <div id="cinema-key" hidden>
+      <span></span><span style="color: #73ffe1">●</span> Tonal　<span
+        style="color: #ffad65"
+        >●</span
+      >
+      Attack　<span style="color: #93acff">●</span> Diffuse
+    </div>
+    <div id="models" hidden>
+      <span>Bowed string</span><span>Piano</span><span>Sung vowel</span>
+    </div>
     <canvas id="live"></canvas>
     <canvas id="axes"></canvas>
     <div id="hint">Record, or open or drop an audio file</div>
     <div id="ui">
+      <select id="sounds" aria-label="Sound source">
+        <option value="" disabled>Choose a sound</option>
+        <option value="record">Record… (R)</option>
+        <option value="upload">Upload… (O)</option>
+        <option value="personal" hidden></option>
+        <optgroup label="Music">
+          <option value="music">Dangerous Elephant Gun</option>
+          <option value="timbre">A4 · Three instruments</option>
+        </optgroup>
+        <optgroup label="Sound effects">
+          <option value="bells">Glass bells</option>
+          <option value="kick">Sub kick</option>
+          <option value="laser">Laser cascade</option>
+          <option value="demo">Vowels and trills</option>
+        </optgroup>
+        <optgroup label="Test signals">
+          <option value="chirp">Frequency sweep</option>
+          <option value="vibrato">Vibrato</option>
+          <option value="harmonics">Harmonic stack</option>
+          <option value="close">Close tones</option>
+          <option value="clicks">Clicks</option>
+          <option value="noise">White noise</option>
+        </optgroup>
+      </select>
+      <button id="stop-recording" hidden>■ Stop recording</button>
       <div id="controls">
-        <button
-          class="ctl"
-          id="rec-btn"
-          type="button"
-          title="Record (R)"
-          aria-label="Record"
-        >
-          <svg class="off-icon" viewBox="0 0 16 16">
-            <circle cx="8" cy="8" r="5" fill="currentColor" />
-          </svg>
-          <svg class="on-icon" viewBox="0 0 16 16">
-            <rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor" />
-          </svg>
-        </button>
-        <button
-          class="ctl"
-          id="open-btn"
-          type="button"
-          title="Open an audio file (O)"
-          aria-label="Open an audio file"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M8 10V2.5M4.75 5.5 8 2.25l3.25 3.25M2.5 10v3.5h11V10" />
-          </svg>
-        </button>
         <button
           class="ctl"
           id="play-btn"
@@ -355,17 +456,36 @@
         accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg"
         hidden
       />
+      <div id="modes" role="group" aria-label="Analysis view">
+        <button
+          aria-pressed="true"
+          title="Reassigned energy above local background (1)"
+        >
+          Filaments
+        </button>
+        <button
+          aria-pressed="false"
+          title="Multiresolution spectrum with reassigned detail (2)"
+        >
+          Cinema
+        </button>
+      </div>
       <div id="readout">
         <span id="status"></span>
         <span id="busy" aria-hidden="true"></span>
       </div>
     </div>
     <div id="playhead"></div>
+    <div
+      id="guides"
+      style="position: fixed; inset: 0; pointer-events: none"
+    ></div>
     <div id="pin"></div>
     <div id="inspect">
       <button id="close" type="button" aria-label="Close readout">×</button>
       <div id="inspect-head"></div>
       <dl id="inspect-rows"></dl>
+      <canvas id="slice" width="520" height="156"></canvas>
     </div>
     <script type="module" src="./main.js"></script>
   </body>
