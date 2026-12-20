@@ -63,11 +63,11 @@ const colorOf = (c) => COLORS[c.replace(/i$/, '')] ?? COLORS.OFF;
 const COL_WIDTHS = {
   name: 150,
   preamp: 104,
-  gate: 120,
+  gate: 140,
   insPre: 56,
-  dynPre: 130,
+  dynPre: 150,
   eq: 160,
-  dynPost: 130,
+  dynPost: 150,
   insPost: 56,
   fader: 130,
 };
@@ -314,6 +314,85 @@ const groupOutputs = (list) => {
   return groups;
 };
 
+// ---- dynamics graphics ----
+
+const GRAPH = 44; // size of a transfer-curve square
+
+// Input level (across) → output level (up), with a faint 1:1 diagonal and a
+// dot at the threshold
+const transferGraph = (g, x, y, fn, thr, lo) => {
+  const sx = (d) => x + ((d - lo) / -lo) * GRAPH;
+  const sy = (d) =>
+    y + GRAPH - ((Math.max(lo, Math.min(0, d)) - lo) / -lo) * GRAPH;
+  el('rect', {x, y, width: GRAPH, height: GRAPH, class: 'graphbg'}, g);
+  el('line', {x1: sx(lo), y1: sy(lo), x2: sx(0), y2: sy(0), class: 'unity'}, g);
+  let d = '';
+  for (let i = 0; i <= 80; i++) {
+    const v = lo + (-lo * i) / 80;
+    d += `${i ? 'L' : 'M'}${sx(v).toFixed(1)},${sy(fn(v)).toFixed(1)}`;
+  }
+  el('path', {d, class: 'transfer'}, g);
+  el('circle', {cx: sx(thr), cy: sy(fn(thr)), r: 2.2, class: 'thr'}, g);
+};
+
+// Compressor or expander, with makeup gain. The knee setting (0–5) is drawn
+// as about 2 dB of soft knee per step, a guess at the board's curve.
+const compCurve = (d) => {
+  const {thr: T, ratio: R, gain} = d;
+  const W = d.knee * 2;
+  return (x) => {
+    let y;
+    if (d.mode === 'EXP') y = x < T ? T + (x - T) * R : x;
+    else if (2 * (x - T) < -W) y = x;
+    else if (W && 2 * Math.abs(x - T) <= W)
+      y = x + ((1 / R - 1) * (x - T + W / 2) ** 2) / (2 * W);
+    else y = T + (x - T) / R;
+    return y + gain;
+  };
+};
+
+// Gates cut by their range below the threshold, expanders slope down to it,
+// and duckers cut above it
+const gateCurve =
+  ({mode, thr: T, range}) =>
+  (x) => {
+    if (mode === 'DUCK') return x >= T ? x - range : x;
+    if (x >= T) return x;
+    const n = {EXP2: 2, EXP3: 3, EXP4: 4}[mode];
+    return n ? Math.max(x - range, T + (x - T) * n) : x - range;
+  };
+
+// How fast it acts: what it does through a 200 ms burst of loud sound (shaded),
+// over 800 ms on a square-root time scale so fast attacks still show. A
+// compressor dips while the burst lasts; a gate opens.
+const envelopeGraph = (g, x, y, w, h, {attack, hold, release}, opens) => {
+  const total = 800;
+  const burst = 200;
+  const tx = (t) => x + Math.sqrt(t / total) * w;
+  const atEnd = 1 - Math.exp(-burst / Math.max(attack, 0.05));
+  const amount = (t) =>
+    t < burst
+      ? 1 - Math.exp(-t / Math.max(attack, 0.05))
+      : t < burst + hold
+        ? atEnd
+        : atEnd * Math.exp(-(t - burst - hold) / Math.max(release, 1));
+  el('rect', {x, y, width: tx(burst) - x, height: h, class: 'burst'}, g);
+  let d = '';
+  for (let i = 0; i <= 80; i++) {
+    const t = total * (i / 80) ** 2;
+    const a = amount(t);
+    d += `${i ? 'L' : 'M'}${tx(t).toFixed(1)},${(opens ? y + h - a * h : y + a * h).toFixed(1)}`;
+  }
+  el('path', {d, class: 'envelope'}, g);
+};
+
+// The transfer curve on the right of a gate or comp block, and its timing
+// under the text on the left (exact times are in the tooltip)
+const dynGraphics = (b, w, fn, thr, lo, times, opens) => {
+  transferGraph(b, w - GRAPH - 5, 5, fn, thr, lo);
+  envelopeGraph(b, 8, 33, w - GRAPH - 20, 15, times, opens);
+};
+
 // ---- one strip: its processing blocks, left to right ----
 
 const drawStrip = (s, y, ctx) => {
@@ -397,39 +476,38 @@ const drawStrip = (s, y, ctx) => {
 
   const g = s.gate;
   if (g && col.gate) {
-    block(row, 'gate', {
+    const b = block(row, 'gate', {
       cls: 'gate',
-      title: g.on ? g.mode : 'gate off',
-      lines: [
-        `${db(g.thr)} dB · range ${g.range}`,
-        `A ${ms(g.attack)} H ${ms(g.hold)} R ${ms(g.release)}`,
-        g.filter.on ? `key filter ${g.filter.type} ${hz(g.filter.freq)}` : '',
-      ],
+      title: g.on
+        ? `${g.mode === 'GATE' ? 'Gate' : g.mode}${g.filter.on ? ' · key' : ''}`
+        : 'gate off',
+      lines: [`${db(g.thr)} dB · −${g.range}`],
       off: !g.on,
       raw: s.raw.gate,
     });
+    if (g.on) dynGraphics(b, col.gate.w, gateCurve(g), g.thr, -80, g, true);
   }
 
   const d = s.dyn;
   if (d) {
-    block(row, d.on && d.pos === 'PRE' ? 'dynPre' : 'dynPost', {
+    const c = d.on && d.pos === 'PRE' ? 'dynPre' : 'dynPost';
+    const b = block(row, c, {
       cls: 'dyn',
-      title: d.on ? (d.mode === 'COMP' ? 'Comp' : 'Expander') : 'comp off',
-      lines: [
-        `${db(d.thr)} dB · ${d.ratio}:1 · knee ${d.knee}`,
-        `A ${ms(d.attack)} H ${ms(d.hold)} R ${ms(d.release)} ${d.det}`,
-        [
-          d.gain && `gain ${db(d.gain)}`,
-          d.mix !== 100 && `mix ${d.mix}%`,
-          d.auto && 'auto',
-          d.filter.on && `key ${d.filter.type} ${hz(d.filter.freq)}`,
-        ]
-          .filter(Boolean)
-          .join(' · '),
-      ],
+      title: d.on
+        ? [
+            `${d.mode === 'COMP' ? 'Comp' : 'Exp'} ${d.ratio}:1`,
+            d.auto && 'auto',
+            d.mix !== 100 && `${d.mix}%`,
+            d.filter.on && 'key',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : 'comp off',
+      lines: [`${db(d.thr)} dB${d.gain ? ` · ${db(d.gain)}` : ''}`],
       off: !d.on,
       raw: s.raw.dyn,
     });
+    if (d.on) dynGraphics(b, col[c].w, compCurve(d), d.thr, -60, d, false);
   }
 
   const ins = s.insert;
@@ -476,10 +554,27 @@ const drawStrip = (s, y, ctx) => {
   if (m.pan && m.lr !== false) {
     text(f, col.fader.w - 8, 15, pan(m.pan), 'detail right');
   }
-  el('rect', {x: fx0, y: 21, width: fw, height: 5, class: 'track'}, f);
+  // the fader's travel, with ticks at -30, -10 and 0 dB and a cap at its level
+  el('rect', {x: fx0, y: 22, width: fw, height: 4, class: 'track'}, f);
   el(
     'rect',
-    {x: fx0, y: 21, width: fw * faderPos(m.fader), height: 5, class: 'level'},
+    {x: fx0, y: 22, width: fw * faderPos(m.fader), height: 4, class: 'level'},
+    f,
+  );
+  for (const t of [-30, -10, 0]) {
+    const tx = fx0 + fw * faderPos(t);
+    el('line', {x1: tx, x2: tx, y1: 27, y2: t ? 30 : 32, class: 'tick'}, f);
+  }
+  el(
+    'rect',
+    {
+      x: fx0 + fw * faderPos(m.fader) - 2,
+      y: 18,
+      width: 4,
+      height: 12,
+      rx: 1,
+      class: 'cap',
+    },
     f,
   );
   let bx = fx0;
