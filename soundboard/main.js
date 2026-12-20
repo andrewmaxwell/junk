@@ -1,6 +1,6 @@
 import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
 import {parseScene} from './scn.js';
-import {eqDb} from './eq.js';
+import {eqDb, lowCutDb} from './eq.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = document.querySelector('svg');
@@ -58,62 +58,96 @@ const colorOf = (c) => COLORS[c.replace(/i$/, '')] ?? COLORS.OFF;
 
 // ---- layout ----
 
-const COLS = [
-  ['source', 96],
-  ['name', 150],
-  ['preamp', 104],
-  ['gate', 112],
-  ['insPre', 56],
-  ['dynPre', 130],
-  ['eq', 150],
-  ['dynPost', 130],
-  ['insPost', 56],
-  ['mute', 76],
-  ['fader', 100],
-];
-const GAP = 14;
-const BH = 54; // block height
-const PITCH = 64; // row spacing
-const CW = 64; // send grid column width
-const col = {};
-{
-  let x = 0;
-  for (const [name, w] of COLS) {
-    col[name] = {x, w};
-    x += w + GAP;
-  }
-}
-const STRIP_END = col.fader.x + col.fader.w;
-const GRID_X = STRIP_END + 40;
+// Strip columns, left to right. A column only appears if some strip on the
+// page uses it (see layout()).
+const COL_WIDTHS = {
+  name: 150,
+  preamp: 104,
+  gate: 120,
+  insPre: 56,
+  dynPre: 130,
+  eq: 160,
+  dynPost: 130,
+  insPost: 56,
+  fader: 130,
+};
 const HEADERS = {
-  source: 'Source',
   name: 'Strip',
   preamp: 'Preamp',
   gate: 'Gate',
   insPre: 'Insert',
   dynPre: 'Comp (pre EQ)',
-  eq: 'EQ',
-  dynPost: 'Comp (post EQ)',
+  eq: 'Low cut + EQ',
+  dynPost: 'Comp',
   insPost: 'Insert',
-  mute: 'Mute',
-  fader: 'Fader',
+  fader: 'Mute · fader',
 };
+const GAP = 14;
+const BH = 54; // block height
+const PITCH = 64; // row spacing
+const CW = 64; // send grid column width
+const MUTE_W = 30; // the mute part at the left of the fader block
 
-// Where along a strip each send tap takes its signal, in the order they come.
-// Mute comes before the pre-fader tap: on the X32 a muted channel's monitor
-// sends go silent too.
-const TAPS = {
-  'IN/LC': {x: col.gate.x - GAP / 2, color: '#b48cf0', label: 'after low cut'},
-  '<-EQ': {x: col.eq.x - GAP / 2, color: '#5b9cf0', label: 'before EQ'},
-  'EQ->': {x: col.dynPost.x - GAP / 2, color: '#3cc8c8', label: 'after EQ'},
-  PRE: {x: col.fader.x - GAP / 2, color: '#f0a050', label: 'pre fader'},
-  POST: {x: STRIP_END + GAP / 2, color: '#7ed37e', label: 'post fader'},
-  GRP: {x: STRIP_END + GAP / 2, color: '#e070c0', label: 'subgroup'},
+const TAP_STYLE = {
+  'IN/LC': {color: '#b48cf0', label: 'after low cut'},
+  '<-EQ': {color: '#5b9cf0', label: 'before EQ'},
+  'EQ->': {color: '#3cc8c8', label: 'after EQ'},
+  PRE: {color: '#f0a050', label: 'pre fader'},
+  POST: {color: '#7ed37e', label: 'post fader'},
+  GRP: {color: '#e070c0', label: 'subgroup'},
 };
-const TAP_ORDER = Object.keys(TAPS);
+const TAP_ORDER = Object.keys(TAP_STYLE);
+
+let col = {};
+let STRIP_END = 0;
+let GRID_X = 0;
+let TAPS = {};
+
+const layout = (strips) => {
+  const dynPre = (s) => s.dyn?.on && s.dyn.pos === 'PRE';
+  const need = {
+    name: true,
+    preamp: strips.some((s) => s.kind !== 'bus' && s.kind !== 'main'),
+    gate: strips.some((s) => s.gate?.on),
+    insPre: strips.some((s) => s.insert?.on && s.insert.pos === 'PRE'),
+    dynPre: strips.some(dynPre),
+    eq: true,
+    dynPost: strips.some((s) => s.dyn && !dynPre(s)),
+    insPost: strips.some((s) => s.insert?.on && s.insert.pos !== 'PRE'),
+    fader: true,
+  };
+  col = {};
+  let x = 0;
+  for (const [name, w] of Object.entries(COL_WIDTHS)) {
+    if (!need[name]) continue;
+    col[name] = {x, w};
+    x += w + GAP;
+  }
+  STRIP_END = x - GAP;
+  GRID_X = STRIP_END + 40;
+
+  // Where along a strip each send tap takes its signal. The low cut is drawn
+  // on the EQ graph, but on the X32 it's part of the input stage, so IN/LC
+  // comes right after the preamp. Mute comes before the pre-fader tap: a muted
+  // channel's monitor sends go silent too.
+  const after = (c) => col[c].x + col[c].w + GAP / 2;
+  const at = {
+    'IN/LC': after(col.preamp ? 'preamp' : 'name'),
+    '<-EQ': col.eq.x - GAP / 2,
+    'EQ->': after('eq'),
+    PRE: col.fader.x + MUTE_W,
+    POST: STRIP_END + GAP / 2,
+    GRP: STRIP_END + GAP / 2,
+  };
+  TAPS = Object.fromEntries(
+    TAP_ORDER.map((t) => [t, {...TAP_STYLE[t], x: at[t]}]),
+  );
+};
 
 const rawFor = new WeakMap(); // hoverable element → {title, raw lines}
 
+// A processing block. A stage that's switched off shrinks to a slim dashed
+// label on the wire, with no settings.
 const block = (
   row,
   c,
@@ -125,14 +159,21 @@ const block = (
     {class: `block ${cls} ${off ? 'off' : ''}`, transform: `translate(${x},0)`},
     row,
   );
-  el('rect', {width: w, height: h, rx: 5}, g);
-  text(g, 8, 15, title, 'title');
-  lines.forEach((l, i) => text(g, 8, 28 + i * 11, l, 'detail'));
+  if (off) {
+    el('rect', {x: 10, y: BH / 2 - 9, width: w - 20, height: 18, rx: 9}, g);
+    text(g, w / 2, BH / 2 + 4, title, 'title centered');
+  } else {
+    el('rect', {width: w, height: h, rx: 5}, g);
+    text(g, 8, 15, title, 'title');
+    lines.forEach((l, i) => text(g, 8, 28 + i * 11, l, 'detail'));
+  }
   rawFor.set(g, {title, raw});
   return g;
 };
 
-const eqCurve = (g, w, bands, on) => {
+// The strip's tone: the EQ curve with the preamp low cut folded in. The low
+// cut's share is shaded so it's clear which part it does.
+const eqCurve = (g, w, bands, lc) => {
   const x0 = 8;
   const x1 = w - 8;
   const y0 = 20;
@@ -144,19 +185,33 @@ const eqCurve = (g, w, bands, on) => {
   const fx = (f) => x0 + ((Math.log10(f) - lo) / (hi - lo)) * (x1 - x0);
   const fy = (d) =>
     mid - (Math.max(-range, Math.min(range, d)) / range) * (y1 - y0) * 0.5;
+  const lcDb = (f) => (lc ? lowCutDb(lc.freq, lc.slope, f) : 0);
   el('line', {x1: x0, x2: x1, y1: mid, y2: mid, class: 'zero'}, g);
   for (const f of [100, 1000, 10000]) {
     el('line', {x1: fx(f), x2: fx(f), y1: y0, y2: y1, class: 'grid'}, g);
   }
-  let d = '';
-  for (let i = 0; i <= 80; i++) {
-    const f = 10 ** (lo + ((hi - lo) * i) / 80);
-    d += `${i ? 'L' : 'M'}${fx(f).toFixed(1)},${fy(eqDb(bands, f)).toFixed(1)}`;
+  const freqs = Array.from(
+    {length: 81},
+    (_, i) => 10 ** (lo + ((hi - lo) * i) / 80),
+  );
+  if (lc) {
+    let d = `M${x0},${mid}`;
+    for (const f of freqs)
+      d += `L${fx(f).toFixed(1)},${fy(lcDb(f)).toFixed(1)}`;
+    el('path', {d: `${d}L${x1},${mid}Z`, class: 'lcfill'}, g);
   }
-  el('path', {d, class: on ? 'curve' : 'curve off'}, g);
+  let d = '';
+  freqs.forEach((f, i) => {
+    d += `${i ? 'L' : 'M'}${fx(f).toFixed(1)},${fy(eqDb(bands, f) + lcDb(f)).toFixed(1)}`;
+  });
+  el('path', {d, class: 'curve'}, g);
   for (const b of bands) {
     if (b.type === 'LCut' || b.type === 'HCut' || b.gain !== 0) {
-      el('circle', {cx: fx(b.freq), cy: fy(eqDb(bands, b.freq)), r: 2}, g);
+      el(
+        'circle',
+        {cx: fx(b.freq), cy: fy(eqDb(bands, b.freq) + lcDb(b.freq)), r: 2},
+        g,
+      );
     }
   }
 };
@@ -267,24 +322,12 @@ const drawStrip = (s, y, ctx) => {
   const cy = BH / 2;
 
   // the signal wire behind the blocks, dashed after a mute that's engaged
-  const muteMid = col.mute.x + col.mute.w / 2;
-  // (an FX return pair shares one tall FX block, drawn by the first)
-  const pairSecond = s.kind === 'fxrtn' && s.n % 2 === 0;
+  const muteX = col.fader.x + MUTE_W / 2;
+  el('line', {x1: 0, x2: muteX, y1: cy, y2: cy, class: 'wire'}, row);
   el(
     'line',
     {
-      x1: pairSecond ? col.name.x : col.source.x,
-      x2: muteMid,
-      y1: cy,
-      y2: cy,
-      class: 'wire',
-    },
-    row,
-  );
-  el(
-    'line',
-    {
-      x1: muteMid,
+      x1: muteX,
       x2: STRIP_END + GAP,
       y1: cy,
       y2: cy,
@@ -293,43 +336,14 @@ const drawStrip = (s, y, ctx) => {
     row,
   );
 
-  // source: the input jack and its head amp, or the mix a bus sums
-  const ha = s.headamp;
-  if (s.kind === 'fxrtn') {
-    if (!pairSecond) {
-      const f = scene.fx[(s.n + 1) / 2 - 1];
-      block(row, 'source', {
-        cls: 'source fxunit',
-        title: `FX${f.n} ${FX_NAMES[f.type] ?? f.type}`,
-        lines: fxLines(f).slice(1),
-        raw: f.raw,
-        h: PITCH + BH,
-      });
-    }
-  } else {
-    block(row, 'source', {
-      cls: 'source',
-      title: s.sourceLabel,
-      lines: ha
-        ? [`${db(ha.gain)} dB`, ha.phantom ? '+48V' : '']
-        : ctx.feedCount
-          ? [`${ctx.feedCount} sources`]
-          : [],
-      raw: ha?.raw ?? [],
-    });
-  }
-
-  // name, color, groups
+  // name, color, and where the signal comes from
   const name = block(row, 'name', {
     cls: 'name',
     title: `${s.kind === 'main' ? '' : `${s.n} `}${s.name || '(blank)'}`,
     lines: [
-      [
-        s.dca?.length && `DCA ${s.dca.join(',')}`,
-        s.muteGroups?.length && `mute grp ${s.muteGroups.join(',')}`,
-      ]
-        .filter(Boolean)
-        .join(' · '),
+      s.kind === 'bus' || s.kind === 'main' || s.kind === 'mtx'
+        ? `mix of ${ctx.feedCount ?? 0} sources`
+        : s.sourceLabel,
       [
         s.delay?.on && `delay ${ms(s.delay.ms)} ms`,
         s.automix && s.automix.group !== 'OFF' && `automix ${s.automix.group}`,
@@ -337,7 +351,7 @@ const drawStrip = (s, y, ctx) => {
         .filter(Boolean)
         .join(' · '),
     ],
-    raw: s.raw.config,
+    raw: s.raw.config.filter((l) => !l.includes('/grp')),
   });
   el(
     'rect',
@@ -346,31 +360,46 @@ const drawStrip = (s, y, ctx) => {
   );
   text(name, 8, 40, s.name || `${s.kind} ${s.n}`, 'far-label');
 
-  // preamp: trim, polarity and the low cut
-  const p = s.preamp;
-  if (p) {
-    block(row, 'preamp', {
-      cls: 'preamp',
-      title: p.lcOn
-        ? `Low cut ${hz(p.lcFreq)} Hz`
-        : p.trim
-          ? `Trim ${db(p.trim)} dB`
-          : 'Preamp',
-      lines: [
-        p.lcOn ? `${p.lcSlope} dB/oct` : p.lcOn === false ? 'low cut off' : '',
-        p.lcOn && p.trim ? `trim ${db(p.trim)} dB` : '',
-        p.invert ? 'ø inverted' : '',
-      ].filter(Boolean),
-      off: !p.lcOn && !p.trim && !p.invert,
-      raw: s.raw.preamp,
-    });
+  // preamp: gain and phantom power (stored with the jack), trim, polarity.
+  // An FX return's "preamp" is the FX unit itself, drawn once for the pair.
+  if (s.kind === 'fxrtn') {
+    if (s.n % 2) {
+      const f = scene.fx[(s.n + 1) / 2 - 1];
+      block(row, 'preamp', {
+        cls: 'fxunit',
+        title: `FX${f.n} ${FX_NAMES[f.type] ?? f.type}`,
+        lines: fxLines(f).slice(1),
+        raw: f.raw,
+        h: PITCH + BH,
+      });
+    }
+  } else if (s.preamp && col.preamp) {
+    const p = s.preamp;
+    const ha = s.headamp;
+    const lines = [
+      ha?.phantom && '+48V phantom',
+      ha && p.trim && `trim ${db(p.trim)} dB`,
+      p.invert && 'ø polarity inverted',
+    ].filter(Boolean);
+    if (ha || p.trim || p.invert) {
+      block(row, 'preamp', {
+        cls: 'preamp',
+        title: ha
+          ? `Gain ${db(ha.gain)} dB`
+          : p.trim
+            ? `Trim ${db(p.trim)} dB`
+            : 'Preamp',
+        lines,
+        raw: [...(ha?.raw ?? []), ...s.raw.preamp],
+      });
+    }
   }
 
   const g = s.gate;
-  if (g) {
+  if (g && col.gate) {
     block(row, 'gate', {
       cls: 'gate',
-      title: g.on ? g.mode : `${g.mode} off`,
+      title: g.on ? g.mode : 'gate off',
       lines: [
         `${db(g.thr)} dB · range ${g.range}`,
         `A ${ms(g.attack)} H ${ms(g.hold)} R ${ms(g.release)}`,
@@ -383,9 +412,9 @@ const drawStrip = (s, y, ctx) => {
 
   const d = s.dyn;
   if (d) {
-    block(row, d.pos === 'PRE' ? 'dynPre' : 'dynPost', {
+    block(row, d.on && d.pos === 'PRE' ? 'dynPre' : 'dynPost', {
       cls: 'dyn',
-      title: `${d.mode === 'COMP' ? 'Comp' : 'Expander'}${d.on ? '' : ' off'}`,
+      title: d.on ? (d.mode === 'COMP' ? 'Comp' : 'Expander') : 'comp off',
       lines: [
         `${db(d.thr)} dB · ${d.ratio}:1 · knee ${d.knee}`,
         `A ${ms(d.attack)} H ${ms(d.hold)} R ${ms(d.release)} ${d.det}`,
@@ -413,50 +442,63 @@ const drawStrip = (s, y, ctx) => {
     });
   }
 
+  // low cut + EQ on one graph
+  const p = s.preamp;
+  const lc = p?.lcOn ? {freq: p.lcFreq, slope: p.lcSlope} : null;
   if (s.eq) {
+    const on = s.eq.on;
     const e = block(row, 'eq', {
       cls: 'eq',
-      title: s.eq.on ? 'EQ' : 'EQ off',
-      off: !s.eq.on,
-      raw: s.raw.eq,
+      title:
+        [lc && `Low cut ${hz(lc.freq)}`, on && 'EQ']
+          .filter(Boolean)
+          .join(' + ') || 'EQ off',
+      off: !on && !lc,
+      raw: [...(lc ? s.raw.preamp : []), ...s.raw.eq],
     });
-    eqCurve(e, col.eq.w, s.eq.bands, s.eq.on);
+    if (on || lc) eqCurve(e, col.eq.w, on ? s.eq.bands : [], lc);
   }
 
+  // mute and fader in one block: the mute on the left, the pre-fader tap
+  // between them, then the fader. Mute groups and DCAs are badges.
   const m = s.mix;
-  block(row, 'mute', {
-    cls: `mute ${s.mutedBy.length ? 'on' : 'open'}`,
-    title: s.mutedBy.length ? 'Muted' : 'On',
-    lines: s.mutedBy.length
-      ? s.mutedBy.map((r) =>
-          r.replace('mute group', 'grp').replace('its mute', 'mute'),
-        )
-      : [],
+  const ownMute = !m.on;
+  const f = block(row, 'fader', {
+    cls: `fader ${s.mutedBy.length ? 'muted' : 'open'}`,
+    title: '',
     raw: [...s.raw.mix, ...s.raw.config.filter((l) => l.includes('/grp'))],
   });
-
-  const f = block(row, 'fader', {
-    cls: 'fader',
-    title: `${db(m.fader)} dB`,
-    lines: [m.pan !== undefined && m.lr !== false ? `pan ${pan(m.pan)}` : ''],
-    raw: s.raw.mix,
-  });
+  el('rect', {width: MUTE_W, height: BH, rx: 5, class: 'mutepart'}, f);
+  text(f, MUTE_W / 2, cy + 4, ownMute ? 'M' : 'on', 'mutetext');
+  const fx0 = MUTE_W + 8;
+  const fw = col.fader.w - fx0 - 8;
+  text(f, fx0, 15, `${db(m.fader)} dB`, 'title');
+  if (m.pan && m.lr !== false) {
+    text(f, col.fader.w - 8, 15, pan(m.pan), 'detail right');
+  }
+  el('rect', {x: fx0, y: 21, width: fw, height: 5, class: 'track'}, f);
   el(
     'rect',
-    {x: 8, y: 38, width: col.fader.w - 16, height: 6, class: 'track'},
+    {x: fx0, y: 21, width: fw * faderPos(m.fader), height: 5, class: 'level'},
     f,
   );
-  el(
-    'rect',
-    {
-      x: 8,
-      y: 38,
-      width: (col.fader.w - 16) * faderPos(m.fader),
-      height: 6,
-      class: 'level',
-    },
-    f,
-  );
+  let bx = fx0;
+  const badge = (label, cls) => {
+    const w = label.length * 6 + 8;
+    el(
+      'rect',
+      {x: bx, y: 33, width: w, height: 14, rx: 3, class: `badge ${cls}`},
+      f,
+    );
+    text(f, bx + w / 2, 43.5, label, `badgetext ${cls}`);
+    bx += w + 4;
+  };
+  for (const n of s.muteGroups ?? []) {
+    badge(`G${n}`, scene.muteGroupsOn.includes(n) ? 'engaged' : 'idle');
+  }
+  for (const n of s.dca ?? []) {
+    badge(`DCA${n}`, scene.dcas[n - 1]?.on ? 'idle' : 'engaged');
+  }
 
   return row;
 };
@@ -520,7 +562,7 @@ const sendsOf = (s) => [
           on: true,
           level: s.mix.fader,
           tap: 'POST',
-          note: `pan ${pan(s.mix.pan)}`,
+          note: s.mix.pan ? pan(s.mix.pan) : undefined,
           raw: s.raw.mix,
         },
       ]
@@ -575,6 +617,21 @@ const draw = () => {
   colDest = {};
   const asLoaded = params.mutes === 'As loaded';
   const cols = gridColumns(scene);
+  const shown = (s) =>
+    s.kind === 'main' || s.kind === 'mtx'
+      ? cols.some((c) => c.strip === s)
+      : !(params.hideUnused && isUnused(s));
+  layout(
+    [
+      ...scene.channels,
+      ...scene.auxins,
+      ...scene.fxrtns,
+      ...scene.buses,
+      ...scene.mains,
+      ...scene.matrices,
+    ].filter(shown),
+  );
+  cols.forEach((c, i) => (c.x = GRID_X + i * CW + CW / 2));
   const colByKey = Object.fromEntries(cols.map((c) => [c.key, c]));
   for (const c of cols) {
     colEls[c.key] = [];
@@ -611,7 +668,7 @@ const draw = () => {
   }
   y += 60;
   for (const [c, label] of Object.entries(HEADERS)) {
-    text(world, col[c].x + 2, y, label, 'colhead');
+    if (col[c]) text(world, col[c].x + 2, y, label, 'colhead');
   }
   drawGridHeader(world, cols, y);
   text(world, outX, y, 'Outputs', 'colhead');
@@ -684,7 +741,7 @@ const draw = () => {
       // this strip's own mix arrives: the column ends here and feeds the source
       if (ownCol) {
         colBottom[ownCol.key] = cy;
-        const sx = col.source.x + col.source.w / 2;
+        const sx = col.name.x + 24;
         const feed = el(
           'path',
           {d: `M${ownCol.x},${cy}V${y - 5}H${sx}V${y}`, class: 'feed'},
@@ -729,7 +786,7 @@ const draw = () => {
           g,
         );
         text(g, c.x, cy + 24, db(x.level), 'cellval');
-        text(g, c.x, cy - 15, x.note ?? x.tap, 'celltap');
+        if (x.note) text(g, c.x, cy - 15, x.note, 'celltap');
         const lane = y + BH + 1.5 + TAP_ORDER.indexOf(x.tap) * 1.6;
         const path = el(
           'path',
@@ -796,7 +853,7 @@ const draw = () => {
         const rtn = `fxrtn${first.n * 2 - 1}`;
         if (first.kind === 'fx' && rowTop[rtn] !== undefined) {
           const lx = loopX0 + (first.n - 1) * 8;
-          const sx = col.source.x + col.source.w / 2;
+          const sx = col.name.x + 24;
           const loop = el(
             'path',
             {

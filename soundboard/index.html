@@ -110,14 +110,51 @@
       .eq {
         --hue: #7ed37e;
       }
-      .mute.open {
-        --hue: #7ed37e;
-      }
-      .mute.on {
-        --hue: #e5484d;
-      }
       .fader {
         --hue: #e8ecf0;
+      }
+      .fader.muted {
+        --hue: #b0545a;
+      }
+      .block .mutepart {
+        fill: #252d37;
+      }
+      .fader.muted .mutepart {
+        fill: #4a1f22;
+      }
+      .mutetext {
+        text-anchor: middle;
+        font-weight: 700;
+        font-size: 11px;
+        fill: #7ed37e;
+      }
+      .fader.muted .mutetext {
+        fill: #ff8a8e;
+      }
+      .block .badge {
+        fill: none;
+        stroke: #59636e;
+        stroke-width: 1;
+      }
+      .block .badge.engaged {
+        fill: #4a1f22;
+        stroke: #e5484d;
+      }
+      .badgetext {
+        text-anchor: middle;
+        font-size: 9px;
+        fill: #a2acb8;
+      }
+      .badgetext.engaged {
+        fill: #ff8a8e;
+      }
+      .title.centered {
+        text-anchor: middle;
+      }
+      .eq .lcfill {
+        fill: #5b9cf0;
+        opacity: 0.25;
+        stroke: none;
       }
 
       /* send grid */
@@ -246,7 +283,7 @@
         stroke: none;
       }
       .fader .level {
-        fill: var(--hue);
+        fill: #cdd3da;
         stroke: none;
       }
 

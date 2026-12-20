@@ -53,3 +53,7 @@ const bandDb = (band, f) => {
 };
 
 export const eqDb = (bands, f) => bands.reduce((s, b) => s + bandDb(b, f), 0);
+
+// The preamp low cut: a Butterworth high-pass, 12/18/24 dB per octave
+export const lowCutDb = (freq, slope, f) =>
+  -10 * Math.log10(1 + (freq / f) ** ((2 * slope) / 6));
