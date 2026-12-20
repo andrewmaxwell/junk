@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Soundboard routing</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #111418;
+        font-family: system-ui, sans-serif;
+      }
+      svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
+      }
+      svg:active {
+        cursor: grabbing;
+      }
+      text {
+        fill: #cdd3da;
+        font-size: 10px;
+      }
+      .heading {
+        font-size: 22px;
+        font-weight: 600;
+      }
+      .right {
+        text-anchor: end;
+      }
+      .section {
+        font-size: 15px;
+        font-weight: 600;
+        fill: #8b98a8;
+      }
+      .colhead {
+        font-size: 11px;
+        fill: #6c7886;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+
+      .wire {
+        stroke: #56616e;
+        stroke-width: 2;
+      }
+      .wire.muted {
+        stroke-dasharray: 4 4;
+        stroke: #5a3a3a;
+      }
+      .link {
+        fill: none;
+        stroke: #8b98a8;
+        stroke-width: 1.5;
+      }
+
+      .block rect {
+        fill: #1d232b;
+        stroke: var(--hue, #3a4552);
+        stroke-width: 1.2;
+      }
+      .block .title {
+        font-weight: 600;
+        font-size: 11px;
+        fill: var(--hue, #cdd3da);
+      }
+      .block .detail {
+        fill: #a2acb8;
+      }
+      .block.off rect {
+        fill: #111418;
+        stroke: #39414b;
+        stroke-dasharray: 3 3;
+      }
+      .block.off text {
+        fill: #59636e;
+      }
+      .row:hover .block:not(.off) > rect:first-child {
+        fill: #252d37;
+      }
+      .block:hover > rect:first-child {
+        stroke-width: 2.5;
+      }
+
+      .source {
+        --hue: #b8c2cc;
+      }
+      .name {
+        --hue: #e8ecf0;
+      }
+      .preamp {
+        --hue: #7fb3e0;
+      }
+      .gate {
+        --hue: #4cc9b0;
+      }
+      .dyn {
+        --hue: #f0a050;
+      }
+      .insert {
+        --hue: #b48cf0;
+      }
+      .eq {
+        --hue: #7ed37e;
+      }
+      .fader.live {
+        --hue: #7ed37e;
+      }
+      .fader.mute {
+        --hue: #e5484d;
+      }
+      .out {
+        --hue: #f5d90a;
+      }
+
+      .block rect.swatch {
+        stroke: none;
+      }
+      .eq .zero {
+        stroke: #3a4552;
+      }
+      .eq .grid {
+        stroke: #2a323c;
+      }
+      .eq .curve {
+        fill: none;
+        stroke: #7ed37e;
+        stroke-width: 1.5;
+      }
+      .eq .curve.off {
+        stroke: #59636e;
+      }
+      .eq circle {
+        fill: #cdd3da;
+      }
+      .fader .track {
+        fill: #2a323c;
+        stroke: none;
+      }
+      .fader .level {
+        fill: var(--hue);
+        stroke: none;
+      }
+
+      /* zoomed out: big names, no fine print */
+      .far-label {
+        display: none;
+        font-size: 26px;
+        font-weight: 700;
+        fill: #e8ecf0;
+      }
+      .far .far-label {
+        display: inline;
+      }
+      .far .name .title,
+      .far .detail {
+        display: none;
+      }
+      .far .block .title {
+        font-size: 15px;
+      }
+
+      #tip {
+        position: fixed;
+        pointer-events: none;
+        background: #0b0d10ee;
+        border: 1px solid #3a4552;
+        border-radius: 6px;
+        padding: 6px 9px;
+        color: #cdd3da;
+        font-size: 12px;
+        max-width: 520px;
+      }
+      #tip pre {
+        margin: 4px 0 0;
+        font-size: 11px;
+        color: #9fb0c2;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <svg><g id="world"></g></svg>
+    <div id="tip" hidden></div>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

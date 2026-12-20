@@ -1,6 +1,8 @@
 # soundboard
 
-Scene files and channel presets for the church's Behringer X32. This is not a web project: there's no index.html, and the homepage ignores it.
+Scene files and channel presets for the church's Behringer X32, plus a routing diagram page. The homepage ignores it (no README or image.png).
+
+- `index.html` + `main.js` draw a zoomable SVG diagram of a scene (http://localhost:3000/soundboard/), one row per input strip from jack to main LR. Drop a `.scn` file onto the page to view it. `scn.js` parses a scene into a model and `eq.js` computes EQ curves. Hovering a block shows the scene lines behind it. Iteration 1 of a larger plan: next come the bus send grid with pre/post taps, then buses, FX, outputs and physical destinations.
 
 - `master.scn` is the scene to start each week from. When it changes, push it to the board and save it as that week's scene (see below).
 - `presets/NNN-Name.chn` are the channel presets in the board's library, one per slot (`NNN` is the slot, 001–100). `getpresets.mjs` writes them.
