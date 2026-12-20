@@ -232,17 +232,51 @@
       .celltap {
         fill: #6c7886;
       }
+      .cellval {
+        text-anchor: start;
+      }
+      .focusing .feed.loop.hl {
+        stroke: #d6409f;
+        opacity: 1;
+        stroke-width: 2.5;
+      }
       .far .cellval,
       .far .celltap {
         display: none;
       }
       .paths path {
         fill: none;
-        stroke-width: 1.5;
-        display: none;
+        stroke-width: 1.2;
+        opacity: 0.55;
       }
-      .paths path.hl {
-        display: inline;
+      .paths path.dead {
+        opacity: 0.2;
+      }
+      .focusing .paths path {
+        opacity: 0.08;
+      }
+      .focusing .paths path.hl {
+        opacity: 1;
+        stroke-width: 2;
+      }
+      .griddest {
+        font-size: 9px;
+        text-anchor: middle;
+        fill: #6c7886;
+      }
+      .mixname {
+        font-size: 12px;
+        font-weight: 700;
+        text-anchor: middle;
+        fill: #e8ecf0;
+      }
+      .feed.loop {
+        stroke: #d6409f;
+        stroke-dasharray: none;
+        opacity: 0.6;
+      }
+      .feed.loop.dead {
+        opacity: 0.25;
       }
 
       /* outputs panel */
