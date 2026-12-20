@@ -80,7 +80,8 @@ struct Params {
   /**
    * Which way fog scatters light, from -1 (back where it came from) through
    * 0 (every direction evenly) to 1 (straight on). Real haze is around 0.7,
-   * so fog glows brightest looking toward a light.
+   * so fog glows brightest looking toward a light. On a planet this holds
+   * the aerosol fraction at 550 nm instead.
    */
   fogForward: f32,
   /**
@@ -165,6 +166,9 @@ struct Params {
   atmosphere: vec4f,
   /** The atmosphere's radius where it's params.fogDensity thick */
   atmosphereBase: f32,
+  minerals: f32,
+  translucency: f32,
+  planetId: i32,
 }
 
 const NONE = 0xffffffffu;

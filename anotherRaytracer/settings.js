@@ -55,6 +55,9 @@ export const defaults = {
   wispSize: 20,
   /** 0 for gray fog, up to 1 for sky blue; see `fogBlue` in shaders/common.js. Scenes can change this default. */
   fogBlue: 0,
+  // Planet-only surface response. Zero preserves the original finish.
+  minerals: 0,
+  translucency: 0,
   /** How uneven surfaces are, 0 for mathematically smooth; see `detail` in shaders/common.js */
   detail: 1,
   /** The fraction of light the lens spreads into a glow; see shaders/glow.js */
@@ -93,6 +96,10 @@ export const settings = {...defaults};
 for (const [key, value] of Object.entries(defaults)) {
   const param = urlParams.get(key);
   if (param === null) continue;
+  if (typeof value === 'number' && !Number.isFinite(Number(param))) {
+    urlParams.delete(key);
+    continue;
+  }
   Object.assign(settings, {
     [key]:
       typeof value === 'number'
@@ -128,6 +135,8 @@ const sceneKeys = [
   'fog',
   'fogForward',
   'fogBlue',
+  'minerals',
+  'translucency',
   'wisps',
   'wispSize',
   'dof',

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {environmentMap} from './environment.js';
 import {decodeHDR} from './rgbe.js';
 import {scenes} from './scenes.js';
+import {grabRotation, around, align} from './navigation.js';
+import {dot, normalize, sub} from './vec.js';
 import {
   fractal,
   fractalTypes,
@@ -17,6 +19,8 @@ import {
   bottomOf,
   hitObject,
   packObjects,
+  relativeToEye,
+  ownAxes,
 } from './shapes.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 0.0001, `${a} vs ${b}`);
@@ -169,4 +173,71 @@ test('sphereflake lowest sphere touches the floor at every depth', () => {
     const {t} = hitObject([o], [0, -2, 0], [0, 1, 0]);
     near(t, 2);
   }
+});
+
+test('planet upload preserves near-eye coordinates and original editable objects', () => {
+  const {objects} = scenes.planet();
+  const original = structuredClone(objects);
+  const eye = [-75.6714012, -32.6014034, -5.6155045];
+  const [sun, bulb] = relativeToEye(objects, eye);
+  assert.deepEqual(objects, original);
+  const packed = packObjects([sun, bulb]);
+  const axes = ownAxes(bulb.turn, bulb.tilt);
+  assert.equal(packed[63], 1);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(packed[i], Math.fround(objects[0].center[i] - eye[i]));
+    const local =
+      axes[i].reduce((v, a, j) => v + a * (eye[j] - objects[1].center[j]), 0) /
+      bulb.radius;
+    assert.equal(packed[60 + i], Math.fround(local));
+  }
+  const dir = eye.map((x) => -x / Math.hypot(...eye));
+  const before = hitObject(objects, eye, dir);
+  const after = hitObject([sun, bulb], [0, 0, 0], dir);
+  assert.equal(before.index, 1);
+  near(before.t, after.t);
+});
+
+test('orbital and near-surface picks agree after translating the planet', () => {
+  const {objects} = scenes.planet();
+  const eye = [0, 110, 0];
+  const dir = [0, -1, 0];
+  const initial = hitObject(objects, eye, dir);
+  assert.equal(initial.index, 1);
+  const close = [0, 110 - initial.t + 0.001, 0];
+  const local = relativeToEye(objects, close);
+  const distance = hitObject(local, [0, 0, 0], dir).t;
+  near(distance, 0.001);
+});
+
+test('looking keeps a grabbed off-axis ray under the cursor without screen twist', () => {
+  const forward = [0, 0, -1];
+  const old = normalize([-0.61, 0.33, -1]);
+  const next = normalize([0.74, 0.21, -1]);
+  const rotate = grabRotation(next, old, forward);
+  const right = rotate([1, 0, 0]),
+    up = rotate([0, 1, 0]);
+  near(dot(rotate(next), old), 1);
+  near(right[1], up[0]);
+  near(dot(right, up), 0);
+  near(dot(align(forward, [0, 0, 1])(forward), forward), -1);
+});
+
+test('orbit preserves the screen location and range of an off-centre subject at 35 degrees roll', () => {
+  const a = (35 * Math.PI) / 180,
+    c = Math.cos(a),
+    s = Math.sin(a);
+  const initial = {
+    position: [3, 7, 12],
+    forward: [0, 0, -1],
+    right: [c, s, 0],
+    up: [-s, c, 0],
+  };
+  const point = [2, 9, 6];
+  const next = around(initial, point, 0.55, -0.42);
+  const before = sub(point, initial.position),
+    after = sub(point, next.position);
+  near(Math.hypot(...before), Math.hypot(...after));
+  near(dot(before, initial.right), dot(after, next.right));
+  near(dot(before, initial.forward), dot(after, next.forward));
 });

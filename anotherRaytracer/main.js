@@ -3,6 +3,7 @@
 
 import {frameView, loadCamera} from './camera.js';
 import './controls.js';
+import {resetNavigation} from './planet.js';
 import {loadEdits, saveEdits, showEdit} from './editor.js';
 import {showScene} from './panel.js';
 import * as renderer from './renderer.js';
@@ -12,12 +13,6 @@ const canvas = /** @type {HTMLCanvasElement} */ (
   document.querySelector('canvas')
 );
 const stats = /** @type {HTMLElement} */ (document.querySelector('#stats'));
-
-/** @type {HTMLElement} */ (document.querySelector('#hints')).textContent =
-  matchMedia('(pointer: coarse)').matches
-    ? 'drag: orbit · pinch: zoom · two fingers: pan · tap: select and focus'
-    : 'drag: orbit · shift/right drag: pan · scroll: zoom · ' +
-      'click: select and focus · ← →: scenes · space: pause · r: reset view';
 
 const detailed = urlParams.has('timing');
 const loop = () => {
@@ -49,6 +44,7 @@ new ResizeObserver(() => renderer.resize()).observe(canvas);
 showScene();
 loadEdits();
 loadCamera();
+resetNavigation();
 // Drop anything in the URL that matches the defaults
 saveSettings();
 saveEdits();

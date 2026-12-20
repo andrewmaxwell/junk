@@ -11,6 +11,7 @@ import {
   isBounded,
   packHierarchy,
   packObjects,
+  relativeToEye,
 } from './shapes.js';
 import {denoiseShader} from './shaders/denoise.js';
 import {displayShader} from './shaders/display.js';
@@ -405,7 +406,21 @@ const bind = () => {
 
 /** Sizes the image to the canvas, and makes buffers to match */
 export const resize = () => {
-  const target = navigating ? Math.min(0.5, settings.scale) : settings.scale;
+  // A frames-in-flight queue of two at full preview size makes expensive
+  // fractal shots lag behind the pointer. Bound the moving pixel count.
+  const target = navigating
+    ? Math.min(
+        settings.scale,
+        settings.scene === 'planet'
+          ? Math.min(
+              0.5,
+              Math.sqrt(
+                85000 / Math.max(1, canvas.clientWidth * canvas.clientHeight),
+              ),
+            )
+          : 0.5,
+      )
+    : settings.scale;
   // The largest binding uses 32 bytes per pixel. Limit total working memory
   // too, since all the guides and denoiser history together take 208 B/px.
   const area = Math.max(1, canvas.clientWidth * canvas.clientHeight);
@@ -461,12 +476,24 @@ export const resize = () => {
   restart();
 };
 
+/** @type {import('./shapes.js').Shape[]} */
+let worldObjects = [];
+/** @type {number[] | null} */
+let renderOrigin = null;
+
+/** @type {(objects: import('./shapes.js').Shape[], lasers?: import('./photons.js').Laser[]) => void} */
+export const setObjects = (objects, lasers = []) => {
+  worldObjects = objects;
+  renderOrigin = null;
+  uploadObjects(objects, lasers);
+};
+
 /**
  * Sends objects to the GPU: lights first and teapots and diamonds last, as the shader
  * expects, and where photons come from, including lasers
  * @type {(objects: import('./shapes.js').Shape[], lasers?: import('./photons.js').Laser[]) => void}
  */
-export const setObjects = (objects, lasers = []) => {
+const uploadObjects = (objects, lasers = []) => {
   const simple = objects.filter((o) => !isBounded(o)).length;
   objectNodes = simple >= HIERARCHY_MIN ? objects.length : 0xffffffff;
   const objectData = packObjects(objects);
@@ -618,7 +645,7 @@ export const isDone = () =>
  * @typedef {{
  *   position: number[], forward: number[], right: number[], up: number[],
  *   zoom: number, lensRadius: number, focus: number, detailScale: number,
- *   air: number[], fog: number,
+ *   air: number[], fog: number, planetId: number,
  *   gathers: number, selected: number, exporting?: boolean,
  * }} FrameView
  */
@@ -635,7 +662,16 @@ const writeParams = (
   hdr = view.hdr,
   overlays = true,
 ) => {
-  paramsF32.set(v.position, 0);
+  // The planet scene has no lasers. Move its whole world, including
+  // emitters, into the eye frame only when the eye or objects change.
+  if (
+    v.planetId >= 0 &&
+    (!renderOrigin || v.position.some((x, i) => x !== renderOrigin?.[i]))
+  ) {
+    uploadObjects(relativeToEye(worldObjects, v.position));
+    renderOrigin = v.position;
+  }
+  paramsF32.set(renderOrigin ? [0, 0, 0] : v.position, 0);
   paramsU32[3] = frame;
   paramsF32.set(v.forward, 4);
   paramsU32[7] = sweepSeed;
@@ -693,6 +729,11 @@ const writeParams = (
   paramsU32[62] = envHeight;
   paramsF32[63] = (settings.rotation * Math.PI) / 180;
   paramsF32.set(v.air, 64);
+  if (renderOrigin)
+    for (let i = 0; i < 3; i++) paramsF32[64 + i] = v.air[i] - renderOrigin[i];
+  paramsF32[69] = Math.max(0, Math.min(1, settings.minerals));
+  paramsF32[70] = Math.max(0, Math.min(1, settings.translucency));
+  paramsU32[71] = v.planetId;
   device.queue.writeBuffer(paramsBuffer, 0, paramsData);
 };
 
@@ -768,7 +809,10 @@ const render = (
     const reproject = trace && frame === 0;
     if (!historyView) encoder.clearBuffer(pixelBuffers.prior);
     const then = historyView ?? v;
-    temporalF32.set(then.position, 0);
+    temporalF32.set(
+      then.position.map((x, i) => x - (renderOrigin?.[i] ?? 0)),
+      0,
+    );
     temporalU32[3] = +(reproject && !!historyView);
     temporalF32.set(then.forward, 4);
     const samples = samplesPerPixel + (trace ? samplesPerFrame : 0);
@@ -865,7 +909,9 @@ const render = (
  * paused, as many as the GPU keeps up with, or redraws if asked to
  */
 export const step = (/** @type {() => FrameView} */ describe) => {
-  const navigate = performance.now() < settleAt && settings.scale > 0.5;
+  const navigate =
+    performance.now() < settleAt &&
+    (settings.scale > 0.5 || settings.scene === 'planet');
   if (navigate !== navigating && !view.paused) {
     navigating = navigate;
     resize();

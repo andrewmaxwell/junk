@@ -292,7 +292,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
           if (!laser) { return; }
           if (rand() >= FOG_ALBEDO) { return; }
           o += d * scatter.dist;
-          d = samplePhase(d);
+          let nextFog = samplePhase(d);
+          let ph = phase(d, nextFog);
+          power *= ph.rgb / ph.w;
+          d = nextFog;
           continue;
         }
       } else {

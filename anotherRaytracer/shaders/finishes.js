@@ -32,6 +32,9 @@ struct Surface {
   tangent: vec3f,
   stretch: f32,
   sheen: f32,
+  coverage: f32,
+  skyAxis: vec3f,
+  skyWeight: f32,
 }
 
 /**
@@ -57,11 +60,29 @@ fn fractalColor(obj: Shape, p: vec3f, n: vec3f) -> vec3f {
 fn surfaceAt(s: u32, p: vec3f, n: vec3f, v: vec3f, depth: i32) -> Surface {
   let obj = objects[s];
   let kind = u32(obj.finish.x);
-  var surf = Surface(obj.colorMaterial.rgb, n, n, roughness(s), perpendicular(n), 1., 0.);
+  var surf = Surface(obj.colorMaterial.rgb, n, n, roughness(s), perpendicular(n), 1., 0., obj.surface.x, n, 0.);
+  let planet = isPlanet(obj);
+  if (planet && params.fogDensity > 0. && i32(obj.colorMaterial.w) == DIFFUSE) {
+    // Tangent-facing walls have the most to gain from sampling skylight.
+    surf.skyAxis = normalize(p - obj.centerRadius.xyz);
+    surf.skyWeight = 0.32 * (1. - abs(dot(n, surf.skyAxis)));
+  }
   // Mandelbulbs' colors are their shape's, not surface detail, so they
   // don't need it
   if (kind == FINISH_FRACTAL) {
-    if (i32(obj.normalShape.w) == MANDELBULB) { surf.color = fractalColor(obj, p, n); }
+    if (i32(obj.normalShape.w) == MANDELBULB) {
+      surf.color = fractalColor(obj, p, n);
+      if (planet && params.minerals > 0.) {
+        // Read the orbit left by fractalColor. Pale, matte outcrops
+        // alternate with polished seams along the folded coordinate planes.
+        let seam = 1. - smoothstep(0.012,0.16,min(bulbTrap.x,bulbTrap.z));
+        let exposed = smoothstep(0.2,0.95,dot(n,normalize(p-obj.centerRadius.xyz)));
+        let dust = params.minerals * (1.-seam) * (0.35+0.65*exposed);
+        surf.alpha = mix(surf.alpha, min(1.,surf.alpha+0.23), dust);
+        surf.coverage *= 1.-0.55*dust;
+        surf.color = mix(surf.color, sqrt(surf.color), 0.15*dust);
+      }
+    }
     return surf;
   }
   if (params.detail <= 0.) { return surf; }

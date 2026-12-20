@@ -166,10 +166,131 @@
           font-size: 13px;
         }
       }
+      #navigation {
+        position: fixed;
+        left: 12px;
+        top: 12px;
+        color: #eee;
+        user-select: none;
+        font-size: 12px;
+      }
+      #navigation > div {
+        display: flex;
+        gap: 2px;
+        padding: 3px;
+        border: 1px solid #fff2;
+        border-radius: 10px;
+        background: #101216e8;
+        box-shadow: 0 2px 10px #0003;
+      }
+      #navigation button {
+        background: transparent;
+        color: inherit;
+        font: 500 12px system-ui;
+        cursor: pointer;
+        border: none;
+        border-radius: 6px;
+        padding: 7px 9px;
+      }
+      #navigation button:hover {
+        background: #ffffff1c;
+      }
+      #navigation button[aria-pressed='true'] {
+        background: #f4c17d;
+        color: #26190e;
+      }
+      #navigation button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      #navigation i {
+        border-left: 1px solid #fff3;
+        margin: 5px 2px;
+      }
+      #navHelp {
+        position: absolute;
+        margin-top: 6px;
+        background: #101216ed;
+        border-radius: 10px;
+        padding: 12px 14px;
+        width: min(284px, 83vw);
+        line-height: 1.65;
+        max-height: 60vh;
+        overflow-y: auto;
+      }
+      #navHelp b {
+        color: #ffcd89;
+      }
+      #anchor {
+        position: fixed;
+        pointer-events: none;
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        border: 2px solid #ffcd89;
+        box-shadow:
+          0 0 3px black,
+          inset 0 0 3px black;
+        transform: translate(-50%, -50%);
+      }
+      @media (max-width: 665px) {
+        #navigation {
+          top: 40px;
+          left: 5px;
+        }
+        #navigation button {
+          padding: 7px 6px;
+        }
+      }
     </style>
   </head>
   <body>
     <canvas></canvas>
+    <nav id="navigation" aria-label="Planet camera" hidden>
+      <div>
+        <button data-mode="look" title="Drag the view to look around from here">
+          Look
+        </button>
+        <button
+          data-mode="slide"
+          title="Move sideways at the grabbed depth (right-drag)"
+        >
+          Slide
+        </button>
+        <button
+          data-mode="orbit"
+          title="Circle the point you grab (Option/Alt-drag)"
+        >
+          Orbit
+        </button>
+        <i></i>
+        <button id="globe" title="See the whole planet, then drag to spin it">
+          Globe
+        </button>
+        <button id="back" title="Undo camera movement (Z)">↶ Back</button>
+        <button
+          id="helpToggle"
+          aria-label="Camera help"
+          aria-controls="navHelp"
+        >
+          ?
+        </button>
+      </div>
+      <section id="navHelp" hidden>
+        <b>Globe</b> shows the whole planet. Drag to spin it, then double-click
+        a ridge to fly in.<br />
+        <b>Look</b> turns in place. Pull the scene in the direction you want it
+        to move.<br />
+        <b>Slide</b> or right-drag moves the camera sideways.<br />
+        <b>Orbit</b> or Option-drag circles the point you grab.<br />
+        <b>Scroll</b> toward the pointer. Click to focus, Shift-click to center,
+        double-click to move closer.<br />
+        <b>Shift + Option-drag</b> upward to straighten. Option-click places the
+        sun. ⌘/Ctrl-click edits the object.<br />
+        <b>Z</b> goes back one camera move.
+      </section>
+    </nav>
+    <div id="anchor" hidden></div>
     <div id="stats"></div>
     <div id="caption" class="hidden">
       <button class="prev" aria-label="Previous scene">‹</button>

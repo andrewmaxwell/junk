@@ -159,6 +159,10 @@ fn ownSpace(o: vec3f, d: vec3f, s: Shape) -> array<vec3f, 2> {
   let x = s.uHalf.xyz;
   let y = s.vHalf.xyz;
   let z = s.normalShape.xyz;
+  if (i32(s.normalShape.w) == MANDELBULB && s.dimensions.w == 1.) {
+    let basis = transpose(mat3x3f(x,y,z));
+    return array(s.dimensions.xyz + (basis * o)/r, (basis * d)/r);
+  }
   let rel = (o - s.centerRadius.xyz) / r;
   return array(vec3f(dot(rel, x), dot(rel, y), dot(rel, z)), vec3f(dot(d, x), dot(d, y), dot(d, z)) / r);
 }

@@ -196,9 +196,8 @@ fn roughness(s: u32) -> f32 {
  * this cosine, but at least a quarter of its coverage, so faint reflections
  * of lit things, not just of lights, still get found.
  */
-fn coatChance(s: u32, cosV: f32) -> f32 {
+fn coatChance(s: u32, coverage: f32, cosV: f32) -> f32 {
   if (i32(objects[s].colorMaterial.w) == MIRROR) { return 1.; }
-  let coverage = objects[s].surface.x;
   return coverage * mix(fresnelDielectric(cosV, COAT_INDEX), 1., 0.25);
 }
 
@@ -223,7 +222,7 @@ fn evalSurface(s: u32, surf: Surface, v: vec3f, l: vec3f, bsdf: ptr<function, ve
   let n = surf.coatNormal;
   let metal = i32(objects[s].colorMaterial.w) == MIRROR;
   let color = surf.color;
-  let coverage = select(objects[s].surface.x, 1., metal);
+  let coverage = select(surf.coverage, 1., metal);
   let cosV = max(dot(n, v), 1e-6);
   let cosL = dot(n, l);
   var glossy = vec3f(0.);
@@ -284,8 +283,15 @@ fn evalSurface(s: u32, surf: Surface, v: vec3f, l: vec3f, bsdf: ptr<function, ve
   }
   *bsdf = paint + glossy;
   evalPaint = paint;
-  let chance = coatChance(s, cosV);
-  return (1. - chance) * max(dot(l, ns), 0.) / PI + chance * glossyPdf;
+  let chance = coatChance(s, surf.coverage, cosV);
+  // A sky sample below the surface folds into the allowed hemisphere.
+  // Include both preimages in its PDF, for direct MIS and continuation.
+  var cosine = max(dot(l, ns), 0.);
+  if (surf.skyWeight > 0.) {
+    let sky = max(0.,dot(l,surf.skyAxis)) + max(0.,dot(reflect(l,ns),surf.skyAxis));
+    cosine = mix(cosine,sky,surf.skyWeight);
+  }
+  return (1. - chance) * cosine / PI + chance * glossyPdf;
 }
 
 
@@ -298,9 +304,13 @@ fn sampleSurface(s: u32, surf: Surface, v: vec3f, choice: f32) -> vec3f {
   let n = surf.coatNormal;
   let ns = surf.normal;
   let u = rand2();
-  if (choice < coatChance(s, max(dot(n, v), 0.))) {
+  if (choice < coatChance(s, surf.coverage, max(dot(n, v), 1e-6))) {
     let alpha = vec2f(surf.alpha/surf.stretch,surf.alpha*surf.stretch);
     return reflect(-v, visibleGGX(n, v, surf.tangent, alpha, u));
+  }
+  if (surf.skyWeight > 0. && rand() < surf.skyWeight) {
+    let sky = directionAround(surf.skyAxis, sqrt(1.-u.x), 2.*PI*u.y);
+    return select(sky,reflect(sky,ns),dot(sky,ns)<0.);
   }
   return directionAround(ns, sqrt(1. - u.x), 2. * PI * u.y);
 }

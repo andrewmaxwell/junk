@@ -145,10 +145,45 @@ fn gatherVolumePhotons(p: vec3f, d: vec3f, densities: vec3f, lasers: bool) -> ve
       let gap = q - p;
       if (dot(gap, gap) > r * r) { continue; }
       let w = bitcast<vec3f>(vec3u(photonMap[start + 8u], photonMap[start + 9u], photonMap[start + 10u]));
-      sum += phase(w, -d) * bitcast<vec3f>(vec3u(photonMap[start + 4u], photonMap[start + 5u], photonMap[start + 6u]));
+      sum += phase(w, -d).rgb * bitcast<vec3f>(vec3u(photonMap[start + 4u], photonMap[start + 5u], photonMap[start + 6u]));
     }
   }
   return sum / (4. / 3. * PI * r * r * r * max(densities, vec3f(1e-30)));
+}
+
+// Short, bounded random walk inside the bulb. The distance estimator isn't
+// signed reliably inside, so test escape membership along each free flight.
+// A zero length means we couldn't resolve an exit: keep local reflection.
+fn mineralWalk(obj: Shape, p: vec3f, n: vec3f, lift: f32) -> vec4f {
+  let mean = obj.centerRadius.w * 0.00055;
+  let u = rand2();
+  var travel = directionAround(-n, sqrt(1.-u.x),2.*PI*u.y);
+  var q = p - n*lift;
+  _ = boundedDistance(ownSpace(q,vec3f(0.),obj)[0],obj);
+  if (!bulbInside) { return vec4f(p,0.); }
+  var path = 0.;
+  for (var bounce=0; bounce<6; bounce++) {
+    let flight = -mean * log(max(1e-7,1.-rand()));
+    let delta = travel * (flight / 4.);
+    for (var j=0;j<4;j++) {
+      let probe = q+delta;
+      _ = boundedDistance(ownSpace(probe,vec3f(0.),obj)[0],obj);
+      if (!bulbInside) {
+        var lo = q;
+        var hi = probe;
+        for (var k=0; k<8 && length(hi-lo)>lift*0.5;k++) {
+          let mid = (lo+hi)*0.5;
+          _ = boundedDistance(ownSpace(mid,vec3f(0.),obj)[0],obj);
+          if (bulbInside) { lo=mid; } else { hi=mid; }
+        }
+        return vec4f(hi,path+length(hi-q));
+      }
+      path += flight/4.;
+      q = probe;
+    }
+    travel = directionAround(travel, 2.*rand()-1.,2.*PI*rand());
+  }
+  return vec4f(p,0.);
 }
 
 /** Follows one path from the camera, returning the light it carries. */
@@ -272,9 +307,9 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
         let scatterPdf = fogScatterPdf(local, exp(-densities * eq.x)) * pick;
         var weight = powerHeuristic(pdf, scatterPdf);
         let ph = phase(d, ls.xyz);
-        if (params.sampling == 0u) { weight *= powerHeuristic(pick / ls.w, ph); }
+        if (params.sampling == 0u) { weight *= powerHeuristic(pick / ls.w, ph.w); }
         let scattered = transmittance * local * FOG_ALBEDO;
-        let c = through * emitted(light, ls.xyz) * scattered * visible * (ph * weight * ls.w / pdf);
+        let c = through * emitted(light, ls.xyz) * scattered * visible * (ph.rgb * weight * ls.w / pdf);
         color += tint * c * select(indirectScale(c), 1., seenByCamera);
       }
     }
@@ -318,8 +353,8 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       let p = o + d * fogDist;
 
       // Direct light, as for diffuse surfaces below, weighted against the
-      // equiangular sample above if there was one. Fog scatters light evenly
-      // in all directions.
+      // equiangular sample above if there was one. The phase PDF also competes
+      // with the light sample.
       if (fogLit) {
         bounceTotal = lightGuessTotal(p, vec3f(0.), false);
         let light = pickLight(p, vec3f(0.), false, rand2().x, bounceTotal);
@@ -334,14 +369,14 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
             weight = powerHeuristic(scatterPdf, eqPdf);
           }
           let ph = phase(d, ls.xyz);
-          if (params.sampling == 0u) { weight *= powerHeuristic(pick / ls.w, ph); }
-          let c = through * emitted(light, ls.xyz) * visible * (ph * weight * ls.w / pick);
+          if (params.sampling == 0u) { weight *= powerHeuristic(pick / ls.w, ph.w); }
+          let c = through * emitted(light, ls.xyz) * visible * (ph.rgb * weight * ls.w / pick);
           color += tint * c * select(indirectScale(c), 1., seenByCamera);
         }
       }
 
-      // Indirect light: scatter in a random direction. Its density equals
-      // the phase function, so the throughput is unchanged.
+      // Indirect light: scatter in a random direction. Correct each channel for
+      // its own mixture of molecular and aerosol scattering.
       // Caustics: light that reached here through glass or off mirrors
       if (params.pairCount > 0u && gathers < params.gathers) {
         gathers++;
@@ -366,7 +401,9 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       }
 
       let next = samplePhase(d);
-      bouncePdf = phase(d, next);
+      let scatterPhase = phase(d, next);
+      bouncePdf = scatterPhase.w;
+      through *= scatterPhase.rgb / bouncePdf;
       passed = 0.;
       seenByCamera = false;
       guided = true;
@@ -406,7 +443,7 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
       through /= q;
     }
 
-    let p = o + d * end;
+    var p = o + d * end;
     // How far rays leaving here start off the surface
     let lift = surfaceLift(shape, p);
     var n = shape.normalShape.xyz;
@@ -429,16 +466,32 @@ fn trace(origin: vec3f, direction: vec3f) -> vec3f {
     }
     // Normals facing the side the ray came from
     let into = dot(facet, d) < 0.;
-    let nl = select(-facet, facet, into);
+    var nl = select(-facet, facet, into);
     let smoothNl = select(-n, n, into);
 
     if (!isSmooth(s)) {
-      let surf = surfaceAt(s,p,smoothNl,-d,depth);
-      let ns = surf.normal;
+      var surf = surfaceAt(s,p,smoothNl,-d,depth);
       if (guideHit && seenByCamera) {
         guideAlbedo = surf.color;
-        guideNormal = ns;
+        guideNormal = surf.normal;
       }
+      // Replace a fraction of the local response; never add a glow.
+      // Preserve the first-hit guides. At the remote exit use a diffuse
+      // lobe for both direct light and the continuation, without a coat.
+      if (params.translucency > 0. && isPlanet(shape) && material == DIFFUSE &&
+          into && lift < shape.centerRadius.w*0.00055 && rand() < 0.45*params.translucency) {
+        let exitPoint = mineralWalk(shape,p,nl,lift);
+        if (exitPoint.w > lift) {
+          p = exitPoint.xyz;
+          nl = distanceNormal(shape,p);
+          surf.normal = nl;
+          surf.coatNormal = nl;
+          surf.coverage = 0.;
+          let optical = exitPoint.w / (shape.centerRadius.w*0.002);
+          surf.color = sqrt(surf.color)*exp(-(1.-surf.color)*optical);
+        }
+      }
+      let ns = surf.normal;
       var bsdf: vec3f;
       // Which light to aim at, and whether to bounce off the glossy coat
       let choices = rand2();

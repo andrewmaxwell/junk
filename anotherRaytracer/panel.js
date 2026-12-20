@@ -1,8 +1,15 @@
 // The settings panel, and what each kind of change does to the image.
 
+import {home, resetNavigation} from './planet.js';
 import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
-import {frameView, resetCamera} from './camera.js';
-import {addObjectsFolder, saveEdits, select} from './editor.js';
+import {
+  camera,
+  cameraMoved,
+  frameView,
+  resetCamera,
+  sunView,
+} from './camera.js';
+import {addObjectsFolder, objectsEdited, saveEdits, select} from './editor.js';
 import * as renderer from './renderer.js';
 import {captions, scenes} from './scenes.js';
 import {
@@ -44,6 +51,16 @@ let captionTimer = 0;
 /** Shows what the scene is for a few seconds, longer if hovered */
 const showCaption = () => {
   const name = settings.scene;
+  /** @type {HTMLElement} */ (document.querySelector('#hints')).textContent =
+    matchMedia('(pointer: coarse)').matches
+      ? scene.atmosphere
+        ? 'Drag the scene · pinch to zoom · double-tap to approach'
+        : 'drag: orbit · pinch: zoom · two fingers: pan · tap: select and focus'
+      : scene.atmosphere
+        ? 'Drag the scene · scroll to zoom · double-click to approach · Globe to explore · Z to go back · Shift + Option/Alt-drag upward to straighten'
+        : 'drag: orbit · shift/right drag: pan · scroll: zoom · ' +
+          'click: select and focus · ← →: scenes · space: pause · r: reset view';
+
   /** @type {HTMLElement} */ (caption.querySelector('b')).textContent = name;
   /** @type {HTMLElement} */ (caption.querySelector('span')).textContent =
     captions[/** @type {keyof typeof captions} */ (name)] ?? '';
@@ -57,6 +74,8 @@ caption.addEventListener('pointerleave', showCaption);
 /** Shows the scene settings.scene names, from the start */
 export const showScene = () => {
   loadScene();
+  resetNavigation();
+  showMapSettings();
   resetCamera();
   select(-1);
   saveEdits();
@@ -141,7 +160,7 @@ gui
   .onChange(brightnessChanged);
 
 const pause = gui.add(view, 'paused').name('pause').listen();
-const reset = gui.add({reset: resetCamera}, 'reset').name('Reset view');
+const reset = gui.add({reset: home}, 'reset').name('Reset view');
 const formats = /** @type {const} */ (['HDR JPG', 'HDR PNG', 'SDR PNG']);
 const formatMenu = document.createElement('select');
 formatMenu.setAttribute('aria-label', 'Image format');
@@ -162,6 +181,12 @@ picker.append(formatMenu);
 actions.append(pause.domElement, reset.domElement, save.domElement, picker);
 
 const display = gui.addFolder('Photography').close();
+display
+  .add(camera, 'roll', -180, 180, 0.1)
+  .name('camera roll (°)')
+  .onChange(cameraMoved)
+  .listen().domElement.title =
+  'Shift + Option/Alt-drag from bottom to top to straighten a subject. Click with those keys to level the view.';
 display
   .add(settings, 'fov', 1, 120, 0.1)
   .name('field of view (°)')
@@ -195,7 +220,45 @@ const rotation = lighting
   .add(settings, 'rotation', -180, 180, 1)
   .name('rotation (°)')
   .onChange(changed);
+// The sun where the camera looks, in scenes that have one: these move
+// the sun itself, which the URL keeps with the other objects' edits
+const sunHeight = lighting
+  .add(sunView, 'height', -30, 90, 0.1)
+  .name('sun height (°)')
+  .onChange(objectsEdited)
+  .listen();
+const sunTurn = lighting
+  .add(sunView, 'turn', -180, 180, 0.1)
+  .name('sun direction (°)')
+  .onChange(objectsEdited)
+  .listen();
+const sunSize = lighting
+  .add(sunView, 'diameter', 0.25, 5, 0.01)
+  .name('sun diameter (°)')
+  .onChange(objectsEdited)
+  .listen();
+const density = lighting
+  .add(settings, 'fog', 0, 0.02, 0.0001)
+  .onChange(changed);
+const scattering = lighting
+  .add(settings, 'fogForward', 0, 0.85, 0.01)
+  .name('aerosol fraction')
+  .onChange(changed);
+const minerals = lighting
+  .add(settings, 'minerals', 0, 1, 0.01)
+  .name('mineral variation')
+  .onChange(changed);
+const translucency = lighting
+  .add(settings, 'translucency', 0, 1, 0.01)
+  .onChange(changed);
 const showMapSettings = () => {
+  density.max(scene.atmosphere ? 0.08 : 0.02).updateDisplay();
+  minerals.show(!!scene.atmosphere);
+  translucency.show(!!scene.atmosphere);
+  scattering.show(!!scene.atmosphere);
+  sunSize.show(scene.sun !== undefined);
+  sunHeight.show(scene.sun !== undefined);
+  sunTurn.show(scene.sun !== undefined);
   const enabled = settings.environment !== 'off';
   intensity.show(enabled);
   rotation.show(enabled);
@@ -242,7 +305,6 @@ input.onchange = () => {
   };
   worker.postMessage(file);
 };
-lighting.add(settings, 'fog', 0, 0.02, 0.0001).onChange(changed);
 lighting
   .add(settings, 'dispersion', 0, 5, 0.1)
   .name('glass dispersion')

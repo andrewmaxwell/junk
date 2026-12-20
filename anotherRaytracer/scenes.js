@@ -33,10 +33,11 @@ import {cross, normalize} from './vec.js';
  *   camera: {position: number[], target: number[], zoom: number, focus?: number},
  *   sky?: {sun: number[], haze?: number},
  *   atmosphere?: {around: number, base: number, height: number},
+ *   sun?: number,
  *   lasers?: import('./photons.js').Laser[],
  *   size?: number,
  *   gathers?: number,
- *   defaults?: {environment?:string,environmentEV?:number,fog?: number, fogForward?: number, fogBlue?: number, wisps?: number, wispSize?: number, dof?: number, dispersion?: number, exposure?: number, contrast?: number, detail?: number, noise?: number},
+ *   defaults?: {environment?:string,environmentEV?:number,fog?: number, fogForward?: number, fogBlue?: number, minerals?: number, wisps?: number, wispSize?: number, dof?: number, dispersion?: number, exposure?: number, contrast?: number, detail?: number, noise?: number},
  * }} Scene
  * The camera orbits `target`, and starts focused on it, or `focus` away if
  * given. `zoom` is the image height at distance 1. `defaults` overrides the
@@ -50,7 +51,8 @@ import {cross, normalize} from './vec.js';
  * default: more lights a room by the light caustics bounce off, at a cost.
  * `atmosphere` makes the fog thin with height around object `around`: the
  * `fog` setting's density at `base` from its center, e times thinner every
- * `height` above that, both as fractions of its radius.
+ * `height` above that, both as fractions of its radius. `sun` is the
+ * index of the light the sun sliders move (see sunView in camera.js).
  */
 
 /** @type {() => Scene} */
@@ -1230,7 +1232,16 @@ function planetScene() {
       zoom: 1.155,
     },
     atmosphere: {around: 1, base: 0.65, height: 0.05},
-    defaults: {dof: 0, detail: 0, exposure: 1, fog: 0.04, fogBlue: 1},
+    sun: 0,
+    defaults: {
+      dof: 0,
+      detail: 0,
+      exposure: 1,
+      fog: 0.04,
+      fogBlue: 1,
+      fogForward: 0.16,
+      minerals: 0.55,
+    },
   };
 }
 

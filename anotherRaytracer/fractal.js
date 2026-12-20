@@ -14,6 +14,12 @@ export const BULB_REACH = 1.3;
 export const BULB_BOTTOM = 1.02 / BULB_REACH;
 /** Iterations of z -> z^power + c */
 export const BULB_ITERATIONS = 8;
+/**
+ * The share of its distance each step along a Mandelbulb takes. Close up,
+ * its distance overstates by up to about half, so full steps jump through
+ * thin walls into the bulb's inside, which shows as smooth, shifting blobs.
+ */
+export const BULB_STRIDE = 0.6;
 
 const mod = (/** @type {number} */ a, /** @type {number} */ m) =>
   a - m * Math.floor(a / m);
@@ -55,8 +61,7 @@ export const bulbDistance = (p, power) => {
   let dr = 1;
   let r = Math.hypot(...z);
   for (let i = 0; i < BULB_ITERATIONS && r <= 2; i++) {
-    const theta =
-      Math.acos(Math.max(-1, Math.min(1, z[1] / Math.max(r, 1e-12)))) * power;
+    const theta = Math.atan2(Math.hypot(z[0], z[2]), z[1]) * power;
     const phi = Math.atan2(z[2], z[0]) * power;
     dr = r ** (power - 1) * power * dr + 1;
     const zr = r ** power;
@@ -73,10 +78,11 @@ export const bulbDistance = (p, power) => {
 /**
  * Where a ray first hits a fractal, or Infinity: from o in direction d in
  * its own space, where it fits in a unit ball, and d is 1 / its radius
- * long, so distances along the ray are the world's.
- * @type {(o: number[], d: number[], distance: (p:number[])=>number, tolerance:number) => number}
+ * long, so distances along the ray are the world's. Each step takes `stride`
+ * of the distance; see BULB_STRIDE.
+ * @type {(o: number[], d: number[], distance: (p:number[])=>number, tolerance:number, stride?: number) => number}
  */
-export const hitFractal = (o, d, distance, tolerance) => {
+export const hitFractal = (o, d, distance, tolerance, stride = 1) => {
   const a = dot(d, d);
   const b = dot(o, d);
   const det = b * b - a * (dot(o, o) - 1);
@@ -84,13 +90,13 @@ export const hitFractal = (o, d, distance, tolerance) => {
   const leave = (-b + Math.sqrt(det)) / a;
   const scale = 1 / Math.sqrt(a);
   let t = Math.max(0, (-b - Math.sqrt(det)) / a);
-  // Mandelbulbs, picked within a millionth of their radius, so clicks find
+  // Mandelbulbs, picked within 0.4 millionths of their radius, so clicks find
   // the detail of close-ups, creep up on it
   for (let i = 0; i < 3000 && t < leave; i++) {
     const p = o.map((x, k) => x + d[k] * t);
     const dist = distance(p) * scale;
     if (dist < tolerance) return t;
-    t += dist;
+    t += dist * stride;
   }
   return Infinity;
 };

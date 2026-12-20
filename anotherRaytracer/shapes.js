@@ -5,6 +5,7 @@ import {DIAMOND_BOTTOM, hitDiamond} from './diamond.js';
 import {
   BULB_BOTTOM,
   BULB_REACH,
+  BULB_STRIDE,
   bulbDistance,
   spongeDistance,
   SPONGE_HALF,
@@ -409,6 +410,23 @@ export const packObjects = (objects) =>
     }),
   );
 
+/**
+ * Translate before rounding for GPU upload. The bulb has no box dimensions,
+ * so use those four spare floats for the eye in unit-ball coordinates and
+ * a flag. Small lens, march and bounce offsets then stay in a local frame.
+ * @param {Shape[]} objects
+ * @param {number[]} eye
+ */
+export const relativeToEye = (objects, eye) =>
+  objects.map((obj) => {
+    const center = obj.center.map((c, i) => c - eye[i]);
+    if (obj.shape !== MANDELBULB) return {...obj, center};
+    const local = ownAxes(obj.turn, obj.tilt).map(
+      (axis) => -dot(axis, center) / obj.radius,
+    );
+    return {...obj, center, dimensions: [...local, 1]};
+  });
+
 /** Objects per leaf of the objects' hierarchy */
 const OBJECT_LEAF = 1;
 /** The most a leaf can hold: its node's four index vec4s, one index in each channel */
@@ -481,11 +499,17 @@ export const hitObject = (objects, o, d) => {
       if (isFractal(s) || isSolid(s)) {
         const tolerance =
           s.shape === MANDELBULB
-            ? 1e-6 * s.radius
+            ? 4e-7 * s.radius
             : s.shape === JULIA
               ? Math.max(0.00025, 0.0002 * s.radius)
               : 0.00025;
-        t = hitFractal(ownO, ownD, (p) => boundedDistance(s, p), tolerance);
+        t = hitFractal(
+          ownO,
+          ownD,
+          (p) => boundedDistance(s, p),
+          tolerance,
+          s.shape === MANDELBULB ? BULB_STRIDE : 1,
+        );
       } else t = (s.shape === TEAPOT ? hitTeapot : hitDiamond)(ownO, ownD);
     } else {
       const facing = dot(d, s.normal);

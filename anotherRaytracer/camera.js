@@ -22,6 +22,8 @@ export const camera = {
   target: [0, 0, 0],
   yaw: 0,
   pitch: 0,
+  /** Clockwise image rotation in degrees, relative to the local horizon. */
+  roll: 0,
   distance: 1,
   focus: 1,
 };
@@ -51,14 +53,19 @@ export const cameraMoved = () => {
 };
 
 /** Puts the camera in the URL once it stops moving */
-export const saveCamera = () =>
+export const saveCamera = () => {
+  saveParamSoon('roll', () =>
+    camera.roll ? String(+camera.roll.toFixed(5)) : null,
+  );
   saveParamSoon('camera', () => {
     const value = cameraParam();
     return value === sceneCamera ? null : value;
   });
+};
 
 /** The scene's planet, the object its atmosphere is around, if it has one */
-const planet = () => scene.atmosphere && objects[scene.atmosphere.around];
+export const planet = () =>
+  scene.atmosphere && objects[scene.atmosphere.around];
 
 /** Up at a point: away from the planet's center, or the world's y */
 const upAt = (/** @type {number[]} */ p) => {
@@ -80,7 +87,10 @@ const groundAxes = (/** @type {number[]} */ up) => {
 /** Points the camera back along `back` from the target, from up's point of view */
 const aim = (/** @type {number[]} */ back) => {
   const {x, z} = groundAxes(camera.up);
-  camera.pitch = Math.asin(Math.max(-1, Math.min(1, dot(back, camera.up))));
+  camera.pitch = Math.atan2(
+    dot(back, camera.up),
+    Math.hypot(dot(back, x), dot(back, z)),
+  );
   camera.yaw = Math.atan2(dot(back, x), dot(back, z));
 };
 
@@ -102,6 +112,7 @@ export const relevel = () => {
 export const resetCamera = () => {
   const {position, target} = scene.camera;
   const offset = position.map((p, i) => p - target[i]);
+  camera.roll = 0;
   camera.target = [...target];
   camera.distance = Math.hypot(...offset);
   camera.up = upAt(target);
@@ -114,6 +125,8 @@ export const resetCamera = () => {
 
 /** Moves the camera to where the URL has it, if it does */
 export const loadCamera = () => {
+  const roll = Number(urlParams.get('roll'));
+  camera.roll = Number.isFinite(roll) ? Math.max(-180, Math.min(180, roll)) : 0;
   const values = urlParams.get('camera')?.split('_').map(Number);
   if (values?.length !== 7 || !values.every(isFinite)) return;
   camera.target = values.slice(0, 3);
@@ -127,10 +140,94 @@ export const loadCamera = () => {
  * by their height, which would crop most of the scene on a phone held
  * upright, so narrow screens show at least as much width as a 5:4 one.
  */
-const viewZoom = () =>
+export const viewZoom = () =>
   2 *
   Math.tan((settings.fov * Math.PI) / 360) *
   Math.max(1, 1.25 / (canvas.clientWidth / canvas.clientHeight));
+
+/**
+ * The scene's sun, if it has one, as seen from the target: how high above
+ * the horizon it is, and how far right of the way the camera faces, in
+ * degrees. Setting them moves the sun around the target, keeping its
+ * distance, so the sun stays put in the world as the camera moves on.
+ */
+export const sunView = {
+  // Angular diameter. Preserve irradiance on a sun-facing plane as the
+  // disc grows: its projected solid angle is pi * (radius / distance)^2.
+  get diameter() {
+    const sun = scene.sun === undefined ? null : objects[scene.sun];
+    if (!sun) return 0;
+    const far = Math.hypot(...sun.center.map((c, i) => c - camera.target[i]));
+    return (Math.asin(Math.min(1, sun.radius / far)) * 360) / Math.PI;
+  },
+  set diameter(degrees) {
+    const {sun} = sunFrame();
+    if (!sun || !(degrees > 0 && degrees < 180)) return;
+    const far = Math.hypot(...sun.center.map((c, i) => c - camera.target[i]));
+    const radius = far * Math.sin((degrees * Math.PI) / 360);
+    if (!radius) return;
+    sun.color = sun.color.map((c) => c * (sun.radius / radius) ** 2);
+    sun.radius = radius;
+  },
+  get height() {
+    const {dir, up} = sunFrame();
+    return dir
+      ? (Math.asin(Math.max(-1, Math.min(1, dot(dir, up)))) * 180) / Math.PI
+      : 0;
+  },
+  set height(degrees) {
+    placeSun(degrees, sunView.turn);
+  },
+  get turn() {
+    const {dir, ahead, right} = sunFrame();
+    return dir
+      ? (Math.atan2(dot(dir, right), dot(dir, ahead)) * 180) / Math.PI
+      : 0;
+  },
+  set turn(degrees) {
+    placeSun(sunView.height, degrees);
+  },
+};
+
+/** The sun's direction from the target, and the ground's axes there: up, ahead and right */
+const sunFrame = () => {
+  const sun = scene.sun === undefined ? null : objects[scene.sun];
+  const up = upAt(camera.target);
+  const {forward} = cameraBasis();
+  const level = forward.map((f, i) => f - up[i] * dot(forward, up));
+  // Looking straight down, the ground's own axes stand in for ahead
+  const ahead =
+    Math.hypot(...level) > 1e-6 ? normalize(level) : groundAxes(up).z;
+  const right = cross(ahead, up);
+  const dir = sun && normalize(sun.center.map((c, i) => c - camera.target[i]));
+  return {sun, dir, up, ahead, right};
+};
+
+const placeSun = (/** @type {number} */ height, /** @type {number} */ turn) => {
+  const {sun, up, ahead, right} = sunFrame();
+  if (!sun) return;
+  const far = Math.hypot(...sun.center.map((c, i) => c - camera.target[i]));
+  const [h, t] = [height, turn].map((d) => (d * Math.PI) / 180);
+  sun.center = camera.target.map(
+    (c, i) =>
+      c +
+      far *
+        (Math.cos(h) * (Math.cos(t) * ahead[i] + Math.sin(t) * right[i]) +
+          Math.sin(h) * up[i]),
+  );
+};
+
+/** Put the sun on a sightline while preserving its distance from the target. */
+export const aimSun = (/** @type {number[]} */ d) => {
+  const {sun} = sunFrame();
+  if (!sun) return;
+  const {position, forward} = cameraBasis();
+  const far = Math.hypot(...sun.center.map((c, i) => c - camera.target[i]));
+  const along = camera.distance * dot(forward, d);
+  const det = far * far - camera.distance ** 2 + along ** 2;
+  if (det < 0) return;
+  sun.center = position.map((p, i) => p + d[i] * (along + Math.sqrt(det)));
+};
 
 /** Camera position and unit forward, right and up vectors */
 export const cameraBasis = () => {
@@ -143,7 +240,13 @@ export const cameraBasis = () => {
   );
   const position = target.map((t, i) => t + back[i] * distance);
   const forward = back.map((b) => -b);
-  const right = normalize(cross(forward, camera.up));
+  // Cross(forward, up) degenerates when looking straight down at the globe.
+  const level = x.map((v, i) => v * Math.cos(yaw) - z[i] * Math.sin(yaw));
+  const vertical = cross(level, forward);
+  const angle = (camera.roll * Math.PI) / 180;
+  const right = level.map(
+    (r, i) => r * Math.cos(angle) + vertical[i] * Math.sin(angle),
+  );
   const up = cross(right, forward);
   return {position, forward, right, up};
 };
@@ -192,6 +295,7 @@ export const frameView = () => ({
   detailScale,
   gathers: scene.gathers ?? 1,
   selected: selectedOnGpu(),
+  planetId: planet() ? (scene.atmosphere?.around ?? -1) : -1,
   ...atmosphere(),
 });
 
@@ -208,6 +312,25 @@ export const pointerRay = (
   const d = normalize(forward.map((f, i) => f + right[i] * u + up[i] * v));
   return {position, forward, d};
 };
+
+/**
+ * Encode a full screen frame in the existing horizon-relative URL format.
+ * When the local vertical changes, compensate with roll so the image stays
+ * put. This also handles passing directly over a pole or looking straight down.
+ * @param {number[]} position
+ * @param {number[]} forward
+ * @param {number[]} right
+ */
+export function setFrame(position, forward, right, depth = camera.distance) {
+  camera.distance = depth;
+  camera.target = position.map((p, i) => p + forward[i] * depth);
+  camera.up = upAt(camera.target);
+  aim(forward.map((f) => -f));
+  camera.roll = 0;
+  const base = cameraBasis();
+  camera.roll =
+    (Math.atan2(dot(right, base.up), dot(right, base.right)) * 180) / Math.PI;
+}
 
 /** Pans so the scene moves dx, dy CSS pixels with the pointer */
 export const pan = (/** @type {number} */ dx, /** @type {number} */ dy) => {
@@ -251,12 +374,24 @@ export const pivotAt = (/** @type {number} */ depth) => {
   camera.target = position.map((p, i) => p + forward[i] * depth);
 };
 
+/** Translate a screen drag into the local horizon frame for yaw and pitch. */
+const turn = (
+  /** @type {number} */ dx,
+  /** @type {number} */ dy,
+  /** @type {number} */ scale,
+) => {
+  const angle = (camera.roll * Math.PI) / 180;
+  const x = dx * Math.cos(angle) + dy * Math.sin(angle);
+  const y = dy * Math.cos(angle) - dx * Math.sin(angle);
+  camera.yaw -= x * scale;
+  camera.pitch = Math.max(-1.5, Math.min(1.5, camera.pitch + y * scale));
+};
+
 /** Turns the camera where it stands, by dx, dy CSS pixels of dragging */
 export const look = (/** @type {number} */ dx, /** @type {number} */ dy) => {
   const {position} = cameraBasis();
   const perPixel = viewZoom() / canvas.clientHeight;
-  camera.yaw -= dx * perPixel;
-  camera.pitch = Math.max(-1.5, Math.min(1.5, camera.pitch + dy * perPixel));
+  turn(dx, dy, perPixel);
   const {forward} = cameraBasis();
   camera.target = position.map((p, i) => p + forward[i] * camera.distance);
 };
@@ -271,6 +406,5 @@ export const fly = (/** @type {number[]} */ [x, y, z]) => {
 
 /** Orbits by dx, dy CSS pixels of dragging */
 export const orbit = (/** @type {number} */ dx, /** @type {number} */ dy) => {
-  camera.yaw -= dx * 0.005;
-  camera.pitch = Math.max(-1.5, Math.min(1.5, camera.pitch + dy * 0.005));
+  turn(dx, dy, 0.005);
 };

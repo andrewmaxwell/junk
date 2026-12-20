@@ -1,7 +1,7 @@
 // Fractals, Menger sponges and Mandelbulbs, found by sphere tracing their
 // distance estimates. fractal.js has the same, for picking.
 
-import {TETRA, OCTA, FLAKE, JULIA} from '../fractal.js';
+import {TETRA, OCTA, FLAKE, JULIA, BULB_STRIDE} from '../fractal.js';
 export const fractals = /* wgsl */ `
 const SPONGE = 4;
 
@@ -17,6 +17,10 @@ const BULB_REACH = 1.3;
 
 const BULB_ITERATIONS = 8;
 
+fn isPlanet(s: Shape) -> bool {
+  return params.atmosphere.w > 0. && i32(s.finish.z) == params.planetId && i32(s.normalShape.w) == MANDELBULB;
+}
+
 /**
  * A ray hits a fractal where it gets this close to it, in world units:
  * well inside the EPSILON the next ray starts off the surface
@@ -24,7 +28,7 @@ const BULB_ITERATIONS = 8;
 const FRACTAL_HIT = 2.5e-4;
 
 /**
- * Mandelbulbs are hit within half a pixel, as the camera sees the point,
+ * Mandelbulbs are hit within half a pixel (a quarter on Final planets),
  * but no farther than BULB_HIT and no closer than BULB_FINEST, as fractions
  * of their radius. Finer than a pixel wouldn't show, and their distance
  * estimate creeps up on the surface, so finer takes many more steps. Below
@@ -34,6 +38,7 @@ const FRACTAL_HIT = 2.5e-4;
  */
 const BULB_HIT = 1e-3;
 const BULB_FINEST = 1e-6;
+const PLANET_FINEST = 4e-7;
 
 /** Steps before a ray gives up: one that only grazes it */
 const FRACTAL_STEPS = 300;
@@ -53,11 +58,14 @@ fn surfaceLift(s: Shape, p: vec3f) -> f32 {
 
 /**
  * How close a ray must get to a Mandelbulb of radius r, dist from the
- * camera along its path: half a pixel there
+ * camera along its path. Final uses a tent filter and traces finer ridges
+ * and their shadows on planets once navigation stops.
  */
 fn bulbHit(dist: f32, r: f32) -> f32 {
   let pixel = length(params.camUp) / f32(params.height);
-  return clamp(0.5 * dist * pixel, BULB_FINEST * r, BULB_HIT * r);
+  let fraction = select(0.5, 0.25, params.tent != 0u && params.atmosphere.w > 0.);
+  let finest = select(BULB_FINEST, PLANET_FINEST, params.atmosphere.w > 0.);
+  return clamp(fraction * dist * pixel, finest * r, BULB_HIT * r);
 }
 
 
@@ -95,6 +103,12 @@ fn spongeDistance(p: vec3f, levels: i32) -> f32 {
  */
 var<private> bulbTrap: vec4f;
 
+/** Whether the last bulbDistance's point never escaped: inside the bulb */
+var<private> bulbInside: bool;
+
+/** Most halvings of a step that landed inside a Mandelbulb */
+const CROSSING_HALVINGS = 24;
+
 /**
  * Distance from p to the Mandelbulb of this power, at most: the Mandelbrot
  * set's z -> z^2 + c in 3D, raising a point to a power by multiplying its
@@ -107,14 +121,16 @@ fn bulbDistance(p: vec3f, power: f32) -> f32 {
   var r = length(z);
   bulbTrap = vec4f(abs(z), r * r);
   for (var i = 0; i < BULB_ITERATIONS && r <= 2.; i++) {
-    let theta = acos(clamp(z.y / r, -1., 1.)) * power;
+    r = max(r,1e-15);
+    let theta = atan2(length(z.xz), z.y) * power;
     let phi = atan2(z.z, z.x) * power;
     dr = pow(r, power - 1.) * power * dr + 1.;
     z = pow(r, power) * vec3f(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)) + p;
     r = length(z);
     bulbTrap = min(bulbTrap, vec4f(abs(z), r * r));
   }
-  return 0.5 * log(r) * r / dr;
+  bulbInside = r <= 2.;
+  return 0.5 * log(max(r,1e-15)) * r / dr;
 }
 
 
@@ -221,13 +237,28 @@ fn intersectDistance(o: vec3f, d: vec3f, s: Shape, tMax: f32) -> f32 {
   let steps = select(FRACTAL_STEPS, BULB_STEPS, bulb);
   var tolerance = select(FRACTAL_HIT, max(FRACTAL_HIT, 0.0002*r), i32(s.normalShape.w)==JULIA);
   var t = 0.;
+  var before = 0.;
   var last = 1e30;
   for (var i = 0; i < steps && enter + t < leave; i++) {
     if (bulb) { tolerance = bulbHit(behind + (enter + t) * r, r); }
     let dist = side * boundedDistance(start + u * t, s) * r;
+    // Close up, a Mandelbulb's distance can overstate several times over,
+    // so a step can land inside it, where the distance means nothing.
+    // Halve the step back to where the ray crossed in.
+    if (bulb && bulbInside && i > 0) {
+      var outside = before;
+      var inside = t;
+      for (var k = 0; k < CROSSING_HALVINGS && (inside - outside) * r > tolerance; k++) {
+        let mid = 0.5 * (outside + inside);
+        _ = boundedDistance(start + u * mid, s);
+        if (bulbInside) { inside = mid; } else { outside = mid; }
+      }
+      return (enter + outside) * r;
+    }
     if (dist < tolerance && dist <= last && i > 0) { return (enter + t) * r; }
     last = dist;
-    t += max(dist, tolerance) / r;
+    before = t;
+    t += max(dist * select(1., ${BULB_STRIDE}, bulb), tolerance) / r;
   }
   return tMax;
 }
@@ -245,11 +276,27 @@ fn distanceNormal(s: Shape, p: vec3f) -> vec3f {
   let bulb = 0.5 * bulbHit(length(p - params.camPos), r) / r;
   let base = select(0.5 * FRACTAL_HIT / r, bulb, i32(s.normalShape.w) == MANDELBULB);
   let h = select(base,max(base,0.0001),i32(s.normalShape.w)==JULIA);
+  // Central differences cancel the tetrahedron's directional bias at
+  // extreme magnification. Don't let the stencil collapse below float noise.
+  if (isPlanet(s) && h < 1e-6) {
+    let stepSize = max(4e-7,h);
+    var grad = vec3f(0.);
+    for (var i=0; i<3; i++) {
+      var delta = vec3f(0.);
+      delta[i] = stepSize;
+      let plus = boundedDistance(q+delta,s);
+      grad[i] = plus - boundedDistance(q-delta,s);
+    }
+    if (dot(grad,grad)>1e-30) {
+      return normalize(s.uHalf.xyz*grad.x+s.vHalf.xyz*grad.y+s.normalShape.xyz*grad.z);
+    }
+  }
   var corners = array(vec3f(1., -1., -1.), vec3f(-1., -1., 1.), vec3f(-1., 1., -1.), vec3f(1., 1., 1.));
   var n = vec3f(0.);
   for (var i = 0; i < 4; i++) {
     n += corners[i] * boundedDistance(q + corners[i] * h, s);
   }
+  if (dot(n,n) < 1e-30) { return s.normalShape.xyz; }
   return normalize(s.uHalf.xyz * n.x + s.vHalf.xyz * n.y + s.normalShape.xyz * n.z);
 }
 `;

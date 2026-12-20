@@ -5,14 +5,21 @@ A progressive path tracer in a WebGPU compute shader. Shapes: balls, panels, rou
 ## Use
 
 - Drag to orbit. Shift-drag or right-drag to pan. Alt-drag to look around in place. Pinch to zoom.
+- **Planet** — choose **Globe** to see the whole planet. Drag to spin it and double-click a feature to descend. **Back** or **Z** undoes a camera gesture, including a whole wheel burst. History is local to the scene.
+- **Look** turns in place, keeping the grabbed point under your pointer. **Slide** (also right-drag or Shift-drag) tracks sideways at the grabbed depth. **Orbit** (also Option/Alt-drag) holds the grabbed feature still as you circle it.
+- Click to focus, Shift-click to center, double-click to approach, and ⌘/Ctrl-click to edit. Option/Alt-click places the sun on that sightline, including behind terrain.
+- Shift + Option/Alt-drag from the base of a subject toward its top to make that line vertical. Shift + Option/Alt-click to level the frame. **Photography → camera roll** rotates the image clockwise in degrees, saved as `roll` in the URL.
 - Scroll to zoom toward whatever is under the pointer. Each step covers a fraction of the distance, so you can keep closing in on any detail.
-- Click to select, focus and orbit at that depth.
+- In other scenes, click to select, focus and orbit at that depth.
 - Drag a selected ball or teapot to move it. Fractals move only with ctrl or ⌘ held, so clicking them while exploring is safe.
 - Keys: ← → change scenes, space pauses, **r** resets the view, **d** toggles the denoiser, **t** cycles tone curves, **n** shows refining tiles, Backspace deletes, Esc deselects.
 - The URL holds the scene, view, edits and settings, so it can be shared. `photons=false`, `sampling=light|bsdf`, `detail=0` and `timing` are for comparisons.
 - **Quality**: interactive (0.5×, 128 spp), preview (1×, 512 spp, the default) or final (2×, 4096 spp, no noise target or clamp, tent filter). Images are capped at 10 megapixels.
 - **Objects** edits the selection: material, finish (wood, marble, brushed metal and others, and for Mandelbulbs, fractal colors, whose bands pattern scale spreads), color, size, glass's frost, index and haze, and a fractal's levels or power. **add object** adds a shape.
 - **Lighting → HDR map** adds generated studio, loft or dusk light, or a local `.hdr` panorama.
+- **Lighting → sun height and direction**, in scenes with a `sun` (the planet), move the sun as seen from where the camera looks: degrees above the horizon there, and right of the view. The sun stays put as the camera moves on.
+- On the planet, **sun diameter** softens shadows as it grows while keeping direct irradiance at the target constant. **Aerosol fraction** (stored as `fogForward`) sets the share of extinction at 550 nm from aerosols. Try 0.16 for cool skylight or 0.3 for a stronger halo. Existing links use the new model.
+- **Mineral variation** varies roughness, varnish coverage and color across the planet’s fractal finish. Set it to zero for the original finish. **Translucency** defaults to zero. Try 0.25 on backlit branches. Higher values cost more and soften fine detail.
 - **Photography** sets the field of view and depth of field, and adjusts white balance, exposure, contrast, tone and lens effects without restarting the render. Depth of field is the lens radius as a fraction of the focus distance, so it looks the same at any scale.
 - **Save** exports an Ultra HDR JPEG, a 16-bit PQ PNG or an SDR PNG.
 - Check the denoiser at `tests/denoise.html`.
@@ -27,6 +34,8 @@ cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), cau
 - **Materials**: GGX with visible-normal sampling and energy compensation. Fresnel coats. Glass picks reflection exactly by Fresnel, with dispersion (one wavelength per path). Panes are thin, and wavy when rough.
 - **Caustics**: progressive photon mapping, gathered at the first diffuse surface or point in fog. Lasers are photon emitters only.
 - **Fog**: equiangular sampling. Uneven fog uses delta and ratio tracking. A scene's `atmosphere` makes fog thin exponentially with height around an object, bounded at 8 scale heights. Rays that miss everything still cross it, which gives the sky and the glowing rim. Below a scale height or so, it shrinks to fit the camera's height above the ground (`atmosphere()` in camera.js), so close-ups get the same fade with distance as wide views.
+- **Planet light** uses a Rayleigh phase function and a Henyey–Greenstein approximation to Mie scattering, with a shared exponential height profile. Each RGB channel weights the sampled direction by its own mixture. Shadow rays use residual ratio tracking. Diffuse bounces mix cosine sampling with a folded sky hemisphere, with both probabilities included in MIS.
+- **Subsurface scattering** uses a bounded random walk with up to six free flights, escape tests and a diffuse exit. Its mean free path is 0.055% of the planet radius. Unresolved exits fall back to local shading. This is an artistic approximation for the planet’s diffuse material.
 - **Sky**: Nishita's model of sunlight through the atmosphere.
 - **Fractal colors**: the Mandelbulb's distance tracks orbit traps, how close each iteration comes to the origin and the axis planes (`bulbTrap`), and `fractalColor` maps them through a cosine palette tinted by the object's color, paler on up-facing flats and darker deep down. It skips `detail`, so it works with surface detail off.
 - **Geometry**: teapots and big scenes use a BVH. Diamonds are the inside of 73 facet planes. Fractals are sphere traced.
@@ -62,10 +71,10 @@ cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), cau
 - Fog ends at the farthest surface, so open windows need something outside. An atmosphere is the exception.
 - Fog's majorant (`fogSpan`) is the atmosphere's density at the ray's closest point to its center, clipped to its top. Without that, rays to a far sun took hundreds of wasted steps.
 - Scene edits in URLs are stored by object index. Add new objects at the end of a scene.
-- Mandelbulbs are hit within half a pixel as the camera sees them (`bulbHit`), clamped between 1/1000 and 1/1,000,000 of their radius, and rays leave them from twice that (`surfaceLift`), not EPSILON, so crevices keep their shadows. 32-bit floats give out near the floor: about 100× closer than a view filling the screen with a radius-52 bulb. More iterations than 8 added nothing visible even there. Clicks pick them within a millionth of their radius.
+- Mandelbulbs are hit within half a pixel (a quarter on the planet in Final). The minimum tolerance is 1e-6 radii, reduced to 4e-7 on the planet and for CPU picking. For planet scenes, translate objects, lights, atmosphere and temporal history into the eye frame before float32 upload. Mandelbulbs use the spare dimensions record for the local eye position. The orbit itself still uses float32 and eight iterations, so extremely deep zooms have a finite limit.
 - On a planet (a scene with an `atmosphere`), up points away from its center below the camera's target, so the horizon stays level. Yaw and pitch in the URL are measured from that up.
 - The camera in the URL keeps the target to a ten-thousandth of its distance, and angles to five places, so close-ups reload where they were.
-- Fractal hits require a shrinking distance and never come on the first step, so rays leaving a surface don't hit it again. Glass sponges march by the distance's sign and need a threshold well under EPSILON.
+- Fractal hits require a shrinking distance and never come on the first step, so rays leaving a surface don't hit it again. Glass sponges march by the distance's sign and need a threshold well under EPSILON. Close up, Mandelbulbs' distances overstate by up to about half, so their steps take 0.6 of it (`BULB_STRIDE`), in clicks too. Full steps jumped through thin walls, showing the bulb's inside as smooth, shifting blobs. More iterations or a larger escape radius didn't help.
 - Avoid `backdrop-filter` over the canvas, which stalls the GPU.
 - Temporal history is display-only and fades to zero weight by 16 samples.
 - Hierarchies are built only for 40 or more objects. Fewer was slower.

@@ -15,27 +15,39 @@ fn mediumAlbedo(inside: i32) -> f32 {
   return select(FOG_ALBEDO, 1., inside >= 0);
 }
 
-/**
- * Fog's phase function: the share of light, traveling in direction a, that
- * scatters into direction b, per steradian. Henyey-Greenstein, which leans
- * forward by params.fogForward; with 0 it's 1 / (the sphere's 4π) for all.
- */
-fn phase(a: vec3f, b: vec3f) -> f32 {
-  let g = params.fogForward;
-  let denom = 1. + g * g - 2. * g * dot(a, b);
-  return (1. - g * g) / (4. * PI * denom * sqrt(denom));
+// Green-channel aerosol share. Molecular scattering follows wavelength^-4.
+// Aerosols have nearly neutral extinction and a narrow forward lobe.
+const AEROSOL_G = 0.76;
+fn aerosolShare() -> f32 {
+  return clamp(params.fogForward, 0., 0.85);
 }
 
+fn extinctionSpectrum() -> vec3f {
+  let molecular = pow(vec3f(550. / 610., 1., 550. / 465.), vec3f(4. * params.fogBlue));
+  if (params.atmosphere.w <= 0.) { return molecular; }
+  return mix(molecular, vec3f(1.), aerosolShare());
+}
 
-/**
- * Fog's density in each color channel: the chance per unit of distance that
- * light scatters off it. Rayleigh scattering goes as 1 / wavelength^4, for
- * wavelengths near the middle of each channel.
- */
 fn fogDensities() -> vec3f {
-  return params.fogDensity * pow(vec3f(550. / 610., 1., 550. / 465.), vec3f(4. * params.fogBlue));
+  return params.fogDensity * extinctionSpectrum();
 }
 
+fn hg(mu: f32, g: f32) -> f32 {
+  let denom = max(1. + g*g - 2.*g*mu, 1e-6);
+  return (1.-g*g) / (4.*PI*denom*sqrt(denom));
+}
+
+// RGB scattering per steradian, plus the actual directional proposal in w.
+// A single direction carries all three wavelengths, with different weights.
+fn phase(a: vec3f, b: vec3f) -> vec4f {
+  let mu = clamp(dot(a,b),-1.,1.);
+  if (params.atmosphere.w <= 0.) { return vec4f(hg(mu, params.fogForward)); }
+  let rayleigh = 3.*(1.+mu*mu)/(16.*PI);
+  let mie = hg(mu, AEROSOL_G);
+  let share = aerosolShare();
+  let rgb = mix(vec3f(rayleigh),vec3f(mie),vec3f(share)/extinctionSpectrum());
+  return vec4f(rgb, mix(rayleigh,mie,share));
+}
 
 /**
  * The density of what light is passing through, in each channel: the haze
@@ -169,6 +181,30 @@ fn fogTransmittance(o: vec3f, d: vec3f, dist: f32) -> vec3f {
   let span = fogSpan(o, d, dist);
   let majorant = peak(densities) * wispMax() * span.z;
   if (majorant <= 0.) { return vec3f(1.); }
+  // Residual ratio tracking for smooth atmospheres. On every segment
+  // the endpoint farther from the planet bounds the density from below.
+  // Integrate that portion exactly, leaving less variance on shadow rays.
+  if (params.atmosphere.w > 0. && params.fogWisps == 0.) {
+    let width = (span.y-span.x)/8.;
+    var prev = atmosphereAt(o+d*span.x);
+    var integral = 0.;
+    var residual = vec3f(1.);
+    var t = span.x - log(1.-rand())/majorant;
+    for (var k=1; k<=8; k++) {
+      let stop = span.x + f32(k)*width;
+      let current = atmosphereAt(o+d*stop);
+      let lower = min(prev,current);
+      integral += lower*width;
+      prev = current;
+      for (var j=0; j<256 && t<stop; j++) {
+        let excess = max(0.,atmosphereAt(o+d*t)-lower);
+        residual *= max(vec3f(0.),1.-densities*excess/majorant);
+        t -= log(1.-rand())/majorant;
+      }
+      if (integral * min(densities.x,min(densities.y,densities.z)) > 80.) { return vec3f(0.); }
+    }
+    return exp(-densities*integral)*residual;
+  }
   var t = span.x;
   var through = vec3f(1.);
   for (var i = 0; i < 256; i++) {
@@ -227,7 +263,15 @@ fn sampleUnevenFog(o: vec3f, d: vec3f, end: f32) -> FogScatter {
 /** A random direction for light traveling in direction d to scatter in fog, picked in proportion to phase */
 fn samplePhase(d: vec3f) -> vec3f {
   let u = rand2();
-  let g = params.fogForward;
+  var g = params.fogForward;
+  if (params.atmosphere.w > 0.) {
+    if (rand() >= aerosolShare()) {
+      // Invert the Rayleigh CDF: mu^3 + 3 mu = 8u - 4.
+      let mu = 2.*sinh(asinh(4.*u.x - 2.)/3.);
+      return directionAround(d, clamp(mu,-1.,1.), 2.*PI*u.y);
+    }
+    g = AEROSOL_G;
+  }
   var cosA = 1. - 2. * u.x;
   if (abs(g) > 1e-3) {
     let k = (1. - g * g) / (1. - g + 2. * g * u.x);
