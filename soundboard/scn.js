@@ -1,4 +1,4 @@
-// Parses an X32 .scn scene file into a plain model of the input strips.
+// Parses an X32 .scn scene file into a plain model of strips, buses and mains.
 // See soundboard/CLAUDE.md, "Reading .scn lines", for the traps this handles.
 
 const tokenize = (line) =>
@@ -14,6 +14,7 @@ export const num = (s) =>
 
 const isOn = (s) => s === 'ON';
 const pad = (n) => String(n).padStart(2, '0');
+const pad3 = (n) => String(n).padStart(3, '0');
 
 // "%000010" → [2]: the rightmost bit is group 1
 const bits = (s) =>
@@ -47,19 +48,13 @@ export const parseScene = (text) => {
     paths.map((p) => lines.get(p)?.raw).filter(Boolean);
 
   const headamps = [];
-  for (let i = 0; get(`/headamp/${String(i).padStart(3, '0')}`); i++) {
-    const [gain, phantom] = get(`/headamp/${String(i).padStart(3, '0')}`);
+  for (let i = 0; get(`/headamp/${pad3(i)}`); i++) {
+    const [gain, phantom] = get(`/headamp/${pad3(i)}`);
     headamps.push({
       gain: num(gain),
       phantom: isOn(phantom),
-      raw: rawOf(`/headamp/${String(i).padStart(3, '0')}`),
+      raw: rawOf(`/headamp/${pad3(i)}`),
     });
-  }
-
-  const buses = [];
-  for (let b = 1; b <= 16; b++) {
-    const [name = ''] = get(`/bus/${pad(b)}/config`) ?? [];
-    buses.push({n: b, name: name || `Bus ${b}`});
   }
 
   const fx = [];
@@ -67,30 +62,48 @@ export const parseScene = (text) => {
     fx.push({n, type: (get(`/fx/${n}`) ?? [])[0]});
   }
 
+  // Mute groups that are switched on mute every strip in them
+  const muteGroupsOn = (get('/config/mute') ?? []).flatMap((v, i) =>
+    isOn(v) ? [i + 1] : [],
+  );
+  const dcas = [];
+  for (let n = 1; get(`/dca/${n}`); n++) {
+    const [on, fader] = get(`/dca/${n}`);
+    const [name = ''] = get(`/dca/${n}/config`) ?? [];
+    dcas.push({n, on: isOn(on), fader: num(fader), name});
+  }
+
   // One entry per pair of strips: entry i links strips 2i+1 and 2i+2
   const linked = (key, n) =>
     isOn((get(`/config/${key}`) ?? [])[Math.floor((n - 1) / 2)]);
 
+  // kind: ch, auxin, fxrtn, bus or main (n is 'st' or 'm' for main)
   const strip = (kind, n) => {
-    const id = `/${kind}/${pad(n)}`;
+    const id = kind === 'main' ? `/main/${n}` : `/${kind}/${pad(n)}`;
     const p = (suffix) => id + suffix;
     const [name = '', icon, color = 'OFF', source] = get(p('/config')) ?? [];
     const s = {
       kind,
       n,
       id,
-      name,
+      name: kind === 'main' ? (n === 'st' ? 'Main LR' : 'Mono') : name,
       icon: +icon,
       color,
-      linked: linked(
-        {ch: 'chlink', auxin: 'auxlink', fxrtn: 'fxlink'}[kind],
-        n,
-      ),
+      linked:
+        kind !== 'main' &&
+        linked(
+          {ch: 'chlink', auxin: 'auxlink', fxrtn: 'fxlink', bus: 'buslink'}[
+            kind
+          ],
+          n,
+        ),
       raw: {config: rawOf(p('/config'))},
     };
 
     if (kind === 'fxrtn') {
       s.sourceLabel = `FX${Math.ceil(n / 2)} ${n % 2 ? 'L' : 'R'}`;
+    } else if (kind === 'bus' || kind === 'main') {
+      s.sourceLabel = 'Mix';
     } else {
       s.source = +source;
       s.sourceLabel = sourceName(s.source);
@@ -140,7 +153,11 @@ export const parseScene = (text) => {
     const dyn = get(p('/dyn'));
     if (dyn) {
       const [on, mode, det, env, thr, ratio, knee, gain, attack, hold] = dyn;
-      const [release, pos, key, mix, auto] = dyn.slice(10);
+      // the mains have no key source field
+      const [release, pos, key, mix, auto] =
+        dyn.length === 14
+          ? [dyn[10], dyn[11], '0', dyn[12], dyn[13]]
+          : dyn.slice(10);
       const [fOn, fType, fFreq] = get(p('/dyn/filter'));
       s.dyn = {
         on: isOn(on),
@@ -181,29 +198,39 @@ export const parseScene = (text) => {
       s.raw.eq = rawOf(...paths);
     }
 
-    const [mOn, fader, lr, pan, mono, monoLevel] = get(p('/mix'));
-    s.mix = {
-      on: isOn(mOn),
-      fader: num(fader),
-      lr: isOn(lr),
-      pan: num(pan),
-      mono: isOn(mono),
-      monoLevel: num(monoLevel),
-    };
+    const mix = get(p('/mix'));
+    if (id === '/main/st') {
+      // on fader pan
+      s.mix = {on: isOn(mix[0]), fader: num(mix[1]), pan: num(mix[2])};
+    } else if (id === '/main/m') {
+      s.mix = {on: isOn(mix[0]), fader: num(mix[1])};
+    } else {
+      const [mOn, fader, lr, pan, mono, monoLevel] = mix;
+      s.mix = {
+        on: isOn(mOn),
+        fader: num(fader),
+        lr: isOn(lr),
+        pan: num(pan),
+        mono: isOn(mono),
+        monoLevel: num(monoLevel),
+      };
+    }
     s.raw.mix = rawOf(p('/mix'));
 
-    // Only odd sends list pan and tap; the even send beside it shares them
+    // Sends: to buses 1–16 from inputs, to matrices 1–6 from buses and mains.
+    // Only odd sends list pan and tap; the even send beside it shares them.
     s.sends = [];
     const sendPaths = [];
-    for (let b = 1; b <= 16; b++) {
+    for (let b = 1; get(p(`/mix/${pad(b)}`)); b++) {
       const [on, level, sPan, tap] = get(p(`/mix/${pad(b)}`));
       const odd = s.sends[b - 2];
       s.sends.push({
-        bus: b,
+        to: b,
         on: isOn(on),
         level: num(level),
         pan: sPan === undefined ? odd.pan : num(sPan),
         tap: tap ?? odd.tap,
+        raw: rawOf(p(`/mix/${pad(b)}`)),
       });
       sendPaths.push(p(`/mix/${pad(b)}`));
     }
@@ -222,6 +249,15 @@ export const parseScene = (text) => {
       s.raw.config.push(...rawOf(p('/automix')));
     }
 
+    // Why the strip is silent as the scene loads, if it is
+    s.mutedBy = [
+      !s.mix.on && 'its mute',
+      ...(s.muteGroups ?? [])
+        .filter((g) => muteGroupsOn.includes(g))
+        .map((g) => `mute group ${g}`),
+      ...(s.dca ?? []).filter((d) => !dcas[d - 1]?.on).map((d) => `DCA ${d}`),
+    ].filter(Boolean);
+
     return s;
   };
 
@@ -229,10 +265,13 @@ export const parseScene = (text) => {
   return {
     header: text.split('\n')[0],
     headamps,
-    buses,
     fx,
+    dcas,
+    muteGroupsOn,
     channels: range(32, (n) => strip('ch', n)),
     auxins: range(8, (n) => strip('auxin', n)),
     fxrtns: range(8, (n) => strip('fxrtn', n)),
+    buses: range(16, (n) => strip('bus', n)),
+    mains: [strip('main', 'st'), strip('main', 'm')],
   };
 };

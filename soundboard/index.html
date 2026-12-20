@@ -110,14 +110,97 @@
       .eq {
         --hue: #7ed37e;
       }
-      .fader.live {
+      .mute.open {
         --hue: #7ed37e;
       }
-      .fader.mute {
+      .mute.on {
         --hue: #e5484d;
       }
-      .out {
-        --hue: #f5d90a;
+      .fader {
+        --hue: #e8ecf0;
+      }
+
+      /* send grid */
+      .legend {
+        font-size: 12px;
+        fill: #8b98a8;
+      }
+      .gridnum {
+        font-size: 15px;
+        font-weight: 700;
+        text-anchor: middle;
+      }
+      .gridname {
+        font-size: 10px;
+        text-anchor: middle;
+        fill: #8b98a8;
+      }
+      .colhead-g {
+        cursor: pointer;
+      }
+      .colline {
+        stroke-width: 1.5;
+        opacity: 0.18;
+      }
+      .feed {
+        fill: none;
+        stroke: #56616e;
+        stroke-width: 1.5;
+        stroke-dasharray: 2 3;
+      }
+      .sum {
+        stroke: #111418;
+      }
+      .cell circle {
+        stroke-width: 1.5;
+      }
+      .cell.dead {
+        opacity: 0.3;
+      }
+      .cellval,
+      .celltap {
+        text-anchor: middle;
+        font-size: 9px;
+        fill: #a2acb8;
+      }
+      .celltap {
+        fill: #6c7886;
+      }
+      .far .cellval,
+      .far .celltap {
+        display: none;
+      }
+      .paths path {
+        fill: none;
+        stroke-width: 1.5;
+        display: none;
+      }
+      .paths path.hl {
+        display: inline;
+      }
+
+      /* hovering: dim everything not on the traced path */
+      .focusing .row,
+      .focusing .cell,
+      .focusing .feed,
+      .focusing .sum {
+        opacity: 0.25;
+      }
+      .focusing .row.hl,
+      .focusing .cell.hl,
+      .focusing .sum.hl {
+        opacity: 1;
+      }
+      .focusing .feed.hl {
+        opacity: 1;
+        stroke: #e8ecf0;
+      }
+      .focusing .colline.hl {
+        opacity: 0.8;
+        stroke-width: 2.5;
+      }
+      .focusing .cell.dead.hl {
+        opacity: 0.45;
       }
 
       .block rect.swatch {

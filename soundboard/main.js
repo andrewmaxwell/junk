@@ -45,7 +45,7 @@ const faderPos = (d) =>
           : 0;
 
 const COLORS = {
-  OFF: '#444',
+  OFF: '#5a636e',
   RD: '#e5484d',
   GN: '#46a758',
   YE: '#f5d90a',
@@ -54,6 +54,7 @@ const COLORS = {
   CY: '#05a2c2',
   WH: '#e8e8e8',
 };
+const colorOf = (c) => COLORS[c.replace(/i$/, '')] ?? COLORS.OFF;
 
 // ---- layout ----
 
@@ -67,12 +68,13 @@ const COLS = [
   ['eq', 150],
   ['dynPost', 130],
   ['insPost', 56],
+  ['mute', 76],
   ['fader', 100],
-  ['out', 100],
 ];
 const GAP = 14;
 const BH = 54; // block height
 const PITCH = 64; // row spacing
+const CW = 64; // send grid column width
 const col = {};
 {
   let x = 0;
@@ -81,7 +83,8 @@ const col = {};
     x += w + GAP;
   }
 }
-const WIDTH = col.out.x + col.out.w;
+const STRIP_END = col.fader.x + col.fader.w;
+const GRID_X = STRIP_END + 40;
 const HEADERS = {
   source: 'Source',
   name: 'Strip',
@@ -92,11 +95,24 @@ const HEADERS = {
   eq: 'EQ',
   dynPost: 'Comp (post EQ)',
   insPost: 'Insert',
-  fader: 'Mute · fader',
-  out: 'Main',
+  mute: 'Mute',
+  fader: 'Fader',
 };
 
-const rawFor = new WeakMap(); // block element → scene lines it came from
+// Where along a strip each send tap takes its signal, in the order they come.
+// Mute comes before the pre-fader tap: on the X32 a muted channel's monitor
+// sends go silent too.
+const TAPS = {
+  'IN/LC': {x: col.gate.x - GAP / 2, color: '#b48cf0', label: 'after low cut'},
+  '<-EQ': {x: col.eq.x - GAP / 2, color: '#5b9cf0', label: 'before EQ'},
+  'EQ->': {x: col.dynPost.x - GAP / 2, color: '#3cc8c8', label: 'after EQ'},
+  PRE: {x: col.fader.x - GAP / 2, color: '#f0a050', label: 'pre fader'},
+  POST: {x: STRIP_END + GAP / 2, color: '#7ed37e', label: 'post fader'},
+  GRP: {x: STRIP_END + GAP / 2, color: '#e070c0', label: 'subgroup'},
+};
+const TAP_ORDER = Object.keys(TAPS);
+
+const rawFor = new WeakMap(); // hoverable element → {title, raw lines}
 
 const block = (row, c, {cls = '', title, lines = [], raw = [], off}) => {
   const {x, w} = col[c];
@@ -141,32 +157,40 @@ const eqCurve = (g, w, bands, on) => {
   }
 };
 
-const isUnused = (s) => !s.name.trim() || /do not use/i.test(s.name);
+const isUnused = (s) =>
+  s.kind === 'bus'
+    ? !s.name.trim()
+    : !s.name.trim() || /do not use/i.test(s.name);
 
-const drawStrip = (parent, s, y, scene) => {
-  const row = el('g', {class: 'row', transform: `translate(0,${y})`}, parent);
+const keyOf = (s) => `${s.kind}${s.n}`;
+
+// ---- one strip: its processing blocks, left to right ----
+
+const drawStrip = (s, y, ctx) => {
+  const {scene, silent} = ctx;
+  const row = el('g', {class: 'row', transform: `translate(0,${y})`}, ctx.rows);
   const cy = BH / 2;
 
-  // the signal wire behind the blocks, dashed after a muted fader
-  const faderMid = col.fader.x + col.fader.w / 2;
+  // the signal wire behind the blocks, dashed after a mute that's engaged
+  const muteMid = col.mute.x + col.mute.w / 2;
   el(
     'line',
-    {x1: col.source.x, x2: faderMid, y1: cy, y2: cy, class: 'wire'},
+    {x1: col.source.x, x2: muteMid, y1: cy, y2: cy, class: 'wire'},
     row,
   );
   el(
     'line',
     {
-      x1: faderMid,
-      x2: WIDTH,
+      x1: muteMid,
+      x2: STRIP_END + GAP,
       y1: cy,
       y2: cy,
-      class: `wire ${s.mix.on ? '' : 'muted'}`,
+      class: `wire ${silent ? 'muted' : ''}`,
     },
     row,
   );
 
-  // source: the input jack and its head amp
+  // source: the input jack and its head amp, or the mix a bus sums
   const ha = s.headamp;
   block(row, 'source', {
     cls: 'source',
@@ -175,14 +199,16 @@ const drawStrip = (parent, s, y, scene) => {
       ? [`${db(ha.gain)} dB`, ha.phantom ? '+48V' : '']
       : s.kind === 'fxrtn'
         ? [scene.fx[Math.ceil(s.n / 2) - 1].type ?? '']
-        : [],
+        : ctx.feedCount
+          ? [`${ctx.feedCount} sources`]
+          : [],
     raw: ha?.raw ?? [],
   });
 
   // name, color, groups
   const name = block(row, 'name', {
     cls: 'name',
-    title: `${s.n} ${s.name || '(blank)'}`,
+    title: `${s.kind === 'main' ? '' : `${s.n} `}${s.name || '(blank)'}`,
     lines: [
       [
         s.dca?.length && `DCA ${s.dca.join(',')}`,
@@ -201,13 +227,7 @@ const drawStrip = (parent, s, y, scene) => {
   });
   el(
     'rect',
-    {
-      width: 5,
-      height: BH,
-      rx: 2,
-      fill: COLORS[s.color.replace(/i$/, '')] ?? '#444',
-      class: 'swatch',
-    },
+    {width: 5, height: BH, rx: 2, fill: colorOf(s.color), class: 'swatch'},
     name,
   );
   text(name, 8, 40, s.name || `${s.kind} ${s.n}`, 'far-label');
@@ -290,22 +310,33 @@ const drawStrip = (parent, s, y, scene) => {
   }
 
   const m = s.mix;
+  block(row, 'mute', {
+    cls: `mute ${s.mutedBy.length ? 'on' : 'open'}`,
+    title: s.mutedBy.length ? 'Muted' : 'On',
+    lines: s.mutedBy.length
+      ? s.mutedBy.map((r) =>
+          r.replace('mute group', 'grp').replace('its mute', 'mute'),
+        )
+      : [],
+    raw: [...s.raw.mix, ...s.raw.config.filter((l) => l.includes('/grp'))],
+  });
+
   const f = block(row, 'fader', {
-    cls: `fader ${m.on ? 'live' : 'mute'}`,
-    title: m.on ? 'On' : 'Muted',
-    lines: [`fader ${db(m.fader)} dB`],
+    cls: 'fader',
+    title: `${db(m.fader)} dB`,
+    lines: [m.pan !== undefined && m.lr !== false ? `pan ${pan(m.pan)}` : ''],
     raw: s.raw.mix,
   });
   el(
     'rect',
-    {x: 8, y: 36, width: col.fader.w - 16, height: 6, class: 'track'},
+    {x: 8, y: 38, width: col.fader.w - 16, height: 6, class: 'track'},
     f,
   );
   el(
     'rect',
     {
       x: 8,
-      y: 36,
+      y: 38,
       width: (col.fader.w - 16) * faderPos(m.fader),
       height: 6,
       class: 'level',
@@ -313,53 +344,274 @@ const drawStrip = (parent, s, y, scene) => {
     f,
   );
 
-  block(row, 'out', {
-    cls: 'out',
-    title: m.lr ? `LR · ${pan(m.pan)}` : 'LR off',
-    lines: [m.mono ? `mono ${db(m.monoLevel)}` : 'mono off'],
-    off: !m.lr && !m.mono,
-    raw: s.raw.mix,
-  });
-
   return row;
+};
+
+// ---- the send grid ----
+
+// Columns: main LR, mono, then the buses. Each column is a mix, summed down
+// the page into the strip that processes it.
+const gridColumns = (scene) => {
+  const used = (c) => c.strip && !(params.hideUnused && isUnused(c.strip));
+  const anyMono = [
+    ...scene.channels,
+    ...scene.auxins,
+    ...scene.fxrtns,
+    ...scene.buses,
+  ].some((s) => s.mix.mono);
+  return [
+    {
+      key: 'LR',
+      label: 'LR',
+      name: 'Main',
+      strip: scene.mains[0],
+      color: '#e8e8e8',
+    },
+    ...(anyMono || !params.hideUnused
+      ? [
+          {
+            key: 'M',
+            label: 'M',
+            name: 'Mono',
+            strip: scene.mains[1],
+            color: '#e8e8e8',
+          },
+        ]
+      : []),
+    ...scene.buses.map((b) => ({
+      key: `B${b.n}`,
+      label: `${b.n}`,
+      name: b.name || `Bus ${b.n}`,
+      strip: b,
+      color: colorOf(b.color),
+    })),
+  ]
+    .filter((c) => c.key === 'LR' || c.key === 'M' || used(c))
+    .map((c, i) => ({...c, x: GRID_X + i * CW + CW / 2}));
+};
+
+// Every send a strip makes into a grid column
+const sendsOf = (s) => [
+  ...(s.mix.lr
+    ? [
+        {
+          col: 'LR',
+          on: true,
+          level: s.mix.fader,
+          tap: 'POST',
+          note: `pan ${pan(s.mix.pan)}`,
+          raw: s.raw.mix,
+        },
+      ]
+    : []),
+  ...(s.mix.mono
+    ? [
+        {
+          col: 'M',
+          on: true,
+          level: s.mix.monoLevel,
+          tap: 'POST',
+          raw: s.raw.mix,
+        },
+      ]
+    : []),
+  ...(s.kind === 'bus' || s.kind === 'main'
+    ? [] // their numbered sends go to matrices
+    : s.sends.map((x) => ({...x, col: `B${x.to}`}))),
+];
+
+const drawGridHeader = (parent, cols, y) => {
+  for (const c of cols) {
+    const h = el('g', {class: 'colhead-g', 'data-col': c.key}, parent);
+    text(h, c.x, y - 16, c.label, 'gridnum').setAttribute('fill', c.color);
+    // long names go on two lines
+    const words = c.name.length > 9 ? c.name.split(' ') : [c.name];
+    const half = Math.ceil(words.length / 2);
+    text(h, c.x, y - 1, words.slice(0, half).join(' '), 'gridname');
+    if (words.length > 1)
+      text(h, c.x, y + 10, words.slice(half).join(' '), 'gridname');
+    rawFor.set(h, {title: c.name, raw: [], col: c.key});
+  }
 };
 
 // ---- scene drawing ----
 
 let scene;
-const params = {scene: 'master.scn', hideUnused: true};
+const params = {scene: 'master.scn', hideUnused: true, mutes: 'All unmuted'};
+
+let sendEls = []; // {row, col, els[]} for hover tracing
+let rowEls = {}; // strip key → row element
+let colEls = {}; // column key → [elements]
+let colDest = {}; // column key → strip key it sums into
 
 const draw = () => {
   world.replaceChildren();
+  sendEls = [];
+  rowEls = {};
+  colEls = {};
+  colDest = {};
+  const asLoaded = params.mutes === 'As loaded';
+  const cols = gridColumns(scene);
+  const colByKey = Object.fromEntries(cols.map((c) => [c.key, c]));
+  for (const c of cols) {
+    colEls[c.key] = [];
+    colDest[c.key] = keyOf(c.strip);
+  }
+
+  const lines = el('g', {class: 'collines'}, world);
+  const rows = el('g', {}, world);
+  const overlay = el('g', {class: 'paths'}, world);
+
   let y = 0;
   text(world, 0, y + 24, params.scene, 'heading');
   text(
     world,
-    WIDTH,
+    GRID_X + cols.length * CW,
     y + 24,
     scene.header.match(/"([^"]*)"/)?.[1] ?? '',
     'heading right',
   );
-  y += 50;
+  // tap legend
+  let lx = 260;
+  text(world, lx, 20, 'Send taps:', 'legend');
+  lx += 80;
+  for (const [tap, t] of Object.entries(TAPS)) {
+    el('circle', {cx: lx, cy: 16, r: 5, fill: t.color}, world);
+    text(world, lx + 9, 20, `${tap} ${t.label}`, 'legend');
+    lx += 150;
+  }
+  y += 60;
   for (const [c, label] of Object.entries(HEADERS)) {
     text(world, col[c].x + 2, y, label, 'colhead');
   }
+  drawGridHeader(world, cols, y);
+  const gridTop = y + 6;
   y += 14;
+
+  // count the live sends into each column, for the bus "sources" label
+  const allInputs = [...scene.channels, ...scene.auxins, ...scene.fxrtns];
+  const feedCount = {};
+  for (const s of [...allInputs, ...scene.buses]) {
+    if (params.hideUnused && isUnused(s)) continue;
+    for (const x of sendsOf(s)) {
+      if (x.on && x.level > -Infinity)
+        feedCount[x.col] = (feedCount[x.col] ?? 0) + 1;
+    }
+  }
 
   const sections = [
     ['Input channels', scene.channels],
     ['Aux inputs', scene.auxins],
     ['FX returns', scene.fxrtns],
+    ['Buses', scene.buses],
+    ['Main', scene.mains],
   ];
+  const colBottom = {};
   for (const [label, strips] of sections) {
     y += 20;
-    text(world, 0, y, label, 'section');
+    if (label === 'Buses') {
+      y += 24;
+      drawGridHeader(rows, cols, y - 4);
+    }
+    text(rows, 0, y, label, 'section');
     y += 14;
-    const rows = {};
+    const rowY = {};
     for (const s of strips) {
-      if (params.hideUnused && isUnused(s)) continue;
-      rows[s.n] = y;
-      drawStrip(world, s, y, scene);
+      const key = keyOf(s);
+      const ownCol = cols.find((c) => c.strip === s);
+      if (s.kind === 'main' ? !ownCol : params.hideUnused && isUnused(s))
+        continue;
+      rowY[s.n] = y;
+      const silent = asLoaded && s.mutedBy.length > 0;
+      const row = drawStrip(s, y, {
+        scene,
+        silent,
+        rows,
+        feedCount: ownCol && feedCount[ownCol.key],
+      });
+      row.classList.toggle('silent', silent);
+      rowEls[key] = row;
+      const cy = y + BH / 2;
+
+      // this strip's own mix arrives: the column ends here and feeds the source
+      if (ownCol) {
+        colBottom[ownCol.key] = cy;
+        const sx = col.source.x + col.source.w / 2;
+        const feed = el(
+          'path',
+          {d: `M${ownCol.x},${cy}V${y - 5}H${sx}V${y}`, class: 'feed'},
+          lines,
+        );
+        const sum = el(
+          'path',
+          {
+            d: `M${ownCol.x - 7},${cy - 8}h14l-7,10z`,
+            class: 'sum',
+            fill: ownCol.color,
+          },
+          rows,
+        );
+        rawFor.set(sum, {
+          title: `${ownCol.name} sums here`,
+          raw: [],
+          col: ownCol.key,
+        });
+        colEls[ownCol.key].push(feed, sum);
+      }
+
+      // sends: tap marks on the wire, a dot in each grid column, and a path
+      // between them that shows on hover
+      const tapsUsed = new Set();
+      for (const x of sendsOf(s)) {
+        const c = colByKey[x.col];
+        if (!c || x.level === -Infinity) continue;
+        const live = x.on && !silent;
+        const t = TAPS[x.tap] ?? TAPS.POST;
+        if (x.on) tapsUsed.add(x.tap);
+        const g = el('g', {class: `cell ${live ? '' : 'dead'}`}, rows);
+        el(
+          'circle',
+          {
+            cx: c.x,
+            cy,
+            r: 3 + 9 * faderPos(x.level),
+            fill: x.on ? t.color : 'none',
+            stroke: t.color,
+          },
+          g,
+        );
+        text(g, c.x, cy + 24, db(x.level), 'cellval');
+        text(g, c.x, cy - 15, x.note ?? x.tap, 'celltap');
+        const lane = y + BH + 1.5 + TAP_ORDER.indexOf(x.tap) * 1.6;
+        const path = el(
+          'path',
+          {
+            d: `M${t.x},${cy}V${lane}H${c.x}V${cy}`,
+            stroke: t.color,
+          },
+          overlay,
+        );
+        rawFor.set(g, {
+          title: `${s.name || keyOf(s)} → ${c.name}: ${db(x.level)} dB, ${t.label}${
+            x.on ? '' : ' (send switched off)'
+          }${silent ? ` (silent: ${s.mutedBy.join(', ')})` : ''}`,
+          raw: x.raw,
+          col: c.key,
+        });
+        sendEls.push({row: key, col: c.key, live, els: [g, path]});
+      }
+      for (const tap of tapsUsed) {
+        const t = TAPS[tap];
+        el(
+          'path',
+          {
+            d: `M${t.x - 5},${BH / 2 + 9}h10l-5,-8z`,
+            fill: t.color,
+            class: 'tapmark',
+          },
+          row,
+        );
+      }
       y += PITCH;
     }
     // bracket linked pairs
@@ -367,27 +619,102 @@ const draw = () => {
       if (
         s.linked &&
         s.n % 2 &&
-        rows[s.n] !== undefined &&
-        rows[s.n + 1] !== undefined
+        rowY[s.n] !== undefined &&
+        rowY[s.n + 1] !== undefined
       ) {
         const x = col.name.x - 6;
         el(
           'path',
           {
-            d: `M${x + 4},${rows[s.n] + 6}H${x}V${rows[s.n + 1] + BH - 6}H${x + 4}`,
+            d: `M${x + 4},${rowY[s.n] + 6}H${x}V${rowY[s.n + 1] + BH - 6}H${x + 4}`,
             class: 'link',
           },
-          world,
+          rows,
         );
       }
     }
   }
-  worldSize = {w: WIDTH, h: y};
+
+  // each column runs from the header down to where its mix is processed
+  for (const c of cols) {
+    const line = el(
+      'line',
+      {
+        x1: c.x,
+        x2: c.x,
+        y1: gridTop,
+        y2: colBottom[c.key] ?? y,
+        class: 'colline',
+        stroke: c.color,
+      },
+      lines,
+    );
+    colEls[c.key].push(line);
+  }
+  worldSize = {w: GRID_X + cols.length * CW, h: y};
 };
+
+// ---- hover tracing ----
+
+let focused = [];
+const clearFocus = () => {
+  svg.classList.remove('focusing');
+  for (const e of focused) e.classList.remove('hl');
+  focused = [];
+};
+const hl = (e) => {
+  if (!e) return;
+  e.classList.add('hl');
+  focused.push(e);
+};
+// a strip: where its signal goes
+const focusRow = (key) => {
+  clearFocus();
+  svg.classList.add('focusing');
+  hl(rowEls[key]);
+  for (const s of sendEls) {
+    if (s.row !== key) continue;
+    s.els.forEach(hl);
+    if (s.live) hl(rowEls[colDest[s.col]]);
+  }
+  // a bus also shows what feeds it
+  const own = Object.keys(colDest).find((c) => colDest[c] === key);
+  if (own) focusCol(own, false);
+};
+// a column: everything that feeds that mix
+const focusCol = (c, fresh = true) => {
+  if (fresh) clearFocus();
+  svg.classList.add('focusing');
+  colEls[c]?.forEach(hl);
+  hl(rowEls[colDest[c]]);
+  for (const s of sendEls) {
+    if (s.col !== c) continue;
+    s.els.forEach(hl);
+    if (s.live) hl(rowEls[s.row]);
+  }
+};
+
+let hovered;
+svg.addEventListener('mouseover', (e) => {
+  if (drag) return;
+  const t = e.target;
+  const info = rawFor.get(t.closest('.block, .cell, .colhead-g, .sum'));
+  const row = t.closest('.row');
+  const target = info?.col
+    ? `col:${info.col}`
+    : row
+      ? `row:${row.dataset.key}`
+      : null;
+  if (target === hovered) return;
+  hovered = target;
+  if (!target) clearFocus();
+  else if (info?.col) focusCol(info.col);
+  else focusRow(row.dataset.key);
+});
 
 // ---- pan and zoom ----
 
-let worldSize = {w: WIDTH, h: 1000};
+let worldSize = {w: 2000, h: 1000};
 const view = {x: 20, y: 20, k: 1};
 const apply = () => {
   world.setAttribute(
@@ -446,9 +773,8 @@ svg.addEventListener('dblclick', (e) => zoomAt(e.clientX, e.clientY, 2));
 // ---- tooltip: the scene lines behind a block ----
 
 svg.addEventListener('mousemove', (e) => {
-  const b = !drag && e.target.closest('.block');
-  const info = b && rawFor.get(b);
-  if (!info?.raw.length) {
+  const info = !drag && rawFor.get(e.target.closest('.block, .cell, .sum'));
+  if (!info) {
     tip.hidden = true;
     return;
   }
@@ -456,22 +782,35 @@ svg.addEventListener('mousemove', (e) => {
   tip.innerHTML = '';
   const h = document.createElement('b');
   h.textContent = info.title;
-  const pre = document.createElement('pre');
-  pre.textContent = info.raw.join('\n');
-  tip.append(h, pre);
+  tip.append(h);
+  if (info.raw.length) {
+    const pre = document.createElement('pre');
+    pre.textContent = info.raw.join('\n');
+    tip.append(pre);
+  }
   const r = tip.getBoundingClientRect();
   tip.style.left = `${Math.min(e.clientX + 14, innerWidth - r.width - 8)}px`;
   tip.style.top = `${Math.min(e.clientY + 14, innerHeight - r.height - 8)}px`;
 });
-svg.addEventListener('mouseleave', () => (tip.hidden = true));
+svg.addEventListener('mouseleave', () => {
+  tip.hidden = true;
+  hovered = null;
+  clearFocus();
+});
 
 // ---- loading ----
+
+const redraw = () => {
+  draw();
+  // rows need their key for hover; set after drawing so draw stays simple
+  for (const [key, row] of Object.entries(rowEls)) row.dataset.key = key;
+};
 
 const show = (name, txt) => {
   params.scene = name;
   scene = parseScene(txt);
   window.scene = scene; // for poking at in the console
-  draw();
+  redraw();
 };
 
 const load = async (name) => {
@@ -486,7 +825,11 @@ gui
     await load(n);
     fit();
   });
-gui.add(params, 'hideUnused').name('Hide unused').onChange(draw);
+gui.add(params, 'hideUnused').name('Hide unused').onChange(redraw);
+gui
+  .add(params, 'mutes', ['All unmuted', 'As loaded'])
+  .name('Mutes')
+  .onChange(redraw);
 gui.add({fit: () => fit(true)}, 'fit').name('Fit all');
 gui.add({fit: () => fit()}, 'fit').name('Fit width');
 
