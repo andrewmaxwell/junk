@@ -235,6 +235,13 @@
       .cellval {
         text-anchor: start;
       }
+      .legend.hint {
+        fill: #6c7886;
+        font-style: italic;
+      }
+      .pinned .row.hl > .block > rect:first-child {
+        stroke-width: 2;
+      }
       .focusing .feed.loop.hl {
         stroke: #d6409f;
         opacity: 1;
@@ -300,12 +307,14 @@
       .focusing .chip,
       .focusing .cell,
       .focusing .feed,
+      .focusing .colhead-g,
       .focusing .sum {
         opacity: 0.25;
       }
       .focusing .row.hl,
       .focusing .chip.hl,
       .focusing .cell.hl,
+      .focusing .colhead-g.hl,
       .focusing .sum.hl {
         opacity: 1;
       }

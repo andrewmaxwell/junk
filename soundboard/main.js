@@ -720,6 +720,7 @@ const drawGridHeader = (parent, cols, y, dests) => {
       text(h, c.x, y + 28 + i * 11, l, 'griddest'),
     );
     rawFor.set(h, {title: c.name, raw: [], col: c.key});
+    colEls[c.key].push(h);
   }
 };
 
@@ -796,6 +797,13 @@ const draw = () => {
     text(root, lx + 9, 20, `${tap} ${t.label}`, 'legend');
     lx += 150;
   }
+  text(
+    root,
+    lx + 20,
+    20,
+    'Hover to trace · click to pin · Esc to let go',
+    'legend hint',
+  );
 
   // column headers, with each mix's destinations
   const dests = {};
@@ -1132,52 +1140,75 @@ const hl = (e) => {
   e.classList.add('hl');
   focused.push(e);
 };
-const destRows = (c) => [colDest[c] ?? []].flat().map((k) => rowEls[k]);
-// a strip: where its signal goes
-const focusRow = (key) => {
-  clearFocus();
-  svg.classList.add('focusing');
+const destKeys = (c) => [colDest[c] ?? []].flat();
+// Everything downstream of a strip: its sends and outputs, the mixes they
+// feed, and on through those mixes (a bus's FX unit, the returns, the main)
+const downstream = (key, seen = new Set()) => {
+  if (seen.has(key)) return;
+  seen.add(key);
   hl(rowEls[key]);
   for (const s of sendEls) {
     if (s.row !== key) continue;
     s.els.forEach(hl);
-    if (s.live) destRows(s.col).forEach(hl);
+    if (!s.live) continue;
+    colEls[s.col]?.forEach(hl);
+    for (const k of destKeys(s.col)) downstream(k, seen);
   }
+};
+// a strip: where its signal goes
+const focusRow = (key) => {
+  clearFocus();
+  svg.classList.add('focusing');
+  downstream(key);
   // a bus or FX return also shows what feeds it
-  const own = Object.keys(colDest).find((c) =>
-    [colDest[c]].flat().includes(key),
-  );
+  const own = Object.keys(colDest).find((c) => destKeys(c).includes(key));
   if (own) focusCol(own, false);
 };
-// a column: everything that feeds that mix
+// a column: everything that feeds that mix, then where the mix goes
 const focusCol = (c, fresh = true) => {
   if (fresh) clearFocus();
   svg.classList.add('focusing');
   colEls[c]?.forEach(hl);
-  destRows(c).forEach(hl);
   for (const s of sendEls) {
     if (s.col !== c) continue;
     s.els.forEach(hl);
     if (s.live) hl(rowEls[s.row]);
   }
+  const seen = new Set();
+  for (const k of destKeys(c)) downstream(k, seen);
 };
 
-let hovered;
-svg.addEventListener('mouseover', (e) => {
-  if (drag) return;
-  const t = e.target;
+// What an element traces: 'col:B5' for a mix column, 'row:ch9' for a strip
+const targetOf = (t) => {
   const info = rawFor.get(t.closest('.block, .cell, .colhead-g, .sum, .chip'));
+  if (info?.col) return `col:${info.col}`;
   const rowKey = info?.rowKey ?? t.closest('.row')?.dataset.key;
-  const target = info?.col
-    ? `col:${info.col}`
-    : rowKey
-      ? `row:${rowKey}`
-      : null;
+  return rowKey ? `row:${rowKey}` : null;
+};
+const focusOn = (target) => {
+  if (!target) clearFocus();
+  else if (target.startsWith('col:')) focusCol(target.slice(4));
+  else focusRow(target.slice(4));
+};
+
+// Hovering traces; clicking pins the trace so you can pan around it. Click
+// it again, click empty space or press Escape to let go.
+let hovered;
+let pinned = null;
+const pin = (target) => {
+  pinned = target;
+  svg.classList.toggle('pinned', !!target);
+  focusOn(target);
+};
+svg.addEventListener('mouseover', (e) => {
+  if (drag?.moved || pinned) return;
+  const target = targetOf(e.target);
   if (target === hovered) return;
   hovered = target;
-  if (!target) clearFocus();
-  else if (info?.col) focusCol(info.col);
-  else focusRow(rowKey);
+  focusOn(target);
+});
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') pin(null);
 });
 
 // ---- pan and zoom ----
@@ -1225,17 +1256,34 @@ svg.addEventListener(
 
 let drag;
 svg.addEventListener('pointerdown', (e) => {
-  drag = {x: e.clientX - view.x, y: e.clientY - view.y};
-  svg.setPointerCapture(e.pointerId);
+  drag = {
+    x: e.clientX - view.x,
+    y: e.clientY - view.y,
+    x0: e.clientX,
+    y0: e.clientY,
+    target: e.target,
+  };
 });
 svg.addEventListener('pointermove', (e) => {
-  if (drag) {
+  if (!drag) return;
+  // capture only once it's really a drag, so a click still lands on its target
+  if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 4) {
+    drag.moved = true;
+    svg.setPointerCapture(e.pointerId);
+  }
+  if (drag.moved) {
     view.x = e.clientX - drag.x;
     view.y = e.clientY - drag.y;
     apply();
   }
 });
-svg.addEventListener('pointerup', () => (drag = null));
+svg.addEventListener('pointerup', () => {
+  if (drag && !drag.moved) {
+    const target = targetOf(drag.target);
+    pin(target === pinned ? null : target);
+  }
+  drag = null;
+});
 svg.addEventListener('dblclick', (e) => zoomAt(e.clientX, e.clientY, 2));
 
 // ---- tooltip: the scene lines behind a block ----
@@ -1264,7 +1312,7 @@ svg.addEventListener('mousemove', (e) => {
 svg.addEventListener('mouseleave', () => {
   tip.hidden = true;
   hovered = null;
-  clearFocus();
+  if (!pinned) clearFocus();
 });
 
 // ---- loading ----
@@ -1273,6 +1321,7 @@ const redraw = () => {
   draw();
   // rows need their key for hover; set after drawing so draw stays simple
   for (const [key, row] of Object.entries(rowEls)) row.dataset.key = key;
+  if (pinned) focusOn(pinned);
 };
 
 const show = (name, txt) => {
