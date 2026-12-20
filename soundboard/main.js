@@ -59,7 +59,7 @@ const colorOf = (c) => COLORS[c.replace(/i$/, '')] ?? COLORS.OFF;
 // ---- layout ----
 
 const COLS = [
-  ['source', 84],
+  ['source', 96],
   ['name', 150],
   ['preamp', 104],
   ['gate', 112],
@@ -114,14 +114,18 @@ const TAP_ORDER = Object.keys(TAPS);
 
 const rawFor = new WeakMap(); // hoverable element → {title, raw lines}
 
-const block = (row, c, {cls = '', title, lines = [], raw = [], off}) => {
+const block = (
+  row,
+  c,
+  {cls = '', title, lines = [], raw = [], off, h = BH},
+) => {
   const {x, w} = col[c];
   const g = el(
     'g',
     {class: `block ${cls} ${off ? 'off' : ''}`, transform: `translate(${x},0)`},
     row,
   );
-  el('rect', {width: w, height: BH, rx: 5}, g);
+  el('rect', {width: w, height: h, rx: 5}, g);
   text(g, 8, 15, title, 'title');
   lines.forEach((l, i) => text(g, 8, 28 + i * 11, l, 'detail'));
   rawFor.set(g, {title, raw});
@@ -158,11 +162,102 @@ const eqCurve = (g, w, bands, on) => {
 };
 
 const isUnused = (s) =>
-  s.kind === 'bus'
+  s.kind === 'bus' || s.kind === 'mtx'
     ? !s.name.trim()
     : !s.name.trim() || /do not use/i.test(s.name);
 
 const keyOf = (s) => `${s.kind}${s.n}`;
+
+// ---- FX units ----
+
+const FX_NAMES = {
+  PLAT: 'Plate',
+  HALL: 'Hall',
+  VREV: 'Vintage',
+  ROOM: 'Room',
+  AMBI: 'Ambience',
+  CHAM: 'Chamber',
+  DLY: 'Delay',
+  GEQ2: 'Dual GEQ',
+  WAVD: 'Wave designer',
+  ENH2: 'Enhancer',
+};
+
+// The parameters worth seeing at a glance. For PLAT, HALL and VREV fields 6–8
+// are output level, low cut and high cut (see soundboard/CLAUDE.md).
+const fxLines = (f) => {
+  const p = f.par;
+  const name = FX_NAMES[f.type] ?? f.type;
+  if (['PLAT', 'HALL', 'VREV', 'ROOM', 'AMBI', 'CHAM'].includes(f.type)) {
+    return [
+      name,
+      `pre ${p[0]} ms`,
+      `decay ${p[1]} s`,
+      `LC ${p[6]} HC ${p[7]}`,
+      `out ${p[5]} dB`,
+    ];
+  }
+  if (f.type === 'DLY') {
+    return [
+      name,
+      `${p[1]} ms · ${p[0]}%`,
+      `offset ${p[5]} ms`,
+      `fb ${p[9]}/${p[10]}%`,
+      `LC ${p[6]} HC ${p[7]}`,
+    ];
+  }
+  return [name];
+};
+
+// ---- outputs ----
+
+// What's plugged into each output, where known. Keyed by the output's label
+// (e.g. 'Out 6', 'P16 3', 'USB 1'). Shown on the output chips.
+const DESTINATIONS = {};
+
+const OUT_X0 = 40; // gap between the grid and the outputs panel
+const OUT_W = 330;
+
+// Merge runs like Aux out 1, 2, 3 into one chip "Aux out 1–3"
+const groupOutputs = (list) => {
+  const idOf = (o) =>
+    o.kind === 'aes' || o.kind === 'rec'
+      ? [o.label.slice(0, -2), o.label.slice(-1)]
+      : o.kind === 'fx'
+        ? [o.label.replace(/\S+$/, (t) => FX_NAMES[t] ?? t), null]
+        : [o.label.replace(/ \d+$/, ''), o.n];
+  const groups = [];
+  for (const o of list) {
+    const [prefix, id] = idOf(o);
+    const last = groups.at(-1);
+    if (
+      last &&
+      id !== null &&
+      last.prefix === prefix &&
+      last.tap === o.tap &&
+      (typeof id === 'string' || id === last.ids.at(-1) + 1)
+    ) {
+      last.ids.push(id);
+      last.items.push(o);
+    } else {
+      groups.push({prefix, tap: o.tap, ids: [id], items: [o]});
+    }
+  }
+  for (const g of groups) {
+    const {prefix, ids} = g;
+    g.label =
+      ids[0] === null
+        ? prefix
+        : ids.length === 1
+          ? `${prefix} ${ids[0]}`
+          : typeof ids[0] === 'string'
+            ? `${prefix} ${ids.join('/')}`
+            : `${prefix} ${ids[0]}–${ids.at(-1)}`;
+    const dest = DESTINATIONS[g.items[0].label];
+    if (dest) g.label += ` → ${dest}`;
+  }
+  return groups;
+};
 
 // ---- one strip: its processing blocks, left to right ----
 
@@ -173,9 +268,17 @@ const drawStrip = (s, y, ctx) => {
 
   // the signal wire behind the blocks, dashed after a mute that's engaged
   const muteMid = col.mute.x + col.mute.w / 2;
+  // (an FX return pair shares one tall FX block, drawn by the first)
+  const pairSecond = s.kind === 'fxrtn' && s.n % 2 === 0;
   el(
     'line',
-    {x1: col.source.x, x2: muteMid, y1: cy, y2: cy, class: 'wire'},
+    {
+      x1: pairSecond ? col.name.x : col.source.x,
+      x2: muteMid,
+      y1: cy,
+      y2: cy,
+      class: 'wire',
+    },
     row,
   );
   el(
@@ -192,18 +295,29 @@ const drawStrip = (s, y, ctx) => {
 
   // source: the input jack and its head amp, or the mix a bus sums
   const ha = s.headamp;
-  block(row, 'source', {
-    cls: 'source',
-    title: s.sourceLabel,
-    lines: ha
-      ? [`${db(ha.gain)} dB`, ha.phantom ? '+48V' : '']
-      : s.kind === 'fxrtn'
-        ? [scene.fx[Math.ceil(s.n / 2) - 1].type ?? '']
+  if (s.kind === 'fxrtn') {
+    if (!pairSecond) {
+      const f = scene.fx[(s.n + 1) / 2 - 1];
+      block(row, 'source', {
+        cls: 'source fxunit',
+        title: `FX${f.n} ${FX_NAMES[f.type] ?? f.type}`,
+        lines: fxLines(f).slice(1),
+        raw: f.raw,
+        h: PITCH + BH,
+      });
+    }
+  } else {
+    block(row, 'source', {
+      cls: 'source',
+      title: s.sourceLabel,
+      lines: ha
+        ? [`${db(ha.gain)} dB`, ha.phantom ? '+48V' : '']
         : ctx.feedCount
           ? [`${ctx.feedCount} sources`]
           : [],
-    raw: ha?.raw ?? [],
-  });
+      raw: ha?.raw ?? [],
+    });
+  }
 
   // name, color, groups
   const name = block(row, 'name', {
@@ -385,6 +499,13 @@ const gridColumns = (scene) => {
       strip: b,
       color: colorOf(b.color),
     })),
+    ...scene.matrices.map((m) => ({
+      key: `X${m.n}`,
+      label: `Mx${m.n}`,
+      name: m.name || `Matrix ${m.n}`,
+      strip: m,
+      color: colorOf(m.color),
+    })),
   ]
     .filter((c) => c.key === 'LR' || c.key === 'M' || used(c))
     .map((c, i) => ({...c, x: GRID_X + i * CW + CW / 2}));
@@ -415,9 +536,11 @@ const sendsOf = (s) => [
         },
       ]
     : []),
-  ...(s.kind === 'bus' || s.kind === 'main'
-    ? [] // their numbered sends go to matrices
-    : s.sends.map((x) => ({...x, col: `B${x.to}`}))),
+  ...s.sends.map((x) => ({
+    ...x,
+    // buses and mains send to matrices, inputs to buses
+    col: `${s.kind === 'bus' || s.kind === 'main' ? 'X' : 'B'}${x.to}`,
+  })),
 ];
 
 const drawGridHeader = (parent, cols, y) => {
@@ -442,7 +565,7 @@ const params = {scene: 'master.scn', hideUnused: true, mutes: 'All unmuted'};
 let sendEls = []; // {row, col, els[]} for hover tracing
 let rowEls = {}; // strip key → row element
 let colEls = {}; // column key → [elements]
-let colDest = {}; // column key → strip key it sums into
+let colDest = {}; // column key → strip key(s) it feeds
 
 const draw = () => {
   world.replaceChildren();
@@ -458,6 +581,12 @@ const draw = () => {
     colDest[c.key] = keyOf(c.strip);
   }
 
+  const outX = GRID_X + cols.length * CW + OUT_X0;
+  const loopX0 = outX + OUT_W + 16;
+  const width = loopX0 + 40;
+  const outputsByKey = Object.groupBy(scene.outputs, (o) => keyOf(o.source));
+  const rowTop = {};
+
   const lines = el('g', {class: 'collines'}, world);
   const rows = el('g', {}, world);
   const overlay = el('g', {class: 'paths'}, world);
@@ -466,7 +595,7 @@ const draw = () => {
   text(world, 0, y + 24, params.scene, 'heading');
   text(
     world,
-    GRID_X + cols.length * CW,
+    width,
     y + 24,
     scene.header.match(/"([^"]*)"/)?.[1] ?? '',
     'heading right',
@@ -485,13 +614,14 @@ const draw = () => {
     text(world, col[c].x + 2, y, label, 'colhead');
   }
   drawGridHeader(world, cols, y);
+  text(world, outX, y, 'Outputs', 'colhead');
   const gridTop = y + 6;
   y += 14;
 
   // count the live sends into each column, for the bus "sources" label
   const allInputs = [...scene.channels, ...scene.auxins, ...scene.fxrtns];
   const feedCount = {};
-  for (const s of [...allInputs, ...scene.buses]) {
+  for (const s of [...allInputs, ...scene.buses, ...scene.mains]) {
     if (params.hideUnused && isUnused(s)) continue;
     for (const x of sendsOf(s)) {
       if (x.on && x.level > -Infinity)
@@ -505,13 +635,26 @@ const draw = () => {
     ['FX returns', scene.fxrtns],
     ['Buses', scene.buses],
     ['Main', scene.mains],
+    ['Matrices', scene.matrices],
   ];
   const colBottom = {};
   for (const [label, strips] of sections) {
     y += 20;
+    // skip sections with nothing to show
+    if (
+      !strips.some((s) =>
+        s.kind === 'main' || s.kind === 'mtx'
+          ? cols.some((c) => c.strip === s)
+          : !(params.hideUnused && isUnused(s)),
+      )
+    ) {
+      y -= 20;
+      continue;
+    }
     if (label === 'Buses') {
       y += 24;
       drawGridHeader(rows, cols, y - 4);
+      text(rows, outX, y - 4, 'Outputs', 'colhead');
     }
     text(rows, 0, y, label, 'section');
     y += 14;
@@ -519,9 +662,14 @@ const draw = () => {
     for (const s of strips) {
       const key = keyOf(s);
       const ownCol = cols.find((c) => c.strip === s);
-      if (s.kind === 'main' ? !ownCol : params.hideUnused && isUnused(s))
+      if (
+        s.kind === 'main' || s.kind === 'mtx'
+          ? !ownCol
+          : params.hideUnused && isUnused(s)
+      )
         continue;
       rowY[s.n] = y;
+      rowTop[key] = y;
       const silent = asLoaded && s.mutedBy.length > 0;
       const row = drawStrip(s, y, {
         scene,
@@ -600,6 +748,70 @@ const draw = () => {
         });
         sendEls.push({row: key, col: c.key, live, els: [g, path]});
       }
+      // outputs this strip feeds, as chips in the outputs panel
+      let chipX = outX;
+      let chipLine = 0;
+      for (const grp of groupOutputs(outputsByKey[key] ?? [])) {
+        const t = TAPS[grp.tap] ?? TAPS.POST;
+        const w = grp.label.length * 6 + 14;
+        if (chipX + w > outX + OUT_W && chipX > outX) {
+          chipX = outX;
+          chipLine++;
+        }
+        const top = y + 6 + chipLine * 22;
+        const live = !silent;
+        const g = el('g', {class: `chip ${live ? '' : 'dead'}`}, rows);
+        el(
+          'rect',
+          {x: chipX, y: top, width: w, height: 18, rx: 9, stroke: t.color},
+          g,
+        );
+        text(g, chipX + 7, top + 13, grp.label, 'chiptext');
+        const first = grp.items[0];
+        rawFor.set(g, {
+          title: `${grp.label} ← ${s.name || key}${first.source.side ? ` ${first.source.side}` : ''}, ${t.label}${
+            first.via ? ` (USB card, via ${first.via})` : ''
+          }${grp.items.some((o) => o.invert) ? ', polarity inverted' : ''}${
+            first.delay ? `, delayed ${first.delay} ms` : ''
+          }`,
+          raw: grp.items.flatMap((o) => o.raw),
+          rowKey: key,
+        });
+        tapsUsed.add(grp.tap);
+        const lane = y + BH + 1.5 + TAP_ORDER.indexOf(grp.tap) * 1.6;
+        const path = el(
+          'path',
+          {
+            d: `M${t.x},${cy}V${lane}H${chipX - 6}V${top + 9}H${chipX}`,
+            stroke: t.color,
+          },
+          overlay,
+        );
+        const colKey =
+          first.kind === 'fx' ? `fx${first.n}` : `out:${grp.label}`;
+        const entry = {row: key, col: colKey, live, els: [g, path]};
+        sendEls.push(entry);
+
+        // an FX unit's output comes back in on its pair of FX returns
+        const rtn = `fxrtn${first.n * 2 - 1}`;
+        if (first.kind === 'fx' && rowTop[rtn] !== undefined) {
+          const lx = loopX0 + (first.n - 1) * 8;
+          const sx = col.source.x + col.source.w / 2;
+          const loop = el(
+            'path',
+            {
+              d: `M${chipX + w},${top + 9}H${lx}V${rowTop[rtn] - 5}H${sx}V${rowTop[rtn]}`,
+              class: 'feed loop',
+            },
+            lines,
+          );
+          entry.els.push(loop);
+          colDest[colKey] = [rtn, `fxrtn${first.n * 2}`];
+          colEls[colKey] = [loop];
+        }
+        chipX += w + 6;
+      }
+
       for (const tap of tapsUsed) {
         const t = TAPS[tap];
         el(
@@ -651,7 +863,7 @@ const draw = () => {
     );
     colEls[c.key].push(line);
   }
-  worldSize = {w: GRID_X + cols.length * CW, h: y};
+  worldSize = {w: width, h: y};
 };
 
 // ---- hover tracing ----
@@ -667,6 +879,7 @@ const hl = (e) => {
   e.classList.add('hl');
   focused.push(e);
 };
+const destRows = (c) => [colDest[c] ?? []].flat().map((k) => rowEls[k]);
 // a strip: where its signal goes
 const focusRow = (key) => {
   clearFocus();
@@ -675,10 +888,12 @@ const focusRow = (key) => {
   for (const s of sendEls) {
     if (s.row !== key) continue;
     s.els.forEach(hl);
-    if (s.live) hl(rowEls[colDest[s.col]]);
+    if (s.live) destRows(s.col).forEach(hl);
   }
-  // a bus also shows what feeds it
-  const own = Object.keys(colDest).find((c) => colDest[c] === key);
+  // a bus or FX return also shows what feeds it
+  const own = Object.keys(colDest).find((c) =>
+    [colDest[c]].flat().includes(key),
+  );
   if (own) focusCol(own, false);
 };
 // a column: everything that feeds that mix
@@ -686,7 +901,7 @@ const focusCol = (c, fresh = true) => {
   if (fresh) clearFocus();
   svg.classList.add('focusing');
   colEls[c]?.forEach(hl);
-  hl(rowEls[colDest[c]]);
+  destRows(c).forEach(hl);
   for (const s of sendEls) {
     if (s.col !== c) continue;
     s.els.forEach(hl);
@@ -698,18 +913,18 @@ let hovered;
 svg.addEventListener('mouseover', (e) => {
   if (drag) return;
   const t = e.target;
-  const info = rawFor.get(t.closest('.block, .cell, .colhead-g, .sum'));
-  const row = t.closest('.row');
+  const info = rawFor.get(t.closest('.block, .cell, .colhead-g, .sum, .chip'));
+  const rowKey = info?.rowKey ?? t.closest('.row')?.dataset.key;
   const target = info?.col
     ? `col:${info.col}`
-    : row
-      ? `row:${row.dataset.key}`
+    : rowKey
+      ? `row:${rowKey}`
       : null;
   if (target === hovered) return;
   hovered = target;
   if (!target) clearFocus();
   else if (info?.col) focusCol(info.col);
-  else focusRow(row.dataset.key);
+  else focusRow(rowKey);
 });
 
 // ---- pan and zoom ----
@@ -773,7 +988,8 @@ svg.addEventListener('dblclick', (e) => zoomAt(e.clientX, e.clientY, 2));
 // ---- tooltip: the scene lines behind a block ----
 
 svg.addEventListener('mousemove', (e) => {
-  const info = !drag && rawFor.get(e.target.closest('.block, .cell, .sum'));
+  const info =
+    !drag && rawFor.get(e.target.closest('.block, .cell, .sum, .chip'));
   if (!info) {
     tip.hidden = true;
     return;

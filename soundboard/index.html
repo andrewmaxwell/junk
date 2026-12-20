@@ -179,14 +179,32 @@
         display: inline;
       }
 
+      /* outputs panel */
+      .chip rect {
+        fill: #1d232b;
+        stroke-width: 1.5;
+      }
+      .chiptext {
+        font-size: 10px;
+        fill: #cdd3da;
+      }
+      .chip.dead {
+        opacity: 0.35;
+      }
+      .fxunit {
+        --hue: #d6409f;
+      }
+
       /* hovering: dim everything not on the traced path */
       .focusing .row,
+      .focusing .chip,
       .focusing .cell,
       .focusing .feed,
       .focusing .sum {
         opacity: 0.25;
       }
       .focusing .row.hl,
+      .focusing .chip.hl,
       .focusing .cell.hl,
       .focusing .sum.hl {
         opacity: 1;

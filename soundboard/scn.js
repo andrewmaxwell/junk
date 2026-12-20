@@ -36,6 +36,24 @@ export const sourceName = (s) =>
               ? `Bus ${s - 48}`
               : `Source ${s}`;
 
+// Output source numbers used by /outputs/*/NN → the strip that feeds it
+const outputSource = (s) =>
+  s === 1 || s === 2
+    ? {kind: 'main', n: 'st', side: s === 1 ? 'L' : 'R'}
+    : s === 3
+      ? {kind: 'main', n: 'm'}
+      : s >= 4 && s <= 19
+        ? {kind: 'bus', n: s - 3}
+        : s >= 20 && s <= 25
+          ? {kind: 'mtx', n: s - 19}
+          : s >= 26 && s <= 57
+            ? {kind: 'ch', n: s - 25}
+            : s >= 58 && s <= 65
+              ? {kind: 'auxin', n: s - 57}
+              : s >= 66 && s <= 73
+                ? {kind: 'fxrtn', n: s - 65}
+                : null; // off, monitor, talkback
+
 export const parseScene = (text) => {
   const lines = new Map();
   for (const raw of text.split('\n')) {
@@ -57,9 +75,17 @@ export const parseScene = (text) => {
     });
   }
 
+  // FX units: type, the two inputs (MIXnn = bus nn, INS = used as an insert)
+  // and the parameters
   const fx = [];
   for (let n = 1; n <= 8; n++) {
-    fx.push({n, type: (get(`/fx/${n}`) ?? [])[0]});
+    fx.push({
+      n,
+      type: (get(`/fx/${n}`) ?? [])[0],
+      source: get(`/fx/${n}/source`) ?? [],
+      par: get(`/fx/${n}/par`) ?? [],
+      raw: rawOf(`/fx/${n}`, `/fx/${n}/source`, `/fx/${n}/par`),
+    });
   }
 
   // Mute groups that are switched on mute every strip in them
@@ -92,9 +118,13 @@ export const parseScene = (text) => {
       linked:
         kind !== 'main' &&
         linked(
-          {ch: 'chlink', auxin: 'auxlink', fxrtn: 'fxlink', bus: 'buslink'}[
-            kind
-          ],
+          {
+            ch: 'chlink',
+            auxin: 'auxlink',
+            fxrtn: 'fxlink',
+            bus: 'buslink',
+            mtx: 'mtxlink',
+          }[kind],
           n,
         ),
       raw: {config: rawOf(p('/config'))},
@@ -102,7 +132,7 @@ export const parseScene = (text) => {
 
     if (kind === 'fxrtn') {
       s.sourceLabel = `FX${Math.ceil(n / 2)} ${n % 2 ? 'L' : 'R'}`;
-    } else if (kind === 'bus' || kind === 'main') {
+    } else if (kind === 'bus' || kind === 'main' || kind === 'mtx') {
       s.sourceLabel = 'Mix';
     } else {
       s.source = +source;
@@ -114,7 +144,9 @@ export const parseScene = (text) => {
 
     const pre = get(p('/preamp'));
     if (pre) {
-      const [trim, invert, lcOn, lcSlope, lcFreq] = pre;
+      // a matrix's preamp line is just its polarity
+      const [trim, invert, lcOn, lcSlope, lcFreq] =
+        kind === 'mtx' ? ['0', pre[0]] : pre;
       s.preamp = {trim: num(trim), invert: isOn(invert)};
       if (lcOn !== undefined) {
         Object.assign(s.preamp, {
@@ -202,7 +234,8 @@ export const parseScene = (text) => {
     if (id === '/main/st') {
       // on fader pan
       s.mix = {on: isOn(mix[0]), fader: num(mix[1]), pan: num(mix[2])};
-    } else if (id === '/main/m') {
+    } else if (mix.length === 2) {
+      // mono and matrices: on fader
       s.mix = {on: isOn(mix[0]), fader: num(mix[1])};
     } else {
       const [mOn, fader, lr, pan, mono, monoLevel] = mix;
@@ -261,6 +294,76 @@ export const parseScene = (text) => {
     return s;
   };
 
+  // Every physical output, with the strip it takes its signal from
+  const outputs = () => {
+    const list = [];
+    const add = (kind, n, path, label) => {
+      const args = get(path);
+      if (!args) return;
+      const [src, tap, invert] = args;
+      const delay = get(`${path}/delay`);
+      list.push({
+        kind,
+        n,
+        label,
+        source: outputSource(+src),
+        tap,
+        invert: isOn(invert),
+        delay: delay && isOn(delay[0]) ? num(delay[1]) : 0,
+        raw: rawOf(path, `${path}/delay`, `${path}/iQ`),
+      });
+    };
+    for (let n = 1; n <= 16; n++)
+      add('out', n, `/outputs/main/${pad(n)}`, `Out ${n}`);
+    for (let n = 1; n <= 6; n++)
+      add('aux', n, `/outputs/aux/${pad(n)}`, `Aux out ${n}`);
+    for (let n = 1; n <= 16; n++)
+      add('p16', n, `/outputs/p16/${pad(n)}`, `P16 ${n}`);
+    for (let n = 1; n <= 2; n++)
+      add('aes', n, `/outputs/aes/${pad(n)}`, `AES ${'LR'[n - 1]}`);
+    for (let n = 1; n <= 2; n++)
+      add('rec', n, `/outputs/rec/${pad(n)}`, `2-track ${'LR'[n - 1]}`);
+
+    // USB card outputs come from user-routing slots, which can carry any of
+    // Outputs 1–16 (169–184 in /config/userrout/out). Only that case is handled.
+    const userOut = (get('/config/userrout/out') ?? []).map(Number);
+    (get('/config/routing/CARD') ?? []).forEach((blockName, b) => {
+      const m = blockName.match(/^UOUT(\d+)-(\d+)$/);
+      if (!m) return;
+      for (let i = +m[1]; i <= +m[2]; i++) {
+        const v = userOut[i - 1];
+        if (v < 169 || v > 184) continue;
+        const out = list.find((o) => o.kind === 'out' && o.n === v - 168);
+        list.push({
+          ...out,
+          kind: 'card',
+          n: b * 8 + (i - +m[1]) + 1,
+          label: `USB ${b * 8 + (i - +m[1]) + 1}`,
+          via: out.label,
+          raw: [
+            ...rawOf('/config/routing/CARD', '/config/userrout/out'),
+            ...out.raw,
+          ],
+        });
+      }
+    });
+
+    // FX units fed from a bus
+    for (const f of fx) {
+      const m = f.source[0]?.match(/^MIX(\d+)$/);
+      if (!m) continue;
+      list.push({
+        kind: 'fx',
+        n: f.n,
+        label: `FX${f.n} ${f.type}`,
+        source: {kind: 'bus', n: +m[1]},
+        tap: 'POST',
+        raw: f.raw.slice(0, 2),
+      });
+    }
+    return list.filter((o) => o.source);
+  };
+
   const range = (n, f) => Array.from({length: n}, (_, i) => f(i + 1));
   return {
     header: text.split('\n')[0],
@@ -273,5 +376,7 @@ export const parseScene = (text) => {
     fxrtns: range(8, (n) => strip('fxrtn', n)),
     buses: range(16, (n) => strip('bus', n)),
     mains: [strip('main', 'st'), strip('main', 'm')],
+    matrices: range(6, (n) => strip('mtx', n)),
+    outputs: outputs(),
   };
 };
