@@ -12,15 +12,15 @@
 /eq/3 VEQ 957.3 -10.0 1.0
 /eq/4 PEQ 1k97 -5.00 2.0
 /mix ON  -7.9 ON +0 OFF   -oo
-/mix/01 ON   -oo +0 EQ-> 0
+/mix/01 ON   -oo +0 PRE 0
 /mix/02 ON   -oo
-/mix/03 ON   -oo +0 EQ-> 0
+/mix/03 ON   -oo +0 PRE 0
 /mix/04 ON   -oo
 /mix/05 ON   0.0 +0 POST 0
 /mix/06 OFF   -oo
 /mix/07 OFF   -oo +0 POST 0
 /mix/08 ON   -oo
-/mix/09 ON   -oo +0 EQ-> 0
+/mix/09 ON   -oo +0 PRE 0
 /mix/10 OFF   -oo
 /mix/11 OFF   -oo +0 POST 0
 /mix/12 OFF   -oo

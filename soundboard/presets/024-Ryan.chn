@@ -12,15 +12,15 @@
 /eq/3 PEQ 2k69 +0.25 1.6
 /eq/4 HShv 7k60 -0.25  10
 /mix ON  -5.6 ON +0 OFF   -oo
-/mix/01 ON  +8.3 +0 EQ-> 0
+/mix/01 ON  +8.3 +0 PRE 0
 /mix/02 ON  +6.5
-/mix/03 ON   -oo +0 EQ-> 0
+/mix/03 ON   -oo +0 PRE 0
 /mix/04 ON   -oo
 /mix/05 ON   0.0 +0 POST 0
 /mix/06 OFF   -oo
 /mix/07 OFF   -oo +0 POST 0
 /mix/08 ON   -oo
-/mix/09 ON  -5.8 +0 EQ-> 0
+/mix/09 ON  -5.8 +0 PRE 0
 /mix/10 OFF   -oo
 /mix/11 OFF   -oo +0 POST 0
 /mix/12 OFF   -oo
