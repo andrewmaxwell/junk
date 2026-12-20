@@ -85,7 +85,7 @@ const HEADERS = {
 const GAP = 14;
 const BH = 54; // block height
 const PITCH = 68; // row spacing
-const CW = 120; // send grid column width
+const CW = 96; // send grid column width
 const MUTE_W = 30; // the mute part at the left of the fader block
 
 const TAP_STYLE = {
@@ -112,7 +112,7 @@ const layout = (strips) => {
     insPre: strips.some((s) => s.insert?.on && s.insert.pos === 'PRE'),
     dynPre: strips.some(dynPre),
     eq: true,
-    dynPost: strips.some((s) => s.dyn && !dynPre(s)),
+    dynPost: strips.some((s) => s.dyn?.on && !dynPre(s)),
     insPost: strips.some((s) => s.insert?.on && s.insert.pos !== 'PRE'),
     fader: true,
   };
@@ -146,27 +146,18 @@ const layout = (strips) => {
 
 const rawFor = new WeakMap(); // hoverable element → {title, raw lines}
 
-// A processing block. A stage that's switched off shrinks to a slim dashed
-// label on the wire, with no settings.
-const block = (
-  row,
-  c,
-  {cls = '', title, lines = [], raw = [], off, h = BH},
-) => {
+// A processing block. Stages that are switched off aren't drawn at all: the
+// bare wire through an empty slot says there's nothing there.
+const block = (row, c, {cls = '', title, lines = [], raw = [], h = BH}) => {
   const {x, w} = typeof c === 'string' ? col[c] : c;
   const g = el(
     'g',
-    {class: `block ${cls} ${off ? 'off' : ''}`, transform: `translate(${x},0)`},
+    {class: `block ${cls}`, transform: `translate(${x},0)`},
     row,
   );
-  if (off) {
-    el('rect', {x: 10, y: h / 2 - 9, width: w - 20, height: 18, rx: 9}, g);
-    text(g, w / 2, h / 2 + 4, title, 'title centered');
-  } else {
-    el('rect', {width: w, height: h, rx: 5}, g);
-    text(g, 8, 15, title, 'title');
-    lines.forEach((l, i) => text(g, 8, 28 + i * 11, l, 'detail'));
-  }
+  el('rect', {width: w, height: h, rx: 5}, g);
+  text(g, 8, 15, title, 'title');
+  lines.forEach((l, i) => text(g, 8, 28 + i * 11, l, 'detail'));
   rawFor.set(g, {title, raw});
   return g;
 };
@@ -396,54 +387,40 @@ const dynGraphics = (b, w, fn, thr, lo, times, opens, top = 5) => {
 // graph goes under the title instead of beside it. Each returns its height.
 
 const placeW = (place) => (typeof place === 'string' ? col[place].w : place.w);
-const SLIM = 24; // height of a switched-off stage in a mix strip
 
 const gateBlock = (parent, place, s) => {
   const g = s.gate;
+  if (!g.on) return;
   const b = block(parent, place, {
     cls: 'gate',
-    title: g.on
-      ? `${g.mode === 'GATE' ? 'Gate' : g.mode}${g.filter.on ? ' · key' : ''}`
-      : 'gate off',
+    title: `${g.mode === 'GATE' ? 'Gate' : g.mode}${g.filter.on ? ' · key' : ''}`,
     lines: [`${db(g.thr)} dB · −${g.range}`],
-    off: !g.on,
     raw: s.raw.gate,
   });
-  if (g.on) dynGraphics(b, placeW(place), gateCurve(g), g.thr, -80, g, true);
+  dynGraphics(b, placeW(place), gateCurve(g), g.thr, -80, g, true);
 };
 
 const compBlock = (parent, place, s, tall) => {
   const d = s.dyn;
-  const h = tall ? (d.on ? 84 : SLIM) : BH;
+  if (!d.on) return 0;
+  const h = tall ? 84 : BH;
   const b = block(parent, place, {
     cls: 'dyn',
-    title: d.on
-      ? [
-          `${d.mode === 'COMP' ? 'Comp' : 'Exp'} ${d.ratio}:1`,
-          d.auto && 'auto',
-          d.mix !== 100 && `${d.mix}%`,
-          d.filter.on && 'key',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : 'comp off',
+    title: [
+      `${d.mode === 'COMP' ? 'Comp' : 'Exp'} ${d.ratio}:1`,
+      d.auto && 'auto',
+      d.mix !== 100 && `${d.mix}%`,
+      d.filter.on && 'key',
+    ]
+      .filter(Boolean)
+      .join(' · '),
     lines: [`${db(d.thr)} dB${d.gain ? ` · ${db(d.gain)}` : ''}`],
-    off: !d.on,
     raw: s.raw.dyn,
     h,
   });
-  if (d.on) {
-    dynGraphics(
-      b,
-      placeW(place),
-      compCurve(d),
-      d.thr,
-      -60,
-      d,
-      false,
-      tall ? 34 : 5,
-    );
-  }
+  // a narrow mix strip has room for the transfer curve only, under the text
+  if (tall) transferGraph(b, 8, 34, compCurve(d), d.thr, -60);
+  else dynGraphics(b, placeW(place), compCurve(d), d.thr, -60, d, false);
   return h;
 };
 
@@ -456,41 +433,40 @@ const insertBlock = (parent, place, s) =>
   });
 
 // low cut + EQ on one graph
-const eqBlock = (parent, place, s, tall) => {
+const eqBlock = (parent, place, s) => {
   const p = s.preamp;
   const lc = p?.lcOn ? {freq: p.lcFreq, slope: p.lcSlope} : null;
   const on = s.eq.on;
-  const h = tall && !on && !lc ? SLIM : BH;
+  if (!on && !lc) return 0;
   const e = block(parent, place, {
     cls: 'eq',
-    title:
-      [lc && `Low cut ${hz(lc.freq)}`, on && 'EQ']
-        .filter(Boolean)
-        .join(' + ') || 'EQ off',
-    off: !on && !lc,
+    title: [lc && `Low cut ${hz(lc.freq)}`, on && 'EQ']
+      .filter(Boolean)
+      .join(' + '),
     raw: [...(lc ? s.raw.preamp : []), ...s.raw.eq],
-    h,
   });
-  if (on || lc) eqCurve(e, placeW(place), on ? s.eq.bands : [], lc);
-  return h;
+  eqCurve(e, placeW(place), on ? s.eq.bands : [], lc);
+  return BH;
 };
 
 // mute and fader in one block: the mute on the left, the pre-fader tap
 // between them, then the fader. Mute groups and DCAs are badges.
-const faderBlock = (parent, place, s) => {
+const faderBlock = (parent, place, s, tall, panLabel) => {
   const w = placeW(place);
+  const mw = tall ? 22 : MUTE_W;
   const m = s.mix;
   const f = block(parent, place, {
     cls: `fader ${s.mutedBy.length ? 'muted' : 'open'}`,
     title: '',
     raw: [...s.raw.mix, ...s.raw.config.filter((l) => l.includes('/grp'))],
   });
-  el('rect', {width: MUTE_W, height: BH, rx: 5, class: 'mutepart'}, f);
-  text(f, MUTE_W / 2, BH / 2 + 4, m.on ? 'on' : 'M', 'mutetext');
-  const fx0 = MUTE_W + 8;
+  el('rect', {width: mw, height: BH, rx: 5, class: 'mutepart'}, f);
+  text(f, mw / 2, BH / 2 + 4, m.on ? 'on' : 'M', 'mutetext');
+  const fx0 = mw + 8;
   const fw = w - fx0 - 8;
   text(f, fx0, 15, `${db(m.fader)} dB`, 'title');
-  if (m.pan && m.lr !== false) text(f, w - 8, 15, pan(m.pan), 'detail right');
+  const pn = panLabel ?? (m.pan ? pan(m.pan) : undefined);
+  if (pn && m.lr !== false) text(f, w - 8, 15, pn, 'detail right');
   // the fader's travel, with ticks at -30, -10 and 0 dB and a cap at its level
   el('rect', {x: fx0, y: 22, width: fw, height: 4, class: 'track'}, f);
   el(
@@ -556,8 +532,47 @@ const chipW = (grp) => grp.label.length * 6 + 14;
 
 // ---- input rows: processing blocks, left to right ----
 
+// A linked stereo pair is drawn as one row when its processing matches,
+// which the board keeps in step anyway. Only the name, jack and pan differ.
+const sameProcessing = (a, b) => {
+  const sig = (x) =>
+    JSON.stringify([
+      x.gate,
+      x.dyn,
+      x.eq,
+      x.insert,
+      x.preamp,
+      x.delay,
+      x.mix.on,
+      x.mix.fader,
+      x.mix.lr,
+      x.mix.mono,
+      x.sends.map((y) => [y.on, y.level, y.tap]),
+      x.muteGroups,
+      x.dca,
+    ]);
+  return sig(a) === sig(b);
+};
+// "Choir Left" + "Choir Right" → "Choir Left/Right", "In 19" + "In 20" → "In 19/20"
+const pairLabel = (a, b) => {
+  if (a === b) return `${a} L/R`;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  // back up to a word or number boundary
+  while (i > 0 && /[\w]/.test(a[i - 1]) && /[\w]/.test(a[i] ?? '')) i--;
+  return `${a}/${b.slice(i)}`;
+};
+const panNote = (a, b) =>
+  b && a.mix.pan === -b.mix.pan && a.mix.pan
+    ? a.mix.pan === -100
+      ? 'L/R'
+      : `±${Math.abs(a.mix.pan)}`
+    : a.mix.pan
+      ? pan(a.mix.pan)
+      : undefined;
+
 const drawStrip = (s, y, ctx) => {
-  const {silent} = ctx;
+  const {silent, pair} = ctx;
   const row = el('g', {class: 'row', transform: `translate(0,${y})`}, ctx.rows);
   const cy = BH / 2;
 
@@ -577,11 +592,19 @@ const drawStrip = (s, y, ctx) => {
   );
 
   // name, color, and where the signal comes from
-  const name = block(row, 'name', {
+  const nameRow = el(
+    'g',
+    {class: 'row', transform: `translate(0,${y})`},
+    ctx.names,
+  );
+  row.nameRow = nameRow;
+  const name = block(nameRow, 'name', {
     cls: 'name',
-    title: `${s.n} ${s.name || '(blank)'}`,
+    title: pair
+      ? `${s.n}–${pair.n} ${pairLabel(s.name, pair.name)}`
+      : `${s.n} ${s.name || '(blank)'}`,
     lines: [
-      s.sourceLabel,
+      pair ? pairLabel(s.sourceLabel, pair.sourceLabel) : s.sourceLabel,
       [
         s.delay?.on && `delay ${ms(s.delay.ms)} ms`,
         s.automix && s.automix.group !== 'OFF' && `automix ${s.automix.group}`,
@@ -589,23 +612,32 @@ const drawStrip = (s, y, ctx) => {
         .filter(Boolean)
         .join(' · '),
     ],
-    raw: s.raw.config.filter((l) => !l.includes('/grp')),
+    raw: [s, pair]
+      .filter(Boolean)
+      .flatMap((x) => x.raw.config.filter((l) => !l.includes('/grp'))),
   });
   el(
     'rect',
     {width: 5, height: BH, rx: 2, fill: colorOf(s.color), class: 'swatch'},
     name,
   );
-  text(name, 8, 40, s.name || `${s.kind} ${s.n}`, 'far-label');
+  text(
+    name,
+    8,
+    40,
+    pair ? pairLabel(s.name, pair.name) : s.name || `${s.kind} ${s.n}`,
+    'far-label',
+  );
 
   // preamp: gain and phantom power (stored with the jack), trim, polarity
   const p = s.preamp;
   const ha = s.headamp;
+  const hb = pair?.headamp;
   if (p && col.preamp && (ha || p.trim || p.invert)) {
     block(row, 'preamp', {
       cls: 'preamp',
       title: ha
-        ? `Gain ${db(ha.gain)} dB`
+        ? `Gain ${db(ha.gain)}${hb && hb.gain !== ha.gain ? ` / ${db(hb.gain)}` : ''} dB`
         : p.trim
           ? `Trim ${db(p.trim)} dB`
           : 'Preamp',
@@ -614,7 +646,7 @@ const drawStrip = (s, y, ctx) => {
         ha && p.trim && `trim ${db(p.trim)} dB`,
         p.invert && 'ø polarity inverted',
       ].filter(Boolean),
-      raw: [...(ha?.raw ?? []), ...s.raw.preamp],
+      raw: [...(ha?.raw ?? []), ...(hb?.raw ?? []), ...s.raw.preamp],
     });
   }
 
@@ -626,7 +658,7 @@ const drawStrip = (s, y, ctx) => {
     insertBlock(row, s.insert.pos === 'PRE' ? 'insPre' : 'insPost', s);
   }
   if (s.eq) eqBlock(row, 'eq', s);
-  faderBlock(row, 'fader', s);
+  faderBlock(row, 'fader', s, false, panNote(s, pair));
   return row;
 };
 
@@ -725,12 +757,12 @@ const drawGridHeader = (parent, cols, y, dests) => {
 };
 
 // Wrap a list of labels into lines of about n characters
-const wrap = (labels, n) => {
+const wrap = (labels, n, sep = ', ') => {
   const lines = [];
   for (const l of labels) {
     const last = lines.at(-1);
-    if (last && last.length + l.length + 2 <= n)
-      lines[lines.length - 1] += `, ${l}`;
+    if (last && last.length + l.length + sep.length <= n)
+      lines[lines.length - 1] += `${sep}${l}`;
     else lines.push(l);
   }
   return lines;
@@ -766,7 +798,7 @@ const draw = () => {
   );
   layout(inputs);
   const directX = STRIP_END + 24;
-  GRID_X = directX + DIRECT_W + 24;
+  GRID_X = directX + DIRECT_W + 8;
   cols.forEach((c, i) => (c.x = GRID_X + i * CW + CW / 2));
   const width = GRID_X + cols.length * CW;
   for (const c of cols) {
@@ -779,6 +811,12 @@ const draw = () => {
   const lines = el('g', {class: 'collines'}, root);
   const rows = el('g', {}, root);
   const overlay = el('g', {class: 'paths'}, root);
+  // Sticky layers on top: the name column stays at the left edge and the
+  // column headers at the top while you pan (see apply())
+  const names = el('g', {}, root);
+  const head = el('g', {class: 'sticky'}, root);
+  const headBg = el('rect', {class: 'stickybg'}, head);
+  sticky = {head, names, headTop: 0};
 
   // title and tap legend
   text(root, 0, 24, params.scene, 'heading');
@@ -819,13 +857,20 @@ const draw = () => {
   }
   const destLines = Math.max(0, ...Object.values(dests).map((d) => d.length));
   let y = 60;
-  drawGridHeader(root, cols, y, dests);
+  sticky.headTop = y - 16;
+  drawGridHeader(head, cols, y, dests);
   y += 28 + destLines * 11;
   for (const [c, label] of Object.entries(HEADERS)) {
-    if (col[c]) text(root, col[c].x + 2, y, label, 'colhead');
+    if (col[c]) text(head, col[c].x + 2, y, label, 'colhead');
   }
-  text(root, directX, y, 'Direct outs', 'colhead');
+  text(head, directX, y, 'Direct outs', 'colhead');
   const gridTop = y + 6;
+  Object.entries({
+    x: -LOOP_M,
+    y: sticky.headTop,
+    width: width + LOOP_M,
+    height: gridTop - sticky.headTop,
+  }).forEach(([k, v]) => headBg.setAttribute(k, v));
   y += 14;
 
   // ---- input rows ----
@@ -839,24 +884,38 @@ const draw = () => {
     const shown = strips.filter((s) => inputs.includes(s));
     if (!shown.length) continue;
     y += 20;
-    text(rows, 0, y, label, 'section');
+    text(names, 0, y, label, 'section');
     y += 14;
+    const partnerOf = (s) =>
+      s.linked && s.n % 2
+        ? shown.find((b) => b.n === s.n + 1 && sameProcessing(s, b))
+        : undefined;
+    const paired = new Set(shown.map(partnerOf).filter(Boolean));
     for (const s of shown) {
+      if (paired.has(s)) continue;
+      const pair = partnerOf(s);
       const key = keyOf(s);
       rowTop[key] = y;
       const silent = asLoaded && s.mutedBy.length > 0;
-      const row = drawStrip(s, y, {silent, rows});
+      const row = drawStrip(s, y, {silent, rows, names, pair});
       row.classList.toggle('silent', silent);
-      rowEls[key] = row;
+      row.nameRow.classList.toggle('silent', silent);
+      rowEls[key] = [row, row.nameRow];
+      if (pair) {
+        rowTop[keyOf(pair)] = y;
+        rowEls[keyOf(pair)] = rowEls[key];
+      }
       const cy = y + BH / 2;
 
       // Everything that leaves this strip: sends into the grid and direct
       // outs. Each tap it uses gets a line in the gap under the row, from the
       // tap point to everything fed from it.
-      const sends = sendsOf(s).filter(
-        (x) => colByKey[x.col] && x.level > -Infinity,
+      const sends = sendsOf(s)
+        .filter((x) => colByKey[x.col] && x.level > -Infinity)
+        .map((x) => (x.col === 'LR' ? {...x, note: panNote(s, pair)} : x));
+      const direct = groupOutputs(
+        [s, pair].filter(Boolean).flatMap((x) => outputsByKey[keyOf(x)] ?? []),
       );
-      const direct = outGroups(s);
       const taps = TAP_ORDER.filter(
         (t) =>
           sends.some((x) => x.on && x.tap === t) ||
@@ -943,7 +1002,13 @@ const draw = () => {
     for (const s of shown) {
       const a = rowTop[keyOf(s)];
       const b = rowTop[`${s.kind}${s.n + 1}`];
-      if (s.linked && s.n % 2 && a !== undefined && b !== undefined) {
+      if (
+        s.linked &&
+        s.n % 2 &&
+        a !== undefined &&
+        b !== undefined &&
+        a !== b
+      ) {
         const x = col.name.x - 6;
         el(
           'path',
@@ -977,7 +1042,9 @@ const draw = () => {
     let sy = 0;
     const next = (draw) => {
       const g = el('g', {transform: `translate(0,${sy})`}, strip);
-      sy += draw(g) + 8;
+      const h = draw(g);
+      if (h) sy += h + 8;
+      else g.remove();
     };
     // the mix arrives from the column above
     const sum = el(
@@ -989,21 +1056,24 @@ const draw = () => {
     colEls[c.key].push(sum);
 
     const nameG = el('g', {}, strip);
-    text(nameG, BUS_W / 2, 12, `${c.label} ${c.name}`, 'mixname');
+    const nameLines = wrap(`${c.label} ${c.name}`.split(' '), 12, ' ');
+    nameLines.forEach((l, i) =>
+      text(nameG, BUS_W / 2, 12 + i * 14, l, 'mixname'),
+    );
     rawFor.set(nameG, {title: c.name, raw: s.raw.config});
-    sy = 22;
+    sy = 8 + nameLines.length * 14;
     const wireTop = sy;
 
     const dynFirst = s.dyn?.on && s.dyn.pos === 'PRE';
     if (s.dyn && dynFirst) next((g) => compBlock(g, place, s, true));
     if (s.insert?.on && s.insert.pos === 'PRE')
       next((g) => (insertBlock(g, place, s), BH));
-    if (s.eq) next((g) => eqBlock(g, place, s, true));
+    if (s.eq) next((g) => eqBlock(g, place, s));
     if (s.dyn && !dynFirst) next((g) => compBlock(g, place, s, true));
     if (s.insert?.on && s.insert.pos !== 'PRE')
       next((g) => (insertBlock(g, place, s), BH));
     const faderY = sy;
-    next((g) => faderBlock(g, place, s));
+    next((g) => faderBlock(g, place, s, true));
     // the signal wire down the middle, dashed after an engaged mute
     el(
       'line',
@@ -1136,9 +1206,10 @@ const clearFocus = () => {
   focused = [];
 };
 const hl = (e) => {
-  if (!e) return;
-  e.classList.add('hl');
-  focused.push(e);
+  for (const x of [e ?? []].flat()) {
+    x.classList.add('hl');
+    focused.push(x);
+  }
 };
 const destKeys = (c) => [colDest[c] ?? []].flat();
 // Everything downstream of a strip: its sends and outputs, the mixes they
@@ -1214,6 +1285,7 @@ addEventListener('keydown', (e) => {
 // ---- pan and zoom ----
 
 let worldSize = {w: 2000, h: 1000};
+let sticky = {};
 const view = {x: 20, y: 20, k: 1};
 const apply = () => {
   world.setAttribute(
@@ -1221,6 +1293,18 @@ const apply = () => {
     `translate(${view.x},${view.y}) scale(${view.k})`,
   );
   svg.classList.toggle('far', view.k < 0.55);
+  // keep the headers and names on screen
+  const {head, names, headTop} = sticky;
+  const dy = Math.max(0, -view.y / view.k - headTop);
+  head?.setAttribute('transform', `translate(0,${dy})`);
+  head?.classList.toggle('stuck', dy > 0);
+  const dx = Math.max(0, -view.x / view.k - LOOP_M);
+  names?.setAttribute('transform', `translate(${dx},0)`);
+};
+// Start at reading size, top left
+const home = () => {
+  Object.assign(view, {x: 10, y: 10, k: 1});
+  apply();
 };
 const zoomAt = (px, py, factor) => {
   const k = Math.max(0.05, Math.min(8, view.k * factor));
@@ -1320,7 +1404,10 @@ svg.addEventListener('mouseleave', () => {
 const redraw = () => {
   draw();
   // rows need their key for hover; set after drawing so draw stays simple
-  for (const [key, row] of Object.entries(rowEls)) row.dataset.key = key;
+  for (const [key, row] of Object.entries(rowEls)) {
+    for (const r of [row].flat()) r.dataset.key ??= key;
+  }
+  apply();
   if (pinned) focusOn(pinned);
 };
 
@@ -1336,12 +1423,15 @@ const load = async (name) => {
 };
 
 const gui = new GUI({title: 'Soundboard'});
+// bottom right, off the column headers, and folded until it's wanted
+Object.assign(gui.domElement.style, {top: 'auto', bottom: '0'});
+gui.close();
 gui
   .add(params, 'scene', ['master.scn', '81626.scn'])
   .name('Scene')
   .onChange(async (n) => {
     await load(n);
-    fit();
+    home();
   });
 gui.add(params, 'hideUnused').name('Hide unused').onChange(redraw);
 gui
@@ -1358,9 +1448,9 @@ addEventListener('drop', async (e) => {
   const file = e.dataTransfer.files[0];
   if (file) {
     show(file.name, await file.text());
-    fit();
+    home();
   }
 });
 
 await load(params.scene);
-fit();
+home();

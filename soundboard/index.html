@@ -74,15 +74,7 @@
       .block .detail {
         fill: #a2acb8;
       }
-      .block.off rect {
-        fill: #111418;
-        stroke: #39414b;
-        stroke-dasharray: 3 3;
-      }
-      .block.off text {
-        fill: #59636e;
-      }
-      .row:hover .block:not(.off) > rect:first-child {
+      .row:hover .block > rect:first-child {
         fill: #252d37;
       }
       .block:hover > rect:first-child {
@@ -111,10 +103,13 @@
         --hue: #7ed37e;
       }
       .fader {
-        --hue: #e8ecf0;
+        --hue: #6c7886;
       }
-      .fader.muted {
-        --hue: #b0545a;
+      .fader .title {
+        fill: #e8ecf0;
+      }
+      .fader.muted .mutepart {
+        stroke: #b0545a;
       }
       .block .mutepart {
         fill: #252d37;
@@ -200,6 +195,13 @@
         font-size: 10px;
         text-anchor: middle;
         fill: #8b98a8;
+      }
+      .stickybg {
+        fill: #111418;
+        opacity: 0;
+      }
+      .sticky.stuck .stickybg {
+        opacity: 0.94;
       }
       .colhead-g {
         cursor: pointer;
