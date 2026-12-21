@@ -51,13 +51,13 @@
 /ch/01/mix OFF  +0.2 ON +0 OFF   -oo
 /ch/01/mix/01 ON -25.0 +0 PRE 0
 /ch/01/mix/02 ON -27.5
-/ch/01/mix/03 ON   -oo +0 PRE 0
-/ch/01/mix/04 ON   -oo
+/ch/01/mix/03 OFF   -oo +0 POST 0
+/ch/01/mix/04 OFF   -oo
 /ch/01/mix/05 ON   0.0 +0 POST 0
 /ch/01/mix/06 OFF   -oo
 /ch/01/mix/07 OFF   -oo +0 POST 0
 /ch/01/mix/08 ON   -oo
-/ch/01/mix/09 ON  -9.5 +0 PRE 0
+/ch/01/mix/09 OFF   -oo +0 POST 0
 /ch/01/mix/10 OFF   -oo
 /ch/01/mix/11 OFF   -oo +0 POST 0
 /ch/01/mix/12 OFF   -oo
@@ -83,13 +83,13 @@
 /ch/02/mix OFF  +5.3 ON +0 OFF   -oo
 /ch/02/mix/01 OFF   -oo +0 PRE 0
 /ch/02/mix/02 ON   -oo
-/ch/02/mix/03 ON   -oo +0 PRE 0
-/ch/02/mix/04 ON   -oo
+/ch/02/mix/03 OFF   -oo +0 POST 0
+/ch/02/mix/04 OFF   -oo
 /ch/02/mix/05 ON   0.0 +0 POST 0
 /ch/02/mix/06 OFF   -oo
 /ch/02/mix/07 OFF   -oo +0 POST 0
 /ch/02/mix/08 ON   -oo
-/ch/02/mix/09 ON   -oo +0 PRE 0
+/ch/02/mix/09 OFF   -oo +0 POST 0
 /ch/02/mix/10 OFF   -oo
 /ch/02/mix/11 OFF   -oo +0 POST 0
 /ch/02/mix/12 OFF   -oo
@@ -115,13 +115,13 @@
 /ch/03/mix OFF  +0.6 ON +0 OFF   -oo
 /ch/03/mix/01 ON  +9.3 +0 PRE 0
 /ch/03/mix/02 ON  +5.5
-/ch/03/mix/03 ON   -oo +0 PRE 0
-/ch/03/mix/04 ON   -oo
+/ch/03/mix/03 OFF   -oo +0 POST 0
+/ch/03/mix/04 OFF   -oo
 /ch/03/mix/05 ON   0.0 +0 POST 0
 /ch/03/mix/06 OFF   -oo
 /ch/03/mix/07 OFF   -oo +0 POST 0
 /ch/03/mix/08 ON   -oo
-/ch/03/mix/09 ON  -5.8 +0 PRE 0
+/ch/03/mix/09 OFF   -oo +0 POST 0
 /ch/03/mix/10 OFF   -oo
 /ch/03/mix/11 OFF   -oo +0 POST 0
 /ch/03/mix/12 OFF   -oo
@@ -147,13 +147,13 @@
 /ch/04/mix OFF  -1.2 ON +0 OFF   -oo
 /ch/04/mix/01 ON  -4.3 +0 PRE 0
 /ch/04/mix/02 ON  -2.3
-/ch/04/mix/03 ON   -oo +0 PRE 0
-/ch/04/mix/04 ON   -oo
+/ch/04/mix/03 OFF   -oo +0 POST 0
+/ch/04/mix/04 OFF   -oo
 /ch/04/mix/05 ON   0.0 +0 POST 0
 /ch/04/mix/06 OFF   -oo
 /ch/04/mix/07 OFF   -oo +0 POST 0
 /ch/04/mix/08 ON   -oo
-/ch/04/mix/09 ON  -5.8 +0 PRE 0
+/ch/04/mix/09 OFF   -oo +0 POST 0
 /ch/04/mix/10 OFF   -oo
 /ch/04/mix/11 OFF   -oo +0 POST 0
 /ch/04/mix/12 OFF   -oo
@@ -179,13 +179,13 @@
 /ch/05/mix OFF -12.9 ON +0 OFF   -oo
 /ch/05/mix/01 ON  -0.3 +0 PRE 0
 /ch/05/mix/02 ON  +1.3
-/ch/05/mix/03 ON   -oo +0 PRE 0
-/ch/05/mix/04 ON   -oo
+/ch/05/mix/03 OFF   -oo +0 POST 0
+/ch/05/mix/04 OFF   -oo
 /ch/05/mix/05 ON   0.0 +0 POST 0
 /ch/05/mix/06 OFF   -oo
 /ch/05/mix/07 OFF   -oo +0 POST 0
 /ch/05/mix/08 ON   -oo
-/ch/05/mix/09 ON  -5.8 +0 PRE 0
+/ch/05/mix/09 OFF   -oo +0 POST 0
 /ch/05/mix/10 OFF   -oo
 /ch/05/mix/11 OFF   -oo +0 POST 0
 /ch/05/mix/12 OFF   -oo
@@ -211,13 +211,13 @@
 /ch/06/mix OFF  -3.6 ON +0 OFF   -oo
 /ch/06/mix/01 ON  -4.3 +0 PRE 0
 /ch/06/mix/02 ON  -4.3
-/ch/06/mix/03 ON   -oo +0 PRE 0
-/ch/06/mix/04 ON   -oo
+/ch/06/mix/03 OFF   -oo +0 POST 0
+/ch/06/mix/04 OFF   -oo
 /ch/06/mix/05 ON   0.0 +0 POST 0
 /ch/06/mix/06 OFF   -oo
 /ch/06/mix/07 OFF   -oo +0 POST 0
 /ch/06/mix/08 ON   -oo
-/ch/06/mix/09 ON  -5.8 +0 PRE 0
+/ch/06/mix/09 OFF   -oo +0 POST 0
 /ch/06/mix/10 OFF   -oo
 /ch/06/mix/11 OFF   -oo +0 POST 0
 /ch/06/mix/12 OFF   -oo
@@ -243,13 +243,13 @@
 /ch/07/mix OFF  -6.5 ON +0 OFF   -oo
 /ch/07/mix/01 ON  -1.8 +0 PRE 0
 /ch/07/mix/02 ON  -6.5
-/ch/07/mix/03 ON   -oo +0 PRE 0
-/ch/07/mix/04 ON   -oo
+/ch/07/mix/03 OFF   -oo +0 POST 0
+/ch/07/mix/04 OFF   -oo
 /ch/07/mix/05 ON   0.0 +0 POST 0
 /ch/07/mix/06 OFF   -oo
 /ch/07/mix/07 OFF   -oo +0 POST 0
 /ch/07/mix/08 ON   -oo
-/ch/07/mix/09 ON  -5.8 +0 PRE 0
+/ch/07/mix/09 OFF   -oo +0 POST 0
 /ch/07/mix/10 OFF   -oo
 /ch/07/mix/11 OFF   -oo +0 POST 0
 /ch/07/mix/12 OFF   -oo
@@ -275,13 +275,13 @@
 /ch/08/mix OFF   -oo ON +0 OFF   -oo
 /ch/08/mix/01 ON  -9.8 +0 PRE 0
 /ch/08/mix/02 ON  -3.5
-/ch/08/mix/03 ON   -oo +0 PRE 0
-/ch/08/mix/04 ON   -oo
+/ch/08/mix/03 OFF   -oo +0 POST 0
+/ch/08/mix/04 OFF   -oo
 /ch/08/mix/05 ON   0.0 +0 POST 0
 /ch/08/mix/06 OFF   -oo
 /ch/08/mix/07 OFF   -oo +0 POST 0
 /ch/08/mix/08 ON   -oo
-/ch/08/mix/09 ON  -5.8 +0 PRE 0
+/ch/08/mix/09 OFF   -oo +0 POST 0
 /ch/08/mix/10 OFF   -oo
 /ch/08/mix/11 OFF   -oo +0 POST 0
 /ch/08/mix/12 OFF   -oo
@@ -307,13 +307,13 @@
 /ch/09/mix OFF  -4.9 ON +0 OFF   -oo
 /ch/09/mix/01 ON  -4.3 +0 PRE 0
 /ch/09/mix/02 ON  +0.8
-/ch/09/mix/03 ON -10.0 +0 PRE 0
-/ch/09/mix/04 ON   -oo
+/ch/09/mix/03 OFF   -oo +0 POST 0
+/ch/09/mix/04 OFF   -oo
 /ch/09/mix/05 ON   0.0 +0 POST 0
 /ch/09/mix/06 OFF   -oo
 /ch/09/mix/07 OFF   -oo +0 POST 0
 /ch/09/mix/08 ON   -oo
-/ch/09/mix/09 ON   -oo +0 PRE 0
+/ch/09/mix/09 OFF   -oo +0 POST 0
 /ch/09/mix/10 OFF   -oo
 /ch/09/mix/11 OFF   -oo +0 POST 0
 /ch/09/mix/12 OFF   -oo
@@ -339,13 +339,13 @@
 /ch/10/mix OFF   -oo ON +0 OFF   -oo
 /ch/10/mix/01 ON -13.0 +0 PRE 0
 /ch/10/mix/02 ON -10.0
-/ch/10/mix/03 ON   -oo +0 PRE 0
-/ch/10/mix/04 ON   -oo
+/ch/10/mix/03 OFF   -oo +0 POST 0
+/ch/10/mix/04 OFF   -oo
 /ch/10/mix/05 ON   0.0 +0 POST 0
 /ch/10/mix/06 OFF   -oo
 /ch/10/mix/07 OFF   -oo +0 POST 0
 /ch/10/mix/08 ON   -oo
-/ch/10/mix/09 ON   -oo +0 PRE 0
+/ch/10/mix/09 OFF   -oo +0 POST 0
 /ch/10/mix/10 OFF   -oo
 /ch/10/mix/11 OFF   -oo +0 POST 0
 /ch/10/mix/12 OFF   -oo
@@ -371,13 +371,13 @@
 /ch/11/mix OFF   -oo ON +0 OFF   -oo
 /ch/11/mix/01 ON   -oo +0 PRE 0
 /ch/11/mix/02 ON   -oo
-/ch/11/mix/03 ON   -oo +0 PRE 0
-/ch/11/mix/04 ON   -oo
+/ch/11/mix/03 OFF   -oo +0 POST 0
+/ch/11/mix/04 OFF   -oo
 /ch/11/mix/05 ON   0.0 +0 POST 0
 /ch/11/mix/06 OFF   -oo
 /ch/11/mix/07 OFF   -oo +0 POST 0
 /ch/11/mix/08 ON -25.0
-/ch/11/mix/09 ON   -oo +0 PRE 0
+/ch/11/mix/09 OFF   -oo +0 POST 0
 /ch/11/mix/10 OFF   -oo
 /ch/11/mix/11 OFF   -oo +0 POST 0
 /ch/11/mix/12 OFF   -oo
@@ -403,13 +403,13 @@
 /ch/12/mix OFF  -6.4 ON +0 OFF   -oo
 /ch/12/mix/01 ON   -oo +100 PRE 0
 /ch/12/mix/02 ON   -oo
-/ch/12/mix/03 ON   -oo +100 PRE 0
-/ch/12/mix/04 ON   -oo
+/ch/12/mix/03 OFF   -oo +100 POST 0
+/ch/12/mix/04 OFF   -oo
 /ch/12/mix/05 ON   0.0 +100 POST 0
 /ch/12/mix/06 OFF   -oo
 /ch/12/mix/07 OFF   -oo +100 POST 0
 /ch/12/mix/08 ON  -6.3
-/ch/12/mix/09 ON   -oo +100 PRE 0
+/ch/12/mix/09 OFF   -oo +100 POST 0
 /ch/12/mix/10 OFF   -oo
 /ch/12/mix/11 OFF   -oo +100 POST 0
 /ch/12/mix/12 OFF   -oo
@@ -435,13 +435,13 @@
 /ch/13/mix OFF  -6.8 ON +0 OFF   -oo
 /ch/13/mix/01 ON   -oo +0 PRE 0
 /ch/13/mix/02 ON   -oo
-/ch/13/mix/03 ON   -oo +0 PRE 0
-/ch/13/mix/04 ON   -oo
+/ch/13/mix/03 OFF   -oo +0 POST 0
+/ch/13/mix/04 OFF   -oo
 /ch/13/mix/05 ON   0.0 +0 POST 0
 /ch/13/mix/06 OFF   -oo
 /ch/13/mix/07 OFF   -oo +0 POST 0
 /ch/13/mix/08 OFF   -oo
-/ch/13/mix/09 ON   -oo +0 PRE 0
+/ch/13/mix/09 OFF   -oo +0 POST 0
 /ch/13/mix/10 OFF   -oo
 /ch/13/mix/11 OFF   -oo +0 POST 0
 /ch/13/mix/12 OFF   -oo
@@ -467,13 +467,13 @@
 /ch/14/mix OFF  +2.1 ON +0 OFF   -oo
 /ch/14/mix/01 ON  +3.8 +0 PRE 0
 /ch/14/mix/02 ON  +5.0
-/ch/14/mix/03 ON   -oo +0 PRE 0
-/ch/14/mix/04 ON   -oo
+/ch/14/mix/03 OFF   -oo +0 POST 0
+/ch/14/mix/04 OFF   -oo
 /ch/14/mix/05 ON   0.0 +0 POST 0
 /ch/14/mix/06 OFF   -oo
 /ch/14/mix/07 OFF   -oo +0 POST 0
 /ch/14/mix/08 ON -13.0
-/ch/14/mix/09 ON   -oo +0 PRE 0
+/ch/14/mix/09 OFF   -oo +0 POST 0
 /ch/14/mix/10 OFF   -oo
 /ch/14/mix/11 OFF   -oo +0 POST 0
 /ch/14/mix/12 OFF   -oo
@@ -499,13 +499,13 @@
 /ch/15/mix OFF  -1.2 ON +0 OFF   -oo
 /ch/15/mix/01 ON  +5.0 -100 PRE 0
 /ch/15/mix/02 ON  +5.0
-/ch/15/mix/03 ON   -oo -100 PRE 0
-/ch/15/mix/04 ON  -8.8
+/ch/15/mix/03 OFF   -oo -100 POST 0
+/ch/15/mix/04 OFF   -oo
 /ch/15/mix/05 ON   0.0 -100 POST 0
 /ch/15/mix/06 OFF   -oo
 /ch/15/mix/07 OFF   -oo -100 POST 0
 /ch/15/mix/08 ON  -5.0
-/ch/15/mix/09 ON   -oo -100 PRE 0
+/ch/15/mix/09 OFF   -oo -100 POST 0
 /ch/15/mix/10 OFF   -oo
 /ch/15/mix/11 OFF   -oo -100 POST 0
 /ch/15/mix/12 OFF   -oo
@@ -531,13 +531,13 @@
 /ch/16/mix OFF  -8.2 ON +0 OFF   -oo
 /ch/16/mix/01 ON  +0.5 +100 PRE 0
 /ch/16/mix/02 ON  +4.3
-/ch/16/mix/03 ON   -oo +100 PRE 0
-/ch/16/mix/04 ON -12.0
+/ch/16/mix/03 OFF   -oo +100 POST 0
+/ch/16/mix/04 OFF   -oo
 /ch/16/mix/05 ON   0.0 +100 POST 0
 /ch/16/mix/06 OFF   -oo
 /ch/16/mix/07 OFF   -oo +100 POST 0
 /ch/16/mix/08 OFF   -oo
-/ch/16/mix/09 ON   -oo +100 PRE 0
+/ch/16/mix/09 OFF   -oo +100 POST 0
 /ch/16/mix/10 OFF   -oo
 /ch/16/mix/11 OFF   -oo +100 POST 0
 /ch/16/mix/12 OFF   -oo
@@ -563,13 +563,13 @@
 /ch/17/mix OFF  +3.5 ON +0 OFF   -oo
 /ch/17/mix/01 ON  -5.0 -100 PRE 0
 /ch/17/mix/02 ON  +1.5
-/ch/17/mix/03 ON -12.0 -100 PRE 0
-/ch/17/mix/04 ON   -oo
+/ch/17/mix/03 OFF   -oo -100 POST 0
+/ch/17/mix/04 OFF   -oo
 /ch/17/mix/05 ON   0.0 -100 POST 0
 /ch/17/mix/06 OFF   -oo
 /ch/17/mix/07 OFF   -oo -100 POST 0
 /ch/17/mix/08 ON   -oo
-/ch/17/mix/09 ON   -oo -100 PRE 0
+/ch/17/mix/09 OFF   -oo -100 POST 0
 /ch/17/mix/10 OFF   -oo
 /ch/17/mix/11 OFF   -oo -100 POST 0
 /ch/17/mix/12 OFF   -oo
@@ -595,13 +595,13 @@
 /ch/18/mix OFF   -oo ON +0 OFF   -oo
 /ch/18/mix/01 OFF   -oo +0 PRE 0
 /ch/18/mix/02 OFF   -oo
-/ch/18/mix/03 OFF   -oo +0 PRE 0
+/ch/18/mix/03 OFF   -oo +0 POST 0
 /ch/18/mix/04 OFF   -oo
 /ch/18/mix/05 OFF   -oo +0 POST 0
 /ch/18/mix/06 OFF   -oo
 /ch/18/mix/07 OFF   -oo +0 IN/LC 0
 /ch/18/mix/08 OFF   -oo
-/ch/18/mix/09 OFF   -oo +0 PRE 0
+/ch/18/mix/09 OFF   -oo +0 POST 0
 /ch/18/mix/10 OFF   -oo
 /ch/18/mix/11 OFF   -oo +0 POST 0
 /ch/18/mix/12 OFF   -oo
@@ -627,13 +627,13 @@
 /ch/19/mix OFF   -oo ON +0 OFF   -oo
 /ch/19/mix/01 ON   -oo -100 PRE 0
 /ch/19/mix/02 ON   -oo
-/ch/19/mix/03 ON   -oo -100 PRE 0
-/ch/19/mix/04 ON   -oo
+/ch/19/mix/03 OFF   -oo -100 POST 0
+/ch/19/mix/04 OFF   -oo
 /ch/19/mix/05 ON   0.0 -100 POST 0
 /ch/19/mix/06 OFF   -oo
 /ch/19/mix/07 OFF   -oo -100 POST 0
 /ch/19/mix/08 ON   -oo
-/ch/19/mix/09 ON   -oo -100 PRE 0
+/ch/19/mix/09 OFF   -oo -100 POST 0
 /ch/19/mix/10 OFF   -oo
 /ch/19/mix/11 OFF   -oo -100 POST 0
 /ch/19/mix/12 OFF   -oo
@@ -659,13 +659,13 @@
 /ch/20/mix OFF   -oo ON +0 OFF   -oo
 /ch/20/mix/01 ON   -oo +100 PRE 0
 /ch/20/mix/02 ON   -oo
-/ch/20/mix/03 ON   -oo +100 PRE 0
-/ch/20/mix/04 ON   -oo
+/ch/20/mix/03 OFF   -oo +100 POST 0
+/ch/20/mix/04 OFF   -oo
 /ch/20/mix/05 ON   0.0 +100 POST 0
 /ch/20/mix/06 OFF   -oo
 /ch/20/mix/07 OFF   -oo +100 POST 0
 /ch/20/mix/08 ON   -oo
-/ch/20/mix/09 ON   -oo +100 PRE 0
+/ch/20/mix/09 OFF   -oo +100 POST 0
 /ch/20/mix/10 OFF   -oo
 /ch/20/mix/11 OFF   -oo +100 POST 0
 /ch/20/mix/12 OFF   -oo
@@ -691,13 +691,13 @@
 /ch/21/mix OFF  -7.0 ON +0 OFF   -oo
 /ch/21/mix/01 ON -15.5 +0 PRE 0
 /ch/21/mix/02 ON  -5.0
-/ch/21/mix/03 ON   -oo +0 PRE 0
-/ch/21/mix/04 ON   -oo
+/ch/21/mix/03 OFF   -oo +0 POST 0
+/ch/21/mix/04 OFF   -oo
 /ch/21/mix/05 ON   0.0 +0 POST 0
 /ch/21/mix/06 OFF   -oo
 /ch/21/mix/07 OFF   -oo +0 POST 0
 /ch/21/mix/08 ON   -oo
-/ch/21/mix/09 ON   -oo +0 PRE 0
+/ch/21/mix/09 OFF   -oo +0 POST 0
 /ch/21/mix/10 OFF   -oo
 /ch/21/mix/11 OFF   -oo +0 POST 0
 /ch/21/mix/12 OFF   -oo
@@ -723,13 +723,13 @@
 /ch/22/mix OFF  -7.0 ON +0 OFF   -oo
 /ch/22/mix/01 ON -15.5 +0 PRE 0
 /ch/22/mix/02 ON  -5.0
-/ch/22/mix/03 ON   -oo +0 PRE 0
-/ch/22/mix/04 ON   -oo
+/ch/22/mix/03 OFF   -oo +0 POST 0
+/ch/22/mix/04 OFF   -oo
 /ch/22/mix/05 ON   0.0 +0 POST 0
 /ch/22/mix/06 OFF   -oo
 /ch/22/mix/07 OFF   -oo +0 POST 0
 /ch/22/mix/08 ON   -oo
-/ch/22/mix/09 ON   -oo +0 PRE 0
+/ch/22/mix/09 OFF   -oo +0 POST 0
 /ch/22/mix/10 OFF   -oo
 /ch/22/mix/11 OFF   -oo +0 POST 0
 /ch/22/mix/12 OFF   -oo
@@ -755,13 +755,13 @@
 /ch/23/mix OFF  +5.5 ON +0 OFF   -oo
 /ch/23/mix/01 ON   -oo +0 PRE 0
 /ch/23/mix/02 ON  -0.5
-/ch/23/mix/03 ON   -oo +0 PRE 0
-/ch/23/mix/04 ON   -oo
+/ch/23/mix/03 OFF   -oo +0 POST 0
+/ch/23/mix/04 OFF   -oo
 /ch/23/mix/05 ON   0.0 +0 POST 0
 /ch/23/mix/06 OFF   -oo
 /ch/23/mix/07 OFF   -oo +0 POST 0
 /ch/23/mix/08 ON -29.5
-/ch/23/mix/09 ON   -oo +0 PRE 0
+/ch/23/mix/09 OFF   -oo +0 POST 0
 /ch/23/mix/10 OFF   -oo
 /ch/23/mix/11 OFF   -oo +0 POST 0
 /ch/23/mix/12 OFF   -oo
@@ -787,13 +787,13 @@
 /ch/24/mix OFF   -oo ON +0 OFF   -oo
 /ch/24/mix/01 OFF   -oo +0 PRE 0
 /ch/24/mix/02 OFF   -oo
-/ch/24/mix/03 OFF   -oo +0 PRE 0
+/ch/24/mix/03 OFF   -oo +0 POST 0
 /ch/24/mix/04 OFF   -oo
 /ch/24/mix/05 OFF   -oo +0 POST 0
 /ch/24/mix/06 OFF   -oo
 /ch/24/mix/07 OFF   -oo +0 IN/LC 0
 /ch/24/mix/08 OFF   -oo
-/ch/24/mix/09 OFF   -oo +0 PRE 0
+/ch/24/mix/09 OFF   -oo +0 POST 0
 /ch/24/mix/10 OFF   -oo
 /ch/24/mix/11 OFF   -oo +0 POST 0
 /ch/24/mix/12 OFF   -oo
@@ -819,13 +819,13 @@
 /ch/25/mix ON   -oo OFF +0 OFF   -oo
 /ch/25/mix/01 ON   -oo +0 PRE 0
 /ch/25/mix/02 ON   -oo
-/ch/25/mix/03 ON   -oo +0 PRE 0
-/ch/25/mix/04 ON   -oo
+/ch/25/mix/03 OFF   -oo +0 POST 0
+/ch/25/mix/04 OFF   -oo
 /ch/25/mix/05 ON -16.5 +0 PRE 0
 /ch/25/mix/06 OFF   -oo
 /ch/25/mix/07 OFF   -oo +0 PRE 0
 /ch/25/mix/08 ON   -oo
-/ch/25/mix/09 ON   -oo +0 PRE 0
+/ch/25/mix/09 OFF   -oo +0 POST 0
 /ch/25/mix/10 OFF   -oo
 /ch/25/mix/11 OFF   -oo +0 POST 0
 /ch/25/mix/12 OFF   -oo
@@ -851,13 +851,13 @@
 /ch/26/mix OFF   -oo ON +0 OFF   -oo
 /ch/26/mix/01 OFF   -oo +0 PRE 0
 /ch/26/mix/02 OFF   -oo
-/ch/26/mix/03 OFF   -oo +0 PRE 0
+/ch/26/mix/03 OFF   -oo +0 POST 0
 /ch/26/mix/04 OFF   -oo
 /ch/26/mix/05 OFF   -oo +0 POST 0
 /ch/26/mix/06 OFF   -oo
 /ch/26/mix/07 OFF   -oo +0 IN/LC 0
 /ch/26/mix/08 OFF   -oo
-/ch/26/mix/09 OFF   -oo +0 PRE 0
+/ch/26/mix/09 OFF   -oo +0 POST 0
 /ch/26/mix/10 OFF   -oo
 /ch/26/mix/11 OFF   -oo +0 POST 0
 /ch/26/mix/12 OFF   -oo
@@ -883,13 +883,13 @@
 /ch/27/mix OFF   -oo ON +0 OFF   -oo
 /ch/27/mix/01 OFF   -oo +0 PRE 0
 /ch/27/mix/02 OFF   -oo
-/ch/27/mix/03 OFF   -oo +0 PRE 0
+/ch/27/mix/03 OFF   -oo +0 POST 0
 /ch/27/mix/04 OFF   -oo
 /ch/27/mix/05 OFF   -oo +0 POST 0
 /ch/27/mix/06 OFF   -oo
 /ch/27/mix/07 OFF   -oo +0 IN/LC 0
 /ch/27/mix/08 OFF   -oo
-/ch/27/mix/09 OFF   -oo +0 PRE 0
+/ch/27/mix/09 OFF   -oo +0 POST 0
 /ch/27/mix/10 OFF   -oo
 /ch/27/mix/11 OFF   -oo +0 POST 0
 /ch/27/mix/12 OFF   -oo
@@ -915,13 +915,13 @@
 /ch/28/mix OFF   -oo ON +0 OFF   -oo
 /ch/28/mix/01 OFF   -oo +0 PRE 0
 /ch/28/mix/02 OFF   -oo
-/ch/28/mix/03 OFF   -oo +0 PRE 0
+/ch/28/mix/03 OFF   -oo +0 POST 0
 /ch/28/mix/04 OFF   -oo
 /ch/28/mix/05 OFF   -oo +0 POST 0
 /ch/28/mix/06 OFF   -oo
 /ch/28/mix/07 OFF   -oo +0 IN/LC 0
 /ch/28/mix/08 OFF   -oo
-/ch/28/mix/09 OFF   -oo +0 PRE 0
+/ch/28/mix/09 OFF   -oo +0 POST 0
 /ch/28/mix/10 OFF   -oo
 /ch/28/mix/11 OFF   -oo +0 POST 0
 /ch/28/mix/12 OFF   -oo
@@ -947,13 +947,13 @@
 /ch/29/mix OFF   -oo ON +0 OFF   -oo
 /ch/29/mix/01 OFF   -oo +0 PRE 0
 /ch/29/mix/02 OFF   -oo
-/ch/29/mix/03 OFF   -oo +0 PRE 0
+/ch/29/mix/03 OFF   -oo +0 POST 0
 /ch/29/mix/04 OFF   -oo
 /ch/29/mix/05 OFF   -oo +0 POST 0
 /ch/29/mix/06 OFF   -oo
 /ch/29/mix/07 OFF   -oo +0 IN/LC 0
 /ch/29/mix/08 OFF   -oo
-/ch/29/mix/09 OFF   -oo +0 PRE 0
+/ch/29/mix/09 OFF   -oo +0 POST 0
 /ch/29/mix/10 OFF   -oo
 /ch/29/mix/11 OFF   -oo +0 POST 0
 /ch/29/mix/12 OFF   -oo
@@ -979,13 +979,13 @@
 /ch/30/mix OFF   -oo ON +0 OFF   -oo
 /ch/30/mix/01 OFF   -oo +0 PRE 0
 /ch/30/mix/02 OFF   -oo
-/ch/30/mix/03 OFF   -oo +0 PRE 0
+/ch/30/mix/03 OFF   -oo +0 POST 0
 /ch/30/mix/04 OFF   -oo
 /ch/30/mix/05 OFF   -oo +0 POST 0
 /ch/30/mix/06 OFF   -oo
 /ch/30/mix/07 OFF   -oo +0 IN/LC 0
 /ch/30/mix/08 OFF   -oo
-/ch/30/mix/09 OFF   -oo +0 PRE 0
+/ch/30/mix/09 OFF   -oo +0 POST 0
 /ch/30/mix/10 OFF   -oo
 /ch/30/mix/11 OFF   -oo +0 POST 0
 /ch/30/mix/12 OFF   -oo
@@ -1011,13 +1011,13 @@
 /ch/31/mix OFF   -oo ON +0 OFF   -oo
 /ch/31/mix/01 OFF   -oo +0 PRE 0
 /ch/31/mix/02 OFF   -oo
-/ch/31/mix/03 OFF   -oo +0 PRE 0
+/ch/31/mix/03 OFF   -oo +0 POST 0
 /ch/31/mix/04 OFF   -oo
 /ch/31/mix/05 OFF   -oo +0 POST 0
 /ch/31/mix/06 OFF   -oo
 /ch/31/mix/07 OFF   -oo +0 IN/LC 0
 /ch/31/mix/08 OFF   -oo
-/ch/31/mix/09 OFF   -oo +0 PRE 0
+/ch/31/mix/09 OFF   -oo +0 POST 0
 /ch/31/mix/10 OFF   -oo
 /ch/31/mix/11 OFF   -oo +0 POST 0
 /ch/31/mix/12 OFF   -oo
@@ -1043,13 +1043,13 @@
 /ch/32/mix OFF   -oo ON +0 OFF   -oo
 /ch/32/mix/01 OFF   -oo +0 PRE 0
 /ch/32/mix/02 OFF   -oo
-/ch/32/mix/03 OFF   -oo +0 PRE 0
+/ch/32/mix/03 OFF   -oo +0 POST 0
 /ch/32/mix/04 OFF   -oo
 /ch/32/mix/05 OFF   -oo +0 POST 0
 /ch/32/mix/06 OFF   -oo
 /ch/32/mix/07 OFF   -oo +0 IN/LC 0
 /ch/32/mix/08 OFF   -oo
-/ch/32/mix/09 OFF   -oo +0 PRE 0
+/ch/32/mix/09 OFF   -oo +0 POST 0
 /ch/32/mix/10 OFF   -oo
 /ch/32/mix/11 OFF   -oo +0 POST 0
 /ch/32/mix/12 OFF   -oo
@@ -1069,13 +1069,13 @@
 /auxin/01/mix OFF -17.0 ON -100 OFF   -oo
 /auxin/01/mix/01 ON -22.5 -100 PRE 0
 /auxin/01/mix/02 ON -22.5
-/auxin/01/mix/03 ON   -oo -100 PRE 0
-/auxin/01/mix/04 ON   -oo
+/auxin/01/mix/03 OFF   -oo -100 POST 0
+/auxin/01/mix/04 OFF   -oo
 /auxin/01/mix/05 ON   0.0 -100 POST 0
 /auxin/01/mix/06 OFF   -oo
 /auxin/01/mix/07 OFF   -oo -100 IN/LC 0
 /auxin/01/mix/08 ON   -oo
-/auxin/01/mix/09 ON   -oo -100 POST 0
+/auxin/01/mix/09 OFF   -oo -100 POST 0
 /auxin/01/mix/10 OFF   -oo
 /auxin/01/mix/11 OFF   -oo -100 POST 0
 /auxin/01/mix/12 OFF   -oo
@@ -1094,13 +1094,13 @@
 /auxin/02/mix OFF -17.0 ON +100 OFF   -oo
 /auxin/02/mix/01 ON -22.5 +100 PRE 0
 /auxin/02/mix/02 ON -22.5
-/auxin/02/mix/03 ON   -oo +100 PRE 0
-/auxin/02/mix/04 ON   -oo
+/auxin/02/mix/03 OFF   -oo +100 POST 0
+/auxin/02/mix/04 OFF   -oo
 /auxin/02/mix/05 ON   0.0 +100 POST 0
 /auxin/02/mix/06 OFF   -oo
 /auxin/02/mix/07 OFF   -oo +100 IN/LC 0
 /auxin/02/mix/08 ON   -oo
-/auxin/02/mix/09 ON   -oo +100 POST 0
+/auxin/02/mix/09 OFF   -oo +100 POST 0
 /auxin/02/mix/10 OFF   -oo
 /auxin/02/mix/11 OFF   -oo +100 POST 0
 /auxin/02/mix/12 OFF   -oo
@@ -1119,13 +1119,13 @@
 /auxin/03/mix OFF  +0.3 ON -100 OFF   -oo
 /auxin/03/mix/01 OFF   -oo -100 PRE 0
 /auxin/03/mix/02 OFF   -oo
-/auxin/03/mix/03 ON   -oo -100 PRE 0
-/auxin/03/mix/04 ON   -oo
+/auxin/03/mix/03 OFF   -oo -100 POST 0
+/auxin/03/mix/04 OFF   -oo
 /auxin/03/mix/05 ON   0.0 -100 POST 0
 /auxin/03/mix/06 OFF   -oo
 /auxin/03/mix/07 OFF   -oo -100 POST 0
 /auxin/03/mix/08 ON  -5.0
-/auxin/03/mix/09 ON   -oo -100 POST 0
+/auxin/03/mix/09 OFF   -oo -100 POST 0
 /auxin/03/mix/10 OFF   -oo
 /auxin/03/mix/11 OFF   -oo -100 POST 0
 /auxin/03/mix/12 OFF   -oo
@@ -1144,13 +1144,13 @@
 /auxin/04/mix OFF  +0.3 ON +100 OFF   -oo
 /auxin/04/mix/01 OFF   -oo +100 PRE 0
 /auxin/04/mix/02 OFF   -oo
-/auxin/04/mix/03 ON   -oo +100 PRE 0
-/auxin/04/mix/04 ON   -oo
+/auxin/04/mix/03 OFF   -oo +100 POST 0
+/auxin/04/mix/04 OFF   -oo
 /auxin/04/mix/05 ON   0.0 +100 POST 0
 /auxin/04/mix/06 OFF   -oo
 /auxin/04/mix/07 OFF   -oo +100 POST 0
 /auxin/04/mix/08 ON  -5.0
-/auxin/04/mix/09 ON   -oo +100 POST 0
+/auxin/04/mix/09 OFF   -oo +100 POST 0
 /auxin/04/mix/10 OFF   -oo
 /auxin/04/mix/11 OFF   -oo +100 POST 0
 /auxin/04/mix/12 OFF   -oo
@@ -1169,13 +1169,13 @@
 /auxin/05/mix OFF   0.0 ON -100 OFF   -oo
 /auxin/05/mix/01 ON   0.0 -100 POST 0
 /auxin/05/mix/02 ON  +0.3
-/auxin/05/mix/03 ON   -oo -100 POST 0
-/auxin/05/mix/04 ON   -oo
+/auxin/05/mix/03 OFF   -oo -100 POST 0
+/auxin/05/mix/04 OFF   -oo
 /auxin/05/mix/05 ON   0.0 -100 POST 0
 /auxin/05/mix/06 OFF   -oo
 /auxin/05/mix/07 OFF   -oo -100 POST 0
 /auxin/05/mix/08 ON -17.0
-/auxin/05/mix/09 ON   -oo -100 POST 0
+/auxin/05/mix/09 OFF   -oo -100 POST 0
 /auxin/05/mix/10 OFF   -oo
 /auxin/05/mix/11 OFF   -oo -100 POST 0
 /auxin/05/mix/12 OFF   -oo
@@ -1194,13 +1194,13 @@
 /auxin/06/mix OFF   0.0 ON +100 OFF   -oo
 /auxin/06/mix/01 ON   0.0 +100 POST 0
 /auxin/06/mix/02 ON  +0.3
-/auxin/06/mix/03 ON   -oo +100 POST 0
-/auxin/06/mix/04 ON   -oo
+/auxin/06/mix/03 OFF   -oo +100 POST 0
+/auxin/06/mix/04 OFF   -oo
 /auxin/06/mix/05 ON   0.0 +100 POST 0
 /auxin/06/mix/06 OFF   -oo
 /auxin/06/mix/07 OFF   -oo +100 POST 0
 /auxin/06/mix/08 ON -17.0
-/auxin/06/mix/09 ON   -oo +100 POST 0
+/auxin/06/mix/09 OFF   -oo +100 POST 0
 /auxin/06/mix/10 OFF   -oo
 /auxin/06/mix/11 OFF   -oo +100 POST 0
 /auxin/06/mix/12 OFF   -oo
@@ -1219,13 +1219,13 @@
 /auxin/07/mix OFF -10.8 ON -100 OFF   -oo
 /auxin/07/mix/01 ON   -oo -100 PRE 0
 /auxin/07/mix/02 ON   -oo
-/auxin/07/mix/03 ON   -oo -100 PRE 0
-/auxin/07/mix/04 ON   -oo
+/auxin/07/mix/03 OFF   -oo -100 POST 0
+/auxin/07/mix/04 OFF   -oo
 /auxin/07/mix/05 ON   0.0 -100 POST 0
 /auxin/07/mix/06 OFF   -oo
 /auxin/07/mix/07 OFF   -oo -100 IN/LC 0
 /auxin/07/mix/08 ON   -oo
-/auxin/07/mix/09 ON   -oo -100 POST 0
+/auxin/07/mix/09 OFF   -oo -100 POST 0
 /auxin/07/mix/10 OFF   -oo
 /auxin/07/mix/11 OFF   -oo -100 POST 0
 /auxin/07/mix/12 OFF   -oo
@@ -1244,13 +1244,13 @@
 /auxin/08/mix OFF -10.8 ON +100 OFF   -oo
 /auxin/08/mix/01 ON   -oo +100 PRE 0
 /auxin/08/mix/02 ON   -oo
-/auxin/08/mix/03 ON   -oo +100 PRE 0
-/auxin/08/mix/04 ON   -oo
+/auxin/08/mix/03 OFF   -oo +100 POST 0
+/auxin/08/mix/04 OFF   -oo
 /auxin/08/mix/05 ON   0.0 +100 POST 0
 /auxin/08/mix/06 OFF   -oo
 /auxin/08/mix/07 OFF   -oo +100 IN/LC 0
 /auxin/08/mix/08 ON   -oo
-/auxin/08/mix/09 ON   -oo +100 POST 0
+/auxin/08/mix/09 OFF   -oo +100 POST 0
 /auxin/08/mix/10 OFF   -oo
 /auxin/08/mix/11 OFF   -oo +100 POST 0
 /auxin/08/mix/12 OFF   -oo
@@ -1268,13 +1268,13 @@
 /fxrtn/01/mix ON   0.0 ON -100 OFF   -oo
 /fxrtn/01/mix/01 ON   -oo -100 POST 0
 /fxrtn/01/mix/02 ON   -oo
-/fxrtn/01/mix/03 ON   -oo -100 POST 0
-/fxrtn/01/mix/04 ON   -oo
+/fxrtn/01/mix/03 OFF   -oo -100 POST 0
+/fxrtn/01/mix/04 OFF   -oo
 /fxrtn/01/mix/05 ON   0.0 -100 POST 0
 /fxrtn/01/mix/06 OFF   -oo
 /fxrtn/01/mix/07 OFF   -oo -100 POST 0
 /fxrtn/01/mix/08 ON   -oo
-/fxrtn/01/mix/09 ON   -oo -100 POST 0
+/fxrtn/01/mix/09 OFF   -oo -100 POST 0
 /fxrtn/01/mix/10 OFF   -oo
 /fxrtn/01/mix/11 OFF   -oo -100 POST 0
 /fxrtn/01/mix/12 OFF   -oo
@@ -1292,13 +1292,13 @@
 /fxrtn/02/mix ON   0.0 ON +100 OFF   -oo
 /fxrtn/02/mix/01 ON   -oo +100 POST 0
 /fxrtn/02/mix/02 ON   -oo
-/fxrtn/02/mix/03 ON   -oo +100 POST 0
-/fxrtn/02/mix/04 ON   -oo
+/fxrtn/02/mix/03 OFF   -oo +100 POST 0
+/fxrtn/02/mix/04 OFF   -oo
 /fxrtn/02/mix/05 ON   0.0 +100 POST 0
 /fxrtn/02/mix/06 OFF   -oo
 /fxrtn/02/mix/07 OFF   -oo +100 POST 0
 /fxrtn/02/mix/08 ON   -oo
-/fxrtn/02/mix/09 ON   -oo +100 POST 0
+/fxrtn/02/mix/09 OFF   -oo +100 POST 0
 /fxrtn/02/mix/10 OFF   -oo
 /fxrtn/02/mix/11 OFF   -oo +100 POST 0
 /fxrtn/02/mix/12 OFF   -oo
@@ -1316,13 +1316,13 @@
 /fxrtn/03/mix ON   0.0 ON -100 OFF   -oo
 /fxrtn/03/mix/01 ON   -oo +0 POST 0
 /fxrtn/03/mix/02 ON   -oo
-/fxrtn/03/mix/03 ON   -oo +0 POST 0
-/fxrtn/03/mix/04 ON   -oo
+/fxrtn/03/mix/03 OFF   -oo +0 POST 0
+/fxrtn/03/mix/04 OFF   -oo
 /fxrtn/03/mix/05 ON   0.0 +0 POST 0
 /fxrtn/03/mix/06 OFF   -oo
 /fxrtn/03/mix/07 OFF   -oo +0 POST 0
 /fxrtn/03/mix/08 ON   -oo
-/fxrtn/03/mix/09 ON   -oo +0 POST 0
+/fxrtn/03/mix/09 OFF   -oo +0 POST 0
 /fxrtn/03/mix/10 OFF   -oo
 /fxrtn/03/mix/11 OFF   -oo +0 POST 0
 /fxrtn/03/mix/12 OFF   -oo
@@ -1340,13 +1340,13 @@
 /fxrtn/04/mix ON   0.0 ON +100 OFF   -oo
 /fxrtn/04/mix/01 ON   -oo +0 POST 0
 /fxrtn/04/mix/02 ON   -oo
-/fxrtn/04/mix/03 ON   -oo +0 POST 0
-/fxrtn/04/mix/04 ON   -oo
+/fxrtn/04/mix/03 OFF   -oo +0 POST 0
+/fxrtn/04/mix/04 OFF   -oo
 /fxrtn/04/mix/05 ON   0.0 +0 POST 0
 /fxrtn/04/mix/06 OFF   -oo
 /fxrtn/04/mix/07 OFF   -oo +0 POST 0
 /fxrtn/04/mix/08 ON   -oo
-/fxrtn/04/mix/09 ON   -oo +0 POST 0
+/fxrtn/04/mix/09 OFF   -oo +0 POST 0
 /fxrtn/04/mix/10 OFF   -oo
 /fxrtn/04/mix/11 OFF   -oo +0 POST 0
 /fxrtn/04/mix/12 OFF   -oo
@@ -1364,13 +1364,13 @@
 /fxrtn/05/mix ON   0.0 ON -100 OFF   -oo
 /fxrtn/05/mix/01 ON   -oo +0 POST 0
 /fxrtn/05/mix/02 ON   -oo
-/fxrtn/05/mix/03 ON   -oo +0 POST 0
-/fxrtn/05/mix/04 ON   -oo
+/fxrtn/05/mix/03 OFF   -oo +0 POST 0
+/fxrtn/05/mix/04 OFF   -oo
 /fxrtn/05/mix/05 ON   0.0 +0 POST 0
 /fxrtn/05/mix/06 OFF   -oo
 /fxrtn/05/mix/07 OFF   -oo +0 POST 0
 /fxrtn/05/mix/08 ON   -oo
-/fxrtn/05/mix/09 ON   -oo +0 POST 0
+/fxrtn/05/mix/09 OFF   -oo +0 POST 0
 /fxrtn/05/mix/10 OFF   -oo
 /fxrtn/05/mix/11 OFF   -oo +0 POST 0
 /fxrtn/05/mix/12 OFF   -oo
@@ -1388,13 +1388,13 @@
 /fxrtn/06/mix ON   0.0 ON +100 OFF   -oo
 /fxrtn/06/mix/01 ON   -oo +0 POST 0
 /fxrtn/06/mix/02 ON   -oo
-/fxrtn/06/mix/03 ON   -oo +0 POST 0
-/fxrtn/06/mix/04 ON   -oo
+/fxrtn/06/mix/03 OFF   -oo +0 POST 0
+/fxrtn/06/mix/04 OFF   -oo
 /fxrtn/06/mix/05 ON   0.0 +0 POST 0
 /fxrtn/06/mix/06 OFF   -oo
 /fxrtn/06/mix/07 OFF   -oo +0 POST 0
 /fxrtn/06/mix/08 ON   -oo
-/fxrtn/06/mix/09 ON   -oo +0 POST 0
+/fxrtn/06/mix/09 OFF   -oo +0 POST 0
 /fxrtn/06/mix/10 OFF   -oo
 /fxrtn/06/mix/11 OFF   -oo +0 POST 0
 /fxrtn/06/mix/12 OFF   -oo
@@ -1412,13 +1412,13 @@
 /fxrtn/07/mix ON   0.0 ON -100 OFF   -oo
 /fxrtn/07/mix/01 ON   -oo +0 POST 0
 /fxrtn/07/mix/02 ON   -oo
-/fxrtn/07/mix/03 ON   -oo +0 POST 0
-/fxrtn/07/mix/04 ON   -oo
+/fxrtn/07/mix/03 OFF   -oo +0 POST 0
+/fxrtn/07/mix/04 OFF   -oo
 /fxrtn/07/mix/05 ON   0.0 -100 POST 0
 /fxrtn/07/mix/06 OFF   -oo
 /fxrtn/07/mix/07 OFF   -oo +0 POST 0
 /fxrtn/07/mix/08 ON   -oo
-/fxrtn/07/mix/09 ON   -oo +0 POST 0
+/fxrtn/07/mix/09 OFF   -oo +0 POST 0
 /fxrtn/07/mix/10 OFF   -oo
 /fxrtn/07/mix/11 OFF   -oo +0 POST 0
 /fxrtn/07/mix/12 OFF   -oo
@@ -1436,13 +1436,13 @@
 /fxrtn/08/mix ON   0.0 ON +100 OFF   -oo
 /fxrtn/08/mix/01 ON   -oo +0 POST 0
 /fxrtn/08/mix/02 ON   -oo
-/fxrtn/08/mix/03 ON   -oo +0 POST 0
-/fxrtn/08/mix/04 ON   -oo
+/fxrtn/08/mix/03 OFF   -oo +0 POST 0
+/fxrtn/08/mix/04 OFF   -oo
 /fxrtn/08/mix/05 ON   0.0 +100 POST 0
 /fxrtn/08/mix/06 OFF   -oo
 /fxrtn/08/mix/07 OFF   -oo +0 POST 0
 /fxrtn/08/mix/08 ON   -oo
-/fxrtn/08/mix/09 ON   -oo +0 POST 0
+/fxrtn/08/mix/09 OFF   -oo +0 POST 0
 /fxrtn/08/mix/10 OFF   -oo
 /fxrtn/08/mix/11 OFF   -oo +0 POST 0
 /fxrtn/08/mix/12 OFF   -oo
@@ -1489,7 +1489,7 @@
 /bus/02/mix/05 OFF   -oo +0 POST 0
 /bus/02/mix/06 OFF   -oo
 /bus/02/grp %00000000 %000000
-/bus/03/config "PIANO AVIOM" 71 CY
+/bus/03/config "" 1 OFF
 /bus/03/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 POST 0 100 OFF
 /bus/03/dyn/filter OFF 3.0 990.9
 /bus/03/insert OFF PRE OFF
@@ -1500,7 +1500,7 @@
 /bus/03/eq/4 PEQ 1k97 +0.00 2.0
 /bus/03/eq/5 PEQ 5k02 +0.00 2.0
 /bus/03/eq/6 HShv 10k02 +0.00 2.0
-/bus/03/mix ON  +0.1 OFF +0 OFF   -oo
+/bus/03/mix OFF   -oo OFF +0 OFF   -oo
 /bus/03/mix/01 OFF   -oo +0 POST 0
 /bus/03/mix/02 OFF   -oo
 /bus/03/mix/03 OFF   -oo +0 POST 0
@@ -1508,8 +1508,8 @@
 /bus/03/mix/05 OFF   -oo +0 POST 0
 /bus/03/mix/06 OFF   -oo
 /bus/03/grp %00000000 %000000
-/bus/04/config "DRUMS AVIOM" 71 CY
-/bus/04/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 PRE 0 100 OFF
+/bus/04/config "" 1 OFF
+/bus/04/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 POST 0 100 OFF
 /bus/04/dyn/filter OFF 3.0 990.9
 /bus/04/insert OFF PRE OFF
 /bus/04/eq OFF
@@ -1519,7 +1519,7 @@
 /bus/04/eq/4 PEQ 1k97 +0.00 2.0
 /bus/04/eq/5 PEQ 5k02 +0.00 2.0
 /bus/04/eq/6 HShv 10k02 +0.00 2.0
-/bus/04/mix ON   0.0 OFF +0 OFF   -oo
+/bus/04/mix OFF   -oo OFF +0 OFF   -oo
 /bus/04/mix/01 OFF   -oo +0 POST 0
 /bus/04/mix/02 OFF   -oo
 /bus/04/mix/03 OFF   -oo +0 POST 0
@@ -1603,7 +1603,7 @@
 /bus/08/mix/05 OFF   -oo +0 POST 0
 /bus/08/mix/06 OFF   -oo
 /bus/08/grp %00000000 %000000
-/bus/09/config "Vocal Aviom" 71 CY
+/bus/09/config "" 1 OFF
 /bus/09/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 POST 0 100 OFF
 /bus/09/dyn/filter OFF 3.0 990.9
 /bus/09/insert OFF PRE OFF
@@ -1614,7 +1614,7 @@
 /bus/09/eq/4 PEQ 1k97 +0.00 2.0
 /bus/09/eq/5 PEQ 5k02 +0.00 2.0
 /bus/09/eq/6 HShv 10k02 +0.00 2.0
-/bus/09/mix ON  -1.7 OFF +0 OFF   -oo
+/bus/09/mix OFF   -oo OFF +0 OFF   -oo
 /bus/09/mix/01 OFF   -oo +0 POST 0
 /bus/09/mix/02 OFF   -oo
 /bus/09/mix/03 OFF   -oo +0 POST 0
@@ -1909,25 +1909,25 @@
 /outputs/main/01/delay OFF   0.3
 /outputs/main/02 5 POST OFF
 /outputs/main/02/delay OFF   0.3
-/outputs/main/03 28 <-EQ OFF
+/outputs/main/03 0 PRE OFF
 /outputs/main/03/delay OFF   0.3
-/outputs/main/04 29 <-EQ OFF
+/outputs/main/04 0 PRE OFF
 /outputs/main/04/delay OFF   0.3
-/outputs/main/05 34 IN/LC OFF
+/outputs/main/05 0 PRE OFF
 /outputs/main/05/delay OFF   0.3
 /outputs/main/06 8 POST OFF
 /outputs/main/06/delay OFF   0.4
 /outputs/main/07 8 POST OFF
 /outputs/main/07/delay OFF   0.3
-/outputs/main/08 35 PRE OFF
+/outputs/main/08 0 PRE OFF
 /outputs/main/08/delay OFF   0.3
-/outputs/main/09 39 PRE OFF
+/outputs/main/09 0 PRE OFF
 /outputs/main/09/delay OFF   0.3
-/outputs/main/10 6 PRE OFF
+/outputs/main/10 0 PRE OFF
 /outputs/main/10/delay OFF   0.3
-/outputs/main/11 7 PRE OFF
+/outputs/main/11 0 PRE OFF
 /outputs/main/11/delay OFF   0.3
-/outputs/main/12 12 PRE OFF
+/outputs/main/12 0 PRE OFF
 /outputs/main/12/delay OFF   0.3
 /outputs/main/13 0 PRE OFF
 /outputs/main/13/delay OFF   0.3

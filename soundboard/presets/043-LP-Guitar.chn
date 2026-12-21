@@ -14,13 +14,13 @@
 /mix ON  -7.8 ON +0 OFF   -oo
 /mix/01 ON  -5.0 -100 PRE 0
 /mix/02 ON  -4.0
-/mix/03 ON -12.0 -100 PRE 0
-/mix/04 ON   -oo
+/mix/03 OFF   -oo -100 POST 0
+/mix/04 OFF   -oo
 /mix/05 ON   0.0 -100 POST 0
 /mix/06 OFF   -oo
 /mix/07 OFF   -oo -100 POST 0
 /mix/08 ON   -oo
-/mix/09 ON   -oo -100 PRE 0
+/mix/09 OFF   -oo -100 POST 0
 /mix/10 OFF   -oo
 /mix/11 OFF   -oo -100 POST 0
 /mix/12 OFF   -oo
