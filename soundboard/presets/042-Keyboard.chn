@@ -6,7 +6,7 @@
 /gate/filter OFF 3.0 990.9
 /dyn OFF COMP PEAK LOG 0.0 3.0 1 0.00 10 10.0  151 POST 0 100 OFF
 /dyn/filter OFF 3.0 990.9
-/eq ON
+/eq OFF
 /eq/1 PEQ 124.7 +0.00 2.0
 /eq/2 PEQ 632.5 +0.25 2.0
 /eq/3 PEQ 2k69 +0.25 2.0
