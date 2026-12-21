@@ -54,9 +54,11 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uGround;
 uniform vec3 uBase; // column sides fade up from this at the ground
 // Over 0, columns glow: each gives off its color squared times uGlow (so
-// bright colors glow far more than dim ones), and is uGlowAlbedo itself.
+// bright colors glow far more than dim ones), and is uGlowAlbedo itself (by
+// uGlowMix, so day can turn to night gradually).
 uniform float uGlow;
 uniform vec3 uGlowAlbedo;
+uniform float uGlowMix; // how far a column's color has turned to uGlowAlbedo
 // Each cell's glowing power (its glow's brightness times its surface area),
 // summed up a mip chain, for picking a column to aim at; see pickGlow.
 uniform sampler2D uPower;
@@ -506,7 +508,7 @@ void main() {
       vec3 glow = throughput * albedo * albedo * uGlow * w;
       if (uClamp > 0.0 && bounce > 0) glow = min(glow, vec3(uClamp));
       radiance += glow;
-      albedo = uGlowAlbedo;
+      albedo = mix(albedo, uGlowAlbedo, uGlowMix);
     }
     o = p + n * 1e-3;
     lastN = n;
@@ -565,6 +567,69 @@ void main() {
   float l = dot(radiance, vec3(0.2126, 0.7152, 0.0722));
   vec4 prev = uFrame == 0 ? vec4(0.0) : texelFetch(uPrev, ivec2(gl_FragCoord.xy), 0);
   fragColor = prev + vec4(radiance, l * l);
+}
+`;
+
+// One grid's columns partway through a morph: from whatever stood there (any
+// grid, looked up by place, so the two layouts needn't match) to the new ones.
+const morphShader = /* glsl */ `
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uTo; // this grid's new columns
+uniform vec2 uOrigin; // its corner and cell size in the world
+uniform float uCell;
+uniform int uMerge; // new columns a side averaged into each drawn one
+uniform ivec4 uHole; // cells left to the detail grid: x, y, width, height
+uniform float uMix;
+// The old columns: a main grid (x 0 for none) and a detail grid over part of
+// it (x 0 for none).
+uniform sampler2D uFrom;
+uniform ivec2 uFromGrid;
+uniform vec2 uFromOrigin;
+uniform float uFromCell;
+uniform sampler2D uFromDetail;
+uniform ivec2 uFromDetailGrid;
+uniform vec2 uFromDetailOrigin;
+uniform float uFromDetailCell;
+out vec4 fragColor;
+
+bool inside(ivec2 c, ivec2 grid) {
+  return all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, grid));
+}
+// The old column at a place, its height in the world's units.
+vec4 before(vec2 p) {
+  ivec2 c = ivec2(floor((p - uFromDetailOrigin) / uFromDetailCell));
+  if (inside(c, uFromDetailGrid)) return texelFetch(uFromDetail, c, 0) * vec4(1.0, 1.0, 1.0, uFromDetailCell);
+  c = ivec2(floor((p - uFromOrigin) / uFromCell));
+  if (inside(c, uFromGrid)) return texelFetch(uFrom, c, 0) * vec4(1.0, 1.0, 1.0, uFromCell);
+  return vec4(0.0);
+}
+void main() {
+  ivec2 corner = ivec2(gl_FragCoord.xy) * uMerge;
+  fragColor = vec4(0.0);
+  if (inside(corner - uHole.xy, uHole.zw)) return;
+  vec3 color = vec3(0.0);
+  float height = 0.0;
+  float land = 0.0;
+  for (int i = 0; i < uMerge * uMerge; i++) {
+    ivec2 c = corner + ivec2(i % uMerge, i / uMerge);
+    vec4 to = inside(c, textureSize(uTo, 0)) ? texelFetch(uTo, c, 0) : vec4(0.0);
+    to.a *= uCell;
+    vec4 from = before(uOrigin + (vec2(c) + 0.5) * uCell);
+    // A column rising from the sea has its color from the start, and one
+    // sinking into it keeps its own.
+    if (from.a <= 0.0) from.rgb = to.rgb;
+    if (to.a <= 0.0) to.rgb = from.rgb;
+    vec4 column = mix(from, to, uMix);
+    if (column.a <= 0.0) continue;
+    color += column.rgb;
+    height += column.a;
+    land += 1.0;
+  }
+  if (land == 0.0) return;
+  float n = float(uMerge);
+  fragColor = vec4(color / land, height / (n * n) / (uCell * n));
 }
 `;
 
@@ -944,6 +1009,7 @@ export function createPathTracer(renderer) {
       uGround: {value: linear('#ffffff')},
       uGlow: {value: 0},
       uGlowAlbedo: {value: new THREE.Vector3(0.05, 0.05, 0.05)},
+      uGlowMix: {value: 1},
       uPower: {value: null},
       uPowerLevels: {value: 1},
       uWaterF0: {value: 0},
@@ -1159,72 +1225,181 @@ export function createPathTracer(renderer) {
     p.samples++;
   };
 
-  // The textures in use: the grids and their glow pyramids, main and detail.
-  const textures = [];
-  // The glow's power pyramid (see pickGlow): each cell's glow brightness
-  // (its color squared) times roughly its glowing area, padded to powers of
-  // two and summed 2x2 up to one cell.
-  function powerPyramid(data, width, height) {
-    const pow2 = (v) => 2 ** Math.ceil(Math.log2(Math.max(v, 1)));
-    let [w, h] = [pow2(width), pow2(height)];
-    let level = new Float32Array(w * h);
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const i = (y * width + x) * 4;
-        const top = data[i + 3];
-        if (top <= 0) continue;
-        const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
-        const glow = 0.2126 * r * r + 0.7152 * g * g + 0.0722 * b * b;
-        level[y * w + x] = glow * (1 + 0.8 * top); // sides fade toward the ground
-      }
-    }
-    const mipmaps = [{data: level, width: w, height: h}];
-    while (w > 1 || h > 1) {
-      const [pw, ph, prev] = [w, h, level];
-      [w, h] = [Math.max(1, w >> 1), Math.max(1, h >> 1)];
-      level = new Float32Array(w * h);
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          let sum = 0;
-          for (let k = 0; k < 4; k++) {
-            const [cx, cy] = [x * 2 + (k & 1), y * 2 + (k >> 1)];
-            if (cx < pw && cy < ph) sum += prev[cy * pw + cx];
-          }
-          level[y * w + x] = sum;
-        }
-      }
-      mipmaps.push({data: level, width: w, height: h});
-    }
-    const power = new THREE.DataTexture(
-      mipmaps[0].data,
-      mipmaps[0].width,
-      mipmaps[0].height,
-      THREE.RedFormat,
-      THREE.FloatType,
-    );
-    power.mipmaps = mipmaps;
-    power.generateMipmaps = false;
-    power.minFilter = THREE.NearestMipmapNearestFilter;
-    power.magFilter = THREE.NearestFilter;
-    power.needsUpdate = true;
-    return [power, mipmaps.length];
-  }
-  function columnTexture(data, width, height) {
+  // --- columns ---
+  // A scene is a main grid and maybe a detail grid, each with its columns'
+  // texture and glow pyramid: {cell, origin, main, detail, dispose}, where a
+  // grid is {columns, width, height, maxH, power, levels} and the detail grid
+  // also says where it stands: x, y and scale (see setColumns).
+  const dataTexture = (data, width, height, format) => {
     const t = new THREE.DataTexture(
       data,
       width,
       height,
-      THREE.RGBAFormat,
+      format,
       THREE.FloatType,
     );
     t.needsUpdate = true;
     return t;
-  }
-  const tallest = (data) => {
-    let maxH = 0;
-    for (let i = 3; i < data.length; i += 4) maxH = Math.max(maxH, data[i]);
-    return maxH + 1e-3;
   };
+  function powerTexture(levels) {
+    const [{data, width, height}] = levels;
+    const t = dataTexture(data, width, height, THREE.RedFormat);
+    t.mipmaps = levels;
+    t.generateMipmaps = false;
+    t.minFilter = THREE.NearestMipmapNearestFilter;
+    return t;
+  }
+  // For columns that don't glow: a pyramid with nothing in it to aim at.
+  const noPower = powerTexture([
+    {data: new Float32Array(4), width: 2, height: 2},
+    {data: new Float32Array(1), width: 1, height: 1},
+  ]);
+  function upload({main, detail, cell, origin}) {
+    const grid = (g) =>
+      g && {
+        ...g,
+        data: null,
+        columns: dataTexture(g.data, g.width, g.height, THREE.RGBAFormat),
+        power: g.power ? powerTexture(g.power) : noPower,
+        levels: g.power?.length ?? 2,
+      };
+    const scene = {main: grid(main), detail: grid(detail), cell, origin};
+    scene.dispose = () => {
+      for (const g of [scene.main, scene.detail]) {
+        g?.columns.dispose();
+        if (g && g.power !== noPower) g.power.dispose();
+      }
+    };
+    return scene;
+  }
+  let tracing = null; // the scene being traced
+  function use(scene) {
+    tracing = scene;
+    const {main, detail} = scene;
+    u.uColumns.value = main.columns;
+    u.uGrid.value.set(main.width, main.height);
+    u.uCell.value = scene.cell;
+    u.uOrigin.value.copy(scene.origin);
+    u.uMaxH.value = main.maxH + 1e-3;
+    u.uPower.value = main.power;
+    u.uPowerLevels.value = main.levels;
+    // Samplers still need something bound when there's no detail grid.
+    const fine = detail ?? main;
+    u.uDetail.value = fine.columns;
+    u.uDetailPower.value = fine.power;
+    u.uDetailPowerLevels.value = fine.levels;
+    u.uDetailGrid.value.set(detail?.width ?? 0, detail?.height ?? 0);
+    if (detail) {
+      u.uDetailOffset.value.set(detail.x, detail.y);
+      u.uDetailScale.value = detail.scale;
+      u.uDetailMaxH.value = detail.maxH + 1e-3;
+    }
+  }
+
+  // A morph under way: the old scene (null to rise from nothing), the new
+  // one, and the one between them, laid out like the new one and redrawn at
+  // every step. A big grid's is drawn at half the detail, for speed: only
+  // low-resolution previews ever show it. (With a detail grid the two must
+  // line up, and the main one is small enough.)
+  const MERGE_OVER = 5e5; // cells
+  let blend = null;
+  const morphPass = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader,
+    fragmentShader: morphShader,
+    uniforms: {
+      uTo: {value: null},
+      uOrigin: {value: new THREE.Vector2()},
+      uCell: {value: 1},
+      uMerge: {value: 1},
+      uHole: {value: new THREE.Vector4()},
+      uMix: {value: 0},
+      uFrom: {value: null},
+      uFromGrid: {value: new THREE.Vector2()},
+      uFromOrigin: {value: new THREE.Vector2()},
+      uFromCell: {value: 1},
+      uFromDetail: {value: null},
+      uFromDetailGrid: {value: new THREE.Vector2()},
+      uFromDetailOrigin: {value: new THREE.Vector2()},
+      uFromDetailCell: {value: 1},
+    },
+  });
+  // Where a scene's detail grid stands in the world, and its cell size.
+  const cornerOf = ({origin, cell}, detail, out) =>
+    out.set(
+      origin.x + (detail?.x ?? 0) * cell,
+      origin.z + (detail?.y ?? 0) * cell,
+    );
+  const tallest = ({main, detail, cell}) =>
+    Math.max(
+      main.maxH * cell,
+      detail ? (detail.maxH * cell) / detail.scale : 0,
+    );
+  function between(from, to) {
+    const top = Math.max(tallest(to), from ? tallest(from) : 0);
+    const targets = [];
+    const {width, height} = to.main;
+    const merge = !to.detail && width * height > MERGE_OVER ? 2 : 1;
+    const grid = (g, cell) => {
+      if (!g) return null;
+      const target = floatTarget();
+      const w = Math.ceil(g.width / merge);
+      const h = Math.ceil(g.height / merge);
+      target.setSize(w, h);
+      targets.push(target);
+      const made = {...g, width: w, height: h, target};
+      if (merge > 1 && g.power !== noPower) {
+        // The pyramid from its second level up fits the merged cells.
+        made.power = powerTexture(g.power.mipmaps.slice(1));
+        made.levels = g.levels - 1;
+        targets.push(made.power);
+      }
+      return {...made, columns: target.texture, maxH: top / cell};
+    };
+    return {
+      ...to,
+      merge,
+      cell: to.cell * merge,
+      main: grid(to.main, to.cell * merge),
+      detail: grid(to.detail, to.cell / (to.detail?.scale ?? 1)),
+      dispose: () => targets.forEach((t) => t.dispose()),
+    };
+  }
+  function drawBlend(k) {
+    const {from, to, mid} = blend;
+    const m = morphPass.uniforms;
+    m.uMix.value = k;
+    m.uMerge.value = mid.merge;
+    m.uFrom.value = (from ?? to).main.columns;
+    m.uFromGrid.value.set(from?.main.width ?? 0, from?.main.height ?? 0);
+    m.uFromDetail.value = ((from ?? to).detail ?? (from ?? to).main).columns;
+    m.uFromDetailGrid.value.set(
+      from?.detail?.width ?? 0,
+      from?.detail?.height ?? 0,
+    );
+    if (from) {
+      cornerOf(from, null, m.uFromOrigin.value);
+      cornerOf(from, from.detail, m.uFromDetailOrigin.value);
+      m.uFromCell.value = from.cell;
+      m.uFromDetailCell.value = from.cell / (from.detail?.scale ?? 1);
+    }
+    const {detail} = to;
+    m.uTo.value = to.main.columns;
+    m.uCell.value = to.cell;
+    cornerOf(to, null, m.uOrigin.value);
+    if (detail) {
+      const {x, y, width, height, scale} = detail;
+      m.uHole.value.set(x, y, width / scale, height / scale);
+    } else m.uHole.value.set(0, 0, 0, 0);
+    run(morphPass, mid.main.target);
+    if (detail) {
+      m.uTo.value = detail.columns;
+      m.uCell.value = to.cell / detail.scale;
+      cornerOf(to, detail, m.uOrigin.value);
+      m.uHole.value.set(0, 0, 0, 0);
+      run(morphPass, mid.detail.target);
+    }
+  }
   let screen = [1, 1];
   let row = 0; // first row of the next band of the sample being drawn
   let rows = 64; // rows per band, adjusted to keep each band near budgetMs
@@ -1317,43 +1492,42 @@ export function createPathTracer(renderer) {
       tracer.forgetHistory();
       tracer.reset();
     },
-    // `data` holds RGBA floats per cell: linear albedo and height in cells.
-    // `detail`, optional, is a finer grid over part of this one, where this
-    // one's own cells should be empty: {data, width, height, x, y, scale},
-    // scale of its cells to each of this grid's, from this grid's cell (x, y).
-    setColumns(data, width, height, cell, origin, detail = null) {
-      for (const t of textures.splice(0)) t.dispose();
-      const main = columnTexture(data, width, height);
-      const [power, levels] = powerPyramid(data, width, height);
-      textures.push(main, power);
-      u.uColumns.value = main;
-      u.uGrid.value.set(width, height);
-      u.uCell.value = cell;
-      u.uOrigin.value.copy(origin);
-      u.uMaxH.value = tallest(data);
-      u.uPower.value = power;
-      u.uPowerLevels.value = levels;
-      if (detail) {
-        const fine = columnTexture(detail.data, detail.width, detail.height);
-        const [finePower, fineLevels] = powerPyramid(
-          detail.data,
-          detail.width,
-          detail.height,
-        );
-        textures.push(fine, finePower);
-        u.uDetail.value = fine;
-        u.uDetailGrid.value.set(detail.width, detail.height);
-        u.uDetailOffset.value.set(detail.x, detail.y);
-        u.uDetailScale.value = detail.scale;
-        u.uDetailMaxH.value = tallest(detail.data);
-        u.uDetailPower.value = finePower;
-        u.uDetailPowerLevels.value = fineLevels;
+    // Each grid is {data, width, height, maxH, power}: RGBA floats per cell
+    // (linear albedo and height in cells), the tallest height, and for glowing
+    // columns their power pyramid (see columns.js). `detail`, optional, is a
+    // finer grid over part of the main one, where the main one's own cells
+    // should be empty, with x, y and scale: scale of its cells to each of the
+    // main grid's, from the main grid's cell (x, y).
+    // With morph, the scene stays as it was until morph() moves it along.
+    setColumns(next, morph = false) {
+      const to = upload(next);
+      // Caught mid-morph, what's on screen is what the next one starts from.
+      if (blend) {
+        blend.from?.dispose();
+        blend.to.dispose();
+        blend = null;
+      }
+      const from = tracing;
+      if (morph) {
+        blend = {from, to, mid: between(from, to)};
+        use(blend.mid);
+        drawBlend(0);
       } else {
-        // Samplers still need something bound.
-        u.uDetail.value = main;
-        u.uDetailGrid.value.set(0, 0);
-        u.uDetailPower.value = power;
-        u.uDetailPowerLevels.value = levels;
+        use(to);
+        from?.dispose();
+      }
+      tracer.reset();
+    },
+    // Moves a morph to k of the way (0-1); at 1 it's done.
+    morph(k) {
+      if (!blend) return;
+      if (k < 1) drawBlend(k);
+      else {
+        const {from, to, mid} = blend;
+        blend = null;
+        use(to);
+        mid.dispose();
+        from?.dispose();
       }
       tracer.reset();
     },

@@ -7,6 +7,10 @@
 // spike map's, and the picture sharpens as samples add up. The caption, labels and legend are
 // drawn on a 2D canvas over it; "save PNG" saves the map alone.
 //
+// Switching maps morphs one into the other, and the open-window map plays
+// through its months. The numbers become columns in columnsWorker.js, off the
+// main thread.
+//
 // Columns are sized to look a few pixels wide where they stand: a finer grid
 // near the camera inside a coarser one for the rest of the view. How many
 // pixels follows how fast this device draws (see the level of detail below).
@@ -17,6 +21,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
 import {createPathTracer} from './pathtracer.js';
+import {NO_VALUE, heightOf as columnHeight, shapeOf} from './columns.js';
 
 const [meta, layers] = await Promise.all(
   ['data/meta.json', 'data/layers.json'].map((url) =>
@@ -24,7 +29,6 @@ const [meta, layers] = await Promise.all(
   ),
 );
 const {width: nx, height: ny, projection} = meta;
-const NO_VALUE = 65535; // sea, once a map is decoded
 const WORLD = 100; // map width in scene units
 const CELL = WORLD / nx;
 const KM_PER_UNIT = (2 * projection.xMax * 6371) / WORLD;
@@ -36,6 +40,8 @@ const query = new URLSearchParams(location.search);
 // the homepage's hover clip (see recordPreviews.js).
 const GLIDE = query.has('glide');
 const NO_PAUSE = query.has('noPause') || GLIDE;
+// No morphs, for the glide and for people who ask for less motion.
+const STILL = GLIDE || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const MONTHS =
   'January February March April May June July August September October November December'.split(
@@ -254,9 +260,14 @@ for (const map of Object.values(MAPS)) {
 
 const DEFAULT_MAP = 'lights';
 const startMap = MAPS[query.get('map')] ? query.get('map') : DEFAULT_MAP;
+// The month a link asked for (?month=7), or the whole year.
+function linkedMonth() {
+  const month = (query.get('month') || '').padStart(2, '0');
+  return startMap === 'windows' && meta.periods.includes(month) ? month : 'all';
+}
 const params = {
   map: startMap,
-  period: 'all',
+  period: linkedMonth(),
   labels: true,
   fit: false, // floor and top at the view's 5th and 99.5th percentiles
   ...MAPS[startMap].settings, // low, high, gamma (>1 keeps the merely-okay low), height
@@ -372,9 +383,10 @@ controls.addEventListener('end', () => ((dragging = false), refine()));
 // one bounce) so dragging and zooming keep up; full quality resumes once it
 // has been still for a moment, drawn a band of rows at a time so the GPU is
 // never more than a few milliseconds from the next frame.
+const PREVIEW_CLAMP = 1.5; // no fireflies from the glow while moving
 tracer.budgetMs = 20;
 tracer.previewScale = 0.3;
-tracer.previewClamp = 1.5; // no fireflies from the glow while moving
+tracer.previewClamp = PREVIEW_CLAMP;
 tracer.denoise = params.denoise;
 let lastMove = -Infinity;
 function moving() {
@@ -518,7 +530,6 @@ const DAY = {
   horizon: '#dce7f3',
   ground: '#f3ebdf',
   base: '#f0e3cd',
-  glow: 0,
   exposure: 1,
   ink: '#2b2723',
   halo: '#edebe9',
@@ -547,40 +558,66 @@ const NIGHT = {
   ink: '#e9e4d8',
   halo: '#020313',
 };
-const look = () => (current().night ? NIGHT : DAY);
+// How far it is from day (0) to night (1); a morph between a day and a night
+// map moves it gradually. Text takes the colors of whichever is nearer
+// to the eye: the ground looks pale long before halfway.
+let night = current().night ? 1 : 0;
+const look = () => (night > 0.8 ? NIGHT : DAY);
+const {lerp} = THREE.MathUtils;
+const exposure = () =>
+  params.exposure * lerp(DAY.exposure, NIGHT.exposure, night);
 
 const color = (hex) => new THREE.Color(hex); // hex is sRGB; this is linear
-function setLighting() {
-  tracer.forgetHistory();
-  const L = look();
-  document.body.classList.toggle('dark', L === NIGHT);
+// Sets the light for the time of day, mixing day's and night's.
+function light() {
+  document.body.classList.toggle('dark', look() === NIGHT);
   const u = tracer.uniforms;
-  const el = THREE.MathUtils.degToRad(L.elevation ?? params.sunElevation);
-  const az = THREE.MathUtils.degToRad(L.azimuth ?? params.sunAzimuth);
+  const mix = (day, dark) => lerp(day, dark, night);
+  const mixed = (key, day = 1, dark = 1) =>
+    color(DAY[key])
+      .multiplyScalar(day)
+      .lerp(color(NIGHT[key]).multiplyScalar(dark), night);
+  const el = THREE.MathUtils.degToRad(
+    mix(params.sunElevation, NIGHT.elevation),
+  );
+  // The short way round from the sun's place to the moon's.
+  const turn = ((NIGHT.azimuth - params.sunAzimuth + 540) % 360) - 180;
+  const az = THREE.MathUtils.degToRad(params.sunAzimuth + turn * night);
   u.uSunDir.value.set(
     Math.sin(az) * Math.cos(el),
     Math.sin(el),
     -Math.cos(az) * Math.cos(el),
   );
   u.uSunCos.value = Math.cos(THREE.MathUtils.degToRad(params.sunRadius));
-  const sun = color(L.sun).multiplyScalar(params.sunIntensity * L.sunScale);
-  const sky = params.skyIntensity * L.skyScale;
-  const zenith = color(L.zenith).multiplyScalar(sky);
-  const horizon = color(L.horizon).multiplyScalar(sky);
-  u.uSun.value.set(sun.r, sun.g, sun.b);
-  u.uSkyZenith.value.set(zenith.r, zenith.g, zenith.b);
-  u.uSkyHorizon.value.set(horizon.r, horizon.g, horizon.b);
-  u.uGround.value = color(L.ground);
-  u.uBase.value = color(L.base);
-  u.uGlow.value = L.glow;
-  u.uWaterF0.value = L.waterF0 ?? 0;
-  tracer.bloom = L.bloom ?? 0;
-  u.uWaterRough.value = L.waterRough ?? 0;
-  if (L.glowAlbedo) {
-    const a = color(L.glowAlbedo);
-    u.uGlowAlbedo.value.set(a.r, a.g, a.b);
-  }
+  const {sunIntensity: sun, skyIntensity: sky} = params;
+  const asVector = (to, {r, g, b}) => to.set(r, g, b);
+  asVector(
+    u.uSun.value,
+    mixed('sun', sun * DAY.sunScale, sun * NIGHT.sunScale),
+  );
+  for (const [uniform, key] of [
+    [u.uSkyZenith, 'zenith'],
+    [u.uSkyHorizon, 'horizon'],
+  ])
+    asVector(
+      uniform.value,
+      mixed(key, sky * DAY.skyScale, sky * NIGHT.skyScale),
+    );
+  u.uGround.value = mixed('ground');
+  u.uBase.value = mixed('base');
+  // The glow comes on last and goes off first: it grows with the square of a
+  // column's color, so the pale colors of a day map would blaze.
+  u.uGlow.value = NIGHT.glow * night ** 4;
+  u.uGlowMix.value = night ** 3;
+  asVector(u.uGlowAlbedo.value, color(NIGHT.glowAlbedo));
+  u.uWaterF0.value = NIGHT.waterF0 * night;
+  u.uWaterRough.value = NIGHT.waterRough;
+  tracer.bloom = NIGHT.bloom * night;
   u.uBounces.value = params.bounces;
+}
+function setLighting() {
+  tracer.forgetHistory();
+  light();
   tracer.reset();
 }
 
@@ -594,123 +631,55 @@ function ramp(t, out) {
 
 // --- data ------------------------------------------------------------------
 
-// The open-window maps keep their value in R (255 off land); the others are
-// 16-bit, high byte in R and low in G (65535 off land). Either way a map
-// decodes to one number per cell, NO_VALUE off land, on its own grid.
-// Each file is decoded once; the cache holds the promise, so two builds
-// asking at once share one download.
-const decoded = new Map();
-async function loadMap(map, period) {
-  const file = map === 'windows' ? period : map;
-  if (!decoded.has(file)) decoded.set(file, decode(map, file));
-  const entry = await decoded.get(file);
-  // A map averaged by households (`weighted`) needs how many people each
-  // cell holds: the population map, on the same grid.
-  if (MAPS[map]?.weighted && !entry.weights)
-    entry.weights = (await loadMap('population')).values;
-  return entry;
+// The maps live in a worker, which decodes them and builds their columns
+// (see columnsWorker.js). ask() sends it a request and resolves to the answer.
+const worker = new Worker(new URL('columnsWorker.js', import.meta.url), {
+  type: 'module',
+});
+const waiting = new Map();
+let asked = 0;
+function ask(type, request) {
+  return new Promise((resolve, reject) => {
+    waiting.set(++asked, {resolve, reject});
+    worker.postMessage({id: asked, type, ...request});
+  });
 }
-async function decode(map, file) {
-  const {width, height} = map === 'windows' ? meta : layers.layers[map];
-  const blob = await fetch(`data/${file}.png`).then((r) => r.blob());
-  const bitmap = await createImageBitmap(blob, {
-    premultiplyAlpha: 'none',
-    colorSpaceConversion: 'none',
-  });
-  const c = new OffscreenCanvas(width, height).getContext('2d', {
-    willReadFrequently: true,
-  });
-  c.drawImage(bitmap, 0, 0);
-  const rgba = c.getImageData(0, 0, width, height).data;
-  const values = new Uint16Array(width * height);
-  const noData = meta.encoding.noData;
-  for (let i = 0; i < values.length; i++) {
-    const [r, g] = [rgba[i * 4], rgba[i * 4 + 1]];
-    if (map === 'windows') values[i] = r === noData ? NO_VALUE : r;
-    else values[i] = (r << 8) | g;
-  }
-  // A map with `sources` keeps, in blue, which one each cell's figure
-  // comes from (the household map: which census or survey, and its year).
-  const labels = map === 'windows' ? null : layers.layers[map].sources;
-  let source = null;
-  if (labels) {
-    source = new Uint8Array(width * height);
-    for (let i = 0; i < source.length; i++) source[i] = rgba[i * 4 + 2];
-  }
-  return {values, width, height, cell: WORLD / width, source, labels};
+worker.onmessage = ({data: {id, result, error}}) => {
+  const {resolve, reject} = waiting.get(id);
+  waiting.delete(id);
+  if (error) reject(new Error(error));
+  else resolve(result);
+};
+worker.onerror = (e) => console.error('columnsWorker.js:', e.message);
+
+// A map's file, as the worker loads it, and the size of its grid.
+function fileOf(key, period) {
+  if (key === 'windows')
+    return {
+      name: period,
+      width: nx,
+      height: ny,
+      noData: meta.encoding.noData,
+    };
+  const {width, height, sources} = layers.layers[key];
+  return {name: key, width, height, sources: !!sources};
 }
 
-// Each block's power mean over a window of the map (the plain average for
-// power 1; larger powers lean toward the block's brightest cell), or NaN
-// where it's mostly sea.
-// Values under `blank` are land without a number (see the household map's
-// `empty`): they count as land but not toward the mean, and a block of land
-// that's mostly without is -1, so the empty Sahara stays empty zoomed out.
-//
-// A map with `weights` (people per cell) is a ratio, people per household,
-// so a block is its cells' people over their households, not the mean of
-// their values: a city cell then counts for its hundred times the homes of
-// a farm cell. `mass` is how much each block counts for when ranking them:
-// its households, or for other maps its cells.
-function blocks(
-  {values, width, weights},
-  gx0,
-  gy0,
-  w,
-  h,
-  size,
-  power = 1,
-  blank = 0,
-) {
-  const out = new Float32Array(w * h).fill(NaN);
-  const mass = new Float32Array(w * h);
-  for (let by = 0; by < h; by++) {
-    for (let bx = 0; bx < w; bx++) {
-      let sum = 0;
-      let homes = 0;
-      let n = 0;
-      let land = 0;
-      const [x0, y0] = [gx0 + bx * size, gy0 + by * size];
-      for (let y = y0; y < y0 + size; y++) {
-        for (let x = x0; x < x0 + size; x++) {
-          const i = y * width + x;
-          const v = values[i];
-          if (v === NO_VALUE) continue;
-          land++;
-          if (v < blank) continue;
-          n++;
-          if (weights) {
-            const people = Math.max(weights[i], 1); // valued cells are lived in
-            sum += people;
-            homes += people / v;
-          } else sum += power === 1 ? v : v ** power;
-        }
-      }
-      if (land * 2 < size * size) continue;
-      const k = by * w + bx;
-      if (n * 2 <= land) out[k] = -1;
-      else {
-        out[k] = weights ? sum / homes : (sum / n) ** (1 / power);
-        mass[k] = weights ? homes : n;
-      }
-    }
-  }
-  return {values: out, mass};
+// How the current map's numbers become columns.
+const BLANK = new THREE.Color('#d9d4cc');
+function columnSpec() {
+  const map = current();
+  const {low, high, gamma, height, fit} = params;
+  const {log, power, colors, colorCurve, centered, night: glows} = map;
+  return {
+    ...{low, high, gamma, height, fit},
+    ...{log, power, colors, colorCurve, centered, glows},
+    blank: map.empty ? Math.max(...Object.keys(map.empty).map(Number)) + 1 : 0,
+    ramp: map.rampColors.map((c) => c.toArray()),
+    blankColor: BLANK.toArray(),
+  };
 }
-const blankBelow = (map) =>
-  map.empty ? Math.max(...Object.keys(map.empty).map(Number)) + 1 : 0;
-// What a cell's value says: the map's own words for land without a number,
-// or null for a real value.
-const emptyText = (v) => current().empty?.[v] ?? null;
-
-// A value's place between the floor and the top, 0-1, on a log scale for
-// maps that ask for one.
-function shapeOf(v, {low, high} = params) {
-  const f = current().log ? Math.log1p : (x) => x;
-  const t = (f(v) - f(low)) / (f(high) - f(low));
-  return Math.min(Math.max(t, 0), 1);
-}
-const heightOf = (t) => 0.03 + params.height * t ** params.gamma;
+const heightOf = (t) => columnHeight(t, params);
 
 // The part of the map the camera sees, in scene units [x0, z0, x1, z1], with
 // a margin for columns leaning in from outside it; the whole map whenever the
@@ -895,152 +864,68 @@ function serves(have, want) {
 let labels = [];
 let fitMid = null; // the view's median, when a centered map is fitted
 let colorRange = null; // then its colors' floor and top
-// The blocks in view sorted by value, with the running total of how much
-// they count for (households, on the household map), for the fit and for
-// placing a value among them.
-let inView = {values: [], below: [], total: 0};
-function ranked({values, mass}) {
-  const order = [...values.keys()]
-    .filter((i) => values[i] >= 0 && mass[i] > 0)
-    .sort((a, b) => values[a] - values[b]);
-  const below = new Float64Array(order.length);
-  let total = 0;
-  order.forEach((i, j) => {
-    below[j] = total;
-    total += mass[i];
-  });
-  return {values: order.map((i) => values[i]), below, total};
-}
-// The value with share q of the mass below it.
-function quantile({values, below, total}, q) {
-  let [lo, hi] = [0, values.length - 1];
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (below[mid] <= q * total) lo = mid;
-    else hi = mid - 1;
-  }
-  return values[lo];
-}
-// The share of the mass in view below a value.
-function shareBelow({values, below, total}, v) {
-  let [lo, hi] = [0, values.length];
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (values[mid] < v) lo = mid + 1;
-    else hi = mid;
-  }
-  return total ? (lo < values.length ? below[lo] : total) / total : 0;
-}
 let grid = null; // the columns as built, for clicks and for knowing what's covered
 let building = 0;
-
-// Each column's color and height (in its own cells) for a window of the map,
-// as the tracer takes them.
-function columnValues(map, {block, x, y, w, h}) {
-  return blocks(
-    map,
-    x * block,
-    y * block,
-    w,
-    h,
-    block,
-    current().power,
-    blankBelow(current()),
-  );
-}
-function columnData(map, win, {values} = columnValues(map, win)) {
-  const {block, w, h} = win;
-  const size = block * map.cell;
-  const data = new Float32Array(w * h * 4);
-  const tint = new THREE.Color();
-  for (let i = 0; i < w * h; i++) {
-    if (isNaN(values[i])) continue;
-    if (values[i] < 0) {
-      // Land without a number: the lowest stub, in plain grey.
-      data.set([BLANK.r, BLANK.g, BLANK.b, heightOf(0) / size], i * 4);
-      continue;
-    }
-    const t = shapeOf(values[i]);
-    const c = colorRange ? shapeOf(values[i], colorRange) : t;
-    ramp(c ** (current().colorCurve ?? params.gamma * 0.6), tint);
-    data.set([tint.r, tint.g, tint.b, heightOf(t) / size], i * 4);
-  }
-  return {data, values};
-}
-
-const BLANK = new THREE.Color('#d9d4cc');
+let changing = false; // a new map or column shape is being built
+let viewWaits = false; // the camera settled meanwhile: look again afterwards
 
 // Builds the columns for the view. `why` is 'scene' (a new map, column shape
-// or column size: always rebuild) or 'view' (the camera settled: keep the
-// columns there if they cover the view at least as finely).
-async function build(why = 'scene') {
+// or column size: always rebuild, and morph into it over `ms`) or 'view' (the
+// camera settled: keep the columns there if they cover the view at least as
+// finely).
+async function build(why = 'scene', ms = 400) {
+  if (why === 'view' && (changing || morph)) {
+    viewWaits = true;
+    return;
+  }
   const ticket = ++building;
-  const map = await loadMap(params.map, params.period);
-  if (ticket !== building) return; // a newer build started meanwhile
+  const key = params.map;
+  const map = current();
+  const file = fileOf(key, params.period);
+  const {width: W, height: H} = file;
+  const cell = WORLD / W;
   const view = viewNow();
-  const want = plan(map, view, lod.pixels);
+  const want = plan({width: W, height: H, cell}, view, lod.pixels);
   // Fitted to the view, the floor and top follow every move.
   if (
     why === 'view' &&
     !params.fit &&
-    grid?.source === map &&
+    grid?.file.name === file.name &&
     serves(grid, want)
   )
     return;
-  const {width: W, height: H, cell} = map;
+  if (why === 'scene') changing = true;
   const {main, detail} = want;
   const size = main.block * cell;
   const left = -WORLD / 2;
   const top = (-H * cell) / 2;
-  const columns = columnValues(map, main);
-  // Fitted, the floor and top are the view's 5th and 99.5th percentiles,
-  // set before the columns are shaped from them. A map with a two-sided
-  // ramp (`centered`) instead puts the view's median in the middle, as far
-  // (on its scale) from the floor as from the top, so its neutral color
-  // means typical for what's in view.
-  // Only the colors follow the view on a centered map: its heights stay on
-  // the map's own scale, so they don't jump as the view changes.
-  fitMid = null;
-  colorRange = current().colors ?? null;
-  inView = ranked(columns);
-  if (params.fit) {
-    const land = inView.values;
-    const at = (q) => quantile(inView, q);
-    if (land.length && current().centered) {
-      const mid = at(0.5);
-      const reach = Math.max(mid / Math.max(at(0.05), 1), at(0.95) / mid);
-      const low = Math.round(mid / reach);
-      colorRange = {low, high: Math.max(Math.round(mid * reach), low + 1)};
-      fitMid = mid;
-    } else if (land.length) {
-      params.low = Math.round(at(0.05));
-      params.high = Math.max(Math.round(at(0.995)), params.low + 1);
-    }
-    gui.controllersRecursive().forEach((c) => c.updateDisplay());
-  }
-  const {data} = columnData(map, main, columns);
-  let fine = null;
-  if (detail) {
-    // The main grid's cells under the detail grid stand empty.
-    for (let y = detail.y; y < detail.y + detail.h; y++)
-      for (let x = detail.x; x < detail.x + detail.w; x++)
-        data[((y - main.y) * main.w + x - main.x) * 4 + 3] = 0;
-    const {data: fineData} = columnData(map, {
-      block: detail.block,
-      x: detail.x * detail.scale,
-      y: detail.y * detail.scale,
-      w: detail.w * detail.scale,
-      h: detail.h * detail.scale,
+  const scale = W / nx; // this map's cells per open-window cell
+  const names = Object.keys(PLACES);
+  let built;
+  try {
+    built = await ask('build', {
+      file,
+      // A map averaged by households needs how many people each cell holds:
+      // the population map, on the same grid.
+      weights: map.weighted && fileOf('population'),
+      spec: columnSpec(),
+      ...{cell, main, detail},
+      places: names.map((name) =>
+        toGrid(...PLACES[name]).map((v) => Math.floor(v * scale)),
+      ),
+      reach: 3 * scale,
     });
-    fine = {
-      data: fineData,
-      width: detail.w * detail.scale,
-      height: detail.h * detail.scale,
-      x: detail.x - main.x,
-      y: detail.y - main.y,
-      scale: detail.scale,
-      size: detail.block * cell,
-    };
+  } catch (error) {
+    if (ticket === building) changing = false;
+    console.error(error);
+    return;
+  }
+  if (ticket !== building) return; // a newer build started meanwhile
+  changing = false;
+  ({fitMid, colorRange} = built);
+  if (params.fit) {
+    [params.low, params.high] = [built.low, built.high];
+    gui.controllersRecursive().forEach((c) => c.updateDisplay());
   }
 
   // The window, north up, so row 0 is its far edge.
@@ -1049,45 +934,80 @@ async function build(why = 'scene') {
     0,
     top + main.y * size,
   );
-  // A new map or column shape shouldn't borrow the last picture's colors;
-  // finer columns for a new view can.
-  if (why === 'scene') tracer.forgetHistory();
-  tracer.setColumns(data, main.w, main.h, size, origin, fine);
-  grid = {
-    main,
-    detail,
-    view,
-    size,
-    origin,
-    data,
-    fine,
-    source: map,
+  const fine = detail && {
+    ...built.fine,
+    x: detail.x - main.x,
+    y: detail.y - main.y,
+    scale: detail.scale,
+    size: detail.block * cell,
   };
+  const morphs = why === 'scene' && !STILL;
+  // Labels start from where they are now.
+  const before = new Map(labels.map((l) => [l.name, labelNow(l)]));
+  const sameMap = grid?.key === key;
+  tracer.setColumns(
+    {main: built.main, detail: fine, cell: size, origin},
+    morphs,
+  );
+  const {data} = built.main;
+  grid = {key, file, cell, main, detail, size, origin, data, fine};
 
   // Each label points at the middle of its place's column top and quotes the
-  // cell's own value, not the block average. A coastal city whose own cell is
-  // sea borrows the nearest land cell. Places outside the window get none.
-  const scale = W / nx; // this map's cells per open-window cell
-  labels = Object.entries(PLACES).flatMap(([name, [lat, lon]]) => {
-    const [cx, cy] = toGrid(lat, lon).map((v) => Math.floor(v * scale));
-    let [gx, gy] = [cx, cy];
-    let best = Infinity;
-    const reach = 3 * scale;
-    for (let dy = -reach; dy <= reach; dy++) {
-      for (let dx = -reach; dx <= reach; dx++) {
-        const v = map.values[(cy + dy) * W + cx + dx];
-        if (v !== NO_VALUE && dx * dx + dy * dy < best) {
-          best = dx * dx + dy * dy;
-          [gx, gy] = [cx + dx, cy + dy];
-        }
-      }
-    }
+  // cell's own value, not the block average. Places outside the window get
+  // none.
+  labels = names.flatMap((name, i) => {
+    const {x: gx, y: gy, value} = built.places[i];
     const [x, z] = [left + (gx + 0.5) * cell, top + (gy + 0.5) * cell];
     const column = columnAt(x, z);
     if (!column) return [];
     const tip = new THREE.Vector3(column.x, column.height, column.z);
-    return [{name, value: map.values[gy * W + gx], tip}];
+    const from = before.get(name) ?? {tip: tip.clone().setY(0), value};
+    return [{name, value, tip, from: sameMap ? from : {...from, value}}];
   });
+
+  const to = map.night ? 1 : 0;
+  if (morphs) morph = {ms, start: null, k: 0, from: night, to};
+  else {
+    morph = null;
+    if (night !== to) {
+      night = to;
+      setLighting();
+    }
+  }
+}
+
+// --- morphing --------------------------------------------------------------
+
+// A change of columns under way: the tracer mixes the old into the new, and
+// the light moves from day to night or back with them.
+let morph = null; // {ms, start, k (0-1, eased), from and to (night)}
+function morphStep(now) {
+  if (!morph) return;
+  // Started by the first frame that shows it, so none of it is missed.
+  morph.start ??= now;
+  const t = Math.min((now - morph.start) / morph.ms, 1);
+  morph.k = t * t * (3 - 2 * t);
+  night = lerp(morph.from, morph.to, morph.k);
+  light();
+  tracer.morph(morph.k);
+  // Leaving the night, nothing aims at the fading glow (day columns come
+  // without the means to), so bounces that find it by chance would sparkle.
+  tracer.previewClamp = morph.to < morph.from && t < 1 ? 0.1 : PREVIEW_CLAMP;
+  if (t < 1) return;
+  morph = null;
+  if (viewWaits) {
+    viewWaits = false;
+    refine();
+  }
+}
+// A label's place and value, partway through a morph.
+function labelNow({tip, value, from}) {
+  if (!morph) return {tip, value};
+  const counts = from.value !== NO_VALUE && value !== NO_VALUE;
+  return {
+    tip: from.tip.clone().lerp(tip, morph.k),
+    value: counts ? lerp(from.value, value, morph.k) : value,
+  };
 }
 
 // The column standing at a point of the ground (x, z), from whichever grid
@@ -1142,6 +1062,17 @@ function saveView() {
       [t.x, t.y, t.z, p.x, p.y, p.z].map(round).join(','),
     );
   } else url.searchParams.delete('view');
+  history.replaceState(null, '', url);
+}
+// The map and month in the URL.
+function saveMap() {
+  const url = new URL(location.href);
+  const {map, period} = params;
+  if (map === DEFAULT_MAP) url.searchParams.delete('map');
+  else url.searchParams.set('map', map);
+  if (map === 'windows' && period !== 'all')
+    url.searchParams.set('month', Number(period));
+  else url.searchParams.delete('month');
   history.replaceState(null, '', url);
 }
 // The view a link asked for (target, then camera position), or null.
@@ -1220,22 +1151,30 @@ const degrees = (v, pos, neg) =>
 
 // A small label by the mouse: the nearest city (or the coordinates) and the
 // value of the cell under it. Hidden over the sea and while dragging.
+// What a cell without a number says, in the map's own words, or null for a
+// real value.
+const emptyText = (v) => current().empty?.[v] ?? null;
 const readout = document.createElement('div');
 readout.className = 'readout';
 readout.hidden = true;
 document.body.append(readout);
 let hover = null;
 let hoverFrame = 0;
-function showReadout() {
+async function showReadout() {
   hoverFrame = 0;
-  if (!hover || !grid) return (readout.hidden = true);
-  const hit = pick(hover.x, hover.y);
-  const src = grid.source;
-  const cx = hit && Math.floor((hit.x + WORLD / 2) / src.cell);
-  const cy =
-    hit && Math.floor((hit.z + (src.height * src.cell) / 2) / src.cell);
+  const at = hover;
+  // Not while the columns are changing: they don't stand for anything yet.
+  if (!at || !grid || changing || morph) return (readout.hidden = true);
+  const hit = pick(at.x, at.y);
+  const {file: src, cell} = grid;
+  const cx = hit && Math.floor((hit.x + WORLD / 2) / cell);
+  const cy = hit && Math.floor((hit.z + (src.height * cell) / 2) / cell);
   const inside = hit && cx >= 0 && cy >= 0 && cx < src.width && cy < src.height;
-  const value = inside ? src.values[cy * src.width + cx] : NO_VALUE;
+  const {value, source, below} = inside
+    ? await ask('valueAt', {file: src, x: cx, y: cy})
+    : {value: NO_VALUE};
+  // The pointer or the map moved on while the worker looked it up.
+  if (hover !== at || grid.file !== src || changing || morph) return;
   if (value === NO_VALUE) return (readout.hidden = true);
   const [lat, lon] = toLatLon(
     (hit.x + WORLD / 2) / CELL,
@@ -1252,8 +1191,7 @@ function showReadout() {
   if (map.top && value > map.top) b.textContent += map.doubt;
   readout.append(b);
   // Where it stands among the households in view.
-  if (map.weighted && !emptyText(value) && inView.total) {
-    const below = shareBelow(inView, value);
+  if (map.weighted && !emptyText(value) && below !== null) {
     const rank = document.createElement('small');
     rank.textContent =
       below >= 0.5
@@ -1261,10 +1199,9 @@ function showReadout() {
         : `smaller than ${Math.round((1 - below) * 100)}% of the homes in view`;
     readout.append(document.createElement('br'), rank);
   }
-  const from = src.source?.[cy * src.width + cx];
-  if (from) {
+  if (source) {
     const note = document.createElement('small');
-    note.textContent = src.labels[from];
+    note.textContent = layers.layers[grid.key].sources[source];
     readout.append(document.createElement('br'), note);
   }
   // Beside the pointer, kept on screen: to the left of it near the right
@@ -1391,7 +1328,7 @@ function drawOverlay(c, w, h) {
   // name it. It hides once the camera leaves the home view, so the map has
   // the screen.
   const pad = narrow ? 14 * dpr : 36 * u;
-  const top = narrow ? nav.getBoundingClientRect().bottom * dpr + 6 * u : pad;
+  const top = narrow ? tabs.getBoundingClientRect().bottom * dpr + 6 * u : pad;
   const full = !moved;
   let captionBottom = 0;
   if (full) {
@@ -1444,6 +1381,7 @@ function drawOverlay(c, w, h) {
   // The bar runs from floor to top as the columns' heights do, colored as
   // the columns are (their color leans toward the top of the ramp).
   const range = colorRange ?? params;
+  const shape = (v) => shapeOf(v, range, map.log);
   const gradient = c.createLinearGradient(lx, 0, lx + lw, 0);
   for (let i = 0; i <= 32; i++) {
     ramp((i / 32) ** (map.colorCurve ?? params.gamma * 0.6), legendTint);
@@ -1458,7 +1396,7 @@ function drawOverlay(c, w, h) {
   const ticks = fitMid === null ? (map.ticks ?? []) : [fitMid];
   c.textAlign = 'center';
   for (const v of ticks) {
-    const t = shapeOf(v, range);
+    const t = shape(v);
     if (t <= 0.15 || t >= 0.85) continue;
     c.fillRect(lx + t * lw - 0.5 * u, ly + lh, u, 3 * u);
     halo(c, u, map.format(v), lx + t * lw, ly + lh + 15 * u);
@@ -1509,12 +1447,16 @@ function drawOverlay(c, w, h) {
     c.textAlign = 'left';
   }
 
-  if (!params.labels || map.labels === false) return;
+  // (Until a new map's columns are ready, the labels are the last map's.)
+  if (!params.labels || map.labels === false || grid?.key !== params.map)
+    return;
   // City labels: a dot on the column's top and a fine leader to the name,
   // skipping any whose name would overlap one already drawn.
   const taken = [];
   c.font = `300 ${12 * u}px ${FONT}`;
-  for (const {name, value, tip} of labels) {
+  for (const label of labels) {
+    const {name} = label;
+    const {tip, value} = labelNow(label);
     projected.copy(tip).project(camera);
     if (projected.z > 1 || Math.abs(projected.x) > 1.2) continue;
     const x = (projected.x * 0.5 + 0.5) * w;
@@ -1592,7 +1534,72 @@ const resetButton = document.createElement('button');
 resetButton.textContent = 'Reset view';
 resetButton.onclick = () => (resetView(0.7), resetButton.blur());
 help.append(hint, resetButton);
-document.body.append(nav, help);
+
+// The open-window map's months, under the tabs: a play button that runs
+// through them, the whole year, and each month (also the space bar, and the
+// comma and period keys to step).
+const months = document.createElement('nav');
+months.className = 'months';
+const playButton = document.createElement('button');
+playButton.className = 'play';
+playButton.onclick = () => (setPlaying(!playing), playButton.blur());
+months.append(playButton);
+const monthButtons = meta.periods.map((period) => {
+  const b = document.createElement('button');
+  const name = period === 'all' ? 'Year' : monthName(period).slice(0, 3);
+  // On a phone only the first letter shows (all of "Year").
+  b.append(period === 'all' ? name : name[0]);
+  if (period !== 'all') {
+    const rest = document.createElement('span');
+    rest.textContent = name.slice(1);
+    b.append(rest);
+    b.setAttribute('aria-label', monthName(period));
+  }
+  b.onclick = () => (setPlaying(false), setPeriod(period), b.blur());
+  months.append(b);
+  return [period, b];
+});
+const tabs = document.createElement('div');
+tabs.className = 'tabs';
+tabs.append(nav, months);
+document.body.append(tabs, help);
+
+let playing = false;
+let nextMonthAt = 0;
+const MONTH_MS = 900; // a morph from one month to the next
+const HOLD_MS = 250; // and a beat on each
+function setPlaying(on) {
+  playing = on;
+  nextMonthAt = 0;
+  playButton.textContent = on ? '❚❚' : '▶';
+  playButton.title = on ? 'Pause (space)' : 'Play the year (space)';
+  playButton.setAttribute('aria-label', on ? 'Pause' : 'Play the year');
+  // Fetch every month up front, so none is waited for on the way.
+  if (on)
+    for (const period of meta.periods)
+      ask('preload', {file: fileOf('windows', period)}).catch(console.error);
+}
+function setPeriod(period) {
+  if (period === params.period) return;
+  params.period = period;
+  hover = null;
+  readout.hidden = true;
+  saveMap();
+  showActive();
+  build('scene', MONTH_MS);
+}
+// The month `step` after this one, round the year; from the whole year,
+// January or December.
+function stepMonth(step) {
+  const n = params.period === 'all' ? (step > 0 ? 0 : 13) : +params.period;
+  const month = ((n - 1 + step + 12) % 12) + 1;
+  setPeriod(String(month).padStart(2, '0'));
+}
+function playStep(now) {
+  if (!playing || changing || morph) return void (nextMonthAt = 0);
+  nextMonthAt ||= now + HOLD_MS;
+  if (now >= nextMonthAt) stepMonth(1);
+}
 
 let moved = false;
 function setMoved(on) {
@@ -1604,25 +1611,25 @@ function setMoved(on) {
 function showActive() {
   for (const [key, b] of buttons)
     b.classList.toggle('active', key === params.map);
+  for (const [period, b] of monthButtons)
+    b.classList.toggle('active', period === params.period);
+  months.hidden = params.map !== 'windows';
 }
 
 function switchMap(key) {
   if (key === params.map) return;
+  setPlaying(false);
   const {low, high, gamma, height, fit} = params;
   Object.assign(current().settings, {low, high, gamma, height, fit});
   params.map = key;
   Object.assign(params, {fit: false}, current().settings);
   fitMid = colorRange = null; // the last map's, until this one is built
-  const url = new URL(location.href);
-  if (key === DEFAULT_MAP) url.searchParams.delete('map');
-  else url.searchParams.set('map', key);
-  history.replaceState(null, '', url);
+  saveMap();
   hover = null; // the readout would quote the last map
   readout.hidden = true;
   showActive();
   fitControllers();
-  setLighting(); // day or night
-  build();
+  build('scene', 1100);
 }
 
 addEventListener('keydown', (e) => {
@@ -1630,6 +1637,16 @@ addEventListener('keydown', (e) => {
   const keys = Object.keys(MAPS);
   if (e.key >= '1' && e.key <= String(keys.length)) switchMap(keys[e.key - 1]);
   if (e.key === 'Escape') resetView(0.7);
+  if (params.map === 'windows') {
+    if (e.key === ' ') {
+      e.preventDefault();
+      setPlaying(!playing);
+    }
+    if (e.key === ',' || e.key === '.') {
+      setPlaying(false);
+      stepMonth(e.key === '.' ? 1 : -1);
+    }
+  }
   const key = e.key.toLowerCase();
   if (PAN_KEYS[key]) {
     e.preventDefault();
@@ -1647,9 +1664,6 @@ addEventListener('blur', () => held.clear());
 const gui = new GUI({title: 'Settings'});
 const rebuild = () => build();
 const manual = () => ((params.fit = false), rebuild());
-const periodController = gui
-  .add(params, 'period', meta.periods)
-  .onChange(rebuild);
 gui.add(params, 'labels');
 gui.add(tracer, 'samples').listen().disable();
 const shape = gui.addFolder('Columns').close();
@@ -1670,25 +1684,30 @@ function fitControllers() {
     const [min, max, step] = ranges[key];
     c.min(min).max(max).step(step).name(`${name} (${unit})`).updateDisplay();
   }
-  periodController.show(params.map === 'windows');
 }
-const light = gui.addFolder('Light').close();
-light
+const lightFolder = gui.addFolder('Light').close();
+lightFolder
   .add(params, 'sunElevation', 3, 60, 1)
   .name('sun elevation')
   .onChange(setLighting);
-light
+lightFolder
   .add(params, 'sunAzimuth', 0, 360, 1)
   .name('sun azimuth')
   .onChange(setLighting);
-light
+lightFolder
   .add(params, 'sunRadius', 0.27, 8, 0.01)
   .name('sun size (°)')
   .onChange(setLighting);
-light.add(params, 'sunIntensity', 0, 10, 0.1).name('sun').onChange(setLighting);
-light.add(params, 'skyIntensity', 0, 3, 0.05).name('sky').onChange(setLighting);
-light.add(params, 'bounces', 0, 6, 1).onChange(setLighting);
-light.add(params, 'exposure', 0.2, 3, 0.05);
+lightFolder
+  .add(params, 'sunIntensity', 0, 10, 0.1)
+  .name('sun')
+  .onChange(setLighting);
+lightFolder
+  .add(params, 'skyIntensity', 0, 3, 0.05)
+  .name('sky')
+  .onChange(setLighting);
+lightFolder.add(params, 'bounces', 0, 6, 1).onChange(setLighting);
+lightFolder.add(params, 'exposure', 0.2, 3, 0.05);
 const quality = gui.addFolder('Quality').close();
 quality.add(params, 'maxSamples', 16, 16384, 1).name('max samples');
 quality
@@ -1709,7 +1728,7 @@ gui.close();
 // The map as it stands, at the render's own resolution, without the
 // labels and text.
 function save() {
-  tracer.show(params.exposure * look().exposure);
+  tracer.show(exposure());
   const a = document.createElement('a');
   a.href = renderer.domElement.toDataURL('image/png');
   const name =
@@ -1733,6 +1752,7 @@ await Promise.all(
     document.fonts.load(`${weight} 20px ${FONT}`),
   ),
 );
+setPlaying(false);
 showActive();
 fitControllers();
 resize();
@@ -1779,7 +1799,7 @@ function glideStep(now) {
 }
 
 setLighting();
-await build();
+await build('scene', 1600); // the columns rise from the sea
 renderer.setAnimationLoop(() => {
   // Idle while another window has focus, so a background tab or window
   // doesn't keep the GPU busy.
@@ -1788,11 +1808,13 @@ renderer.setAnimationLoop(() => {
   pan(Math.min((now - lastFrame) / 1000, 0.1));
   lastFrame = now;
   fly();
+  playStep(now);
+  morphStep(now);
   if (glide) glideStep(now);
   controls.update();
   if (glide) for (let i = 0; i < glide.samples; i++) tracer.preview(camera);
-  else if (now - lastMove < 200) tracer.preview(camera);
+  else if (morph || now - lastMove < 200) tracer.preview(camera);
   else if (tracer.samples < params.maxSamples) tracer.step(camera);
-  tracer.show(params.exposure * look().exposure);
+  tracer.show(exposure());
   drawOverlay(ctx, overlay.width, overlay.height);
 });

@@ -19,12 +19,20 @@
   body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
   canvas { display: block; }
   .overlay { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  .maps, .help { position: fixed; display: flex; flex-wrap: wrap; align-items: center; font: 300 13px Jost, sans-serif; color: var(--ink); text-shadow: 0 0 3px var(--halo), 0 0 6px var(--halo); }
-  .maps { top: calc(14px + env(safe-area-inset-top)); right: calc(18px + env(safe-area-inset-right)); max-width: calc(100vw - 36px); justify-content: flex-end; gap: 2px 4px; }
-  .maps button, .help button { font: inherit; color: inherit; text-shadow: inherit; background: none; border: none; cursor: pointer; }
-  .maps button { padding: 6px 8px; opacity: 0.55; border-bottom: 1px solid transparent; }
-  .maps button:hover { opacity: 0.9; }
-  .maps button.active { opacity: 1; border-bottom-color: var(--ink); }
+  .tabs { position: fixed; top: calc(14px + env(safe-area-inset-top)); right: calc(18px + env(safe-area-inset-right)); max-width: calc(100vw - 36px); pointer-events: none; }
+  .maps, .months { pointer-events: auto; }
+  .help { position: fixed; }
+  .maps, .months, .help { display: flex; flex-wrap: wrap; align-items: center; font: 300 13px Jost, sans-serif; color: var(--ink); text-shadow: 0 0 3px var(--halo), 0 0 6px var(--halo); }
+  .maps { justify-content: flex-end; gap: 2px 4px; }
+  .months { justify-content: flex-end; margin-top: 6px; font-size: 12px; }
+  .months[hidden] { display: none; }
+  .maps button, .months button, .help button { font: inherit; color: inherit; text-shadow: inherit; background: none; border: none; cursor: pointer; }
+  .months button { padding: 5px 6px; }
+  .months .play { width: 34px; font-size: 11px; opacity: 0.9; }
+  .maps button, .months button { opacity: 0.55; border-bottom: 1px solid transparent; }
+  .maps button { padding: 6px 8px; }
+  .maps button:hover, .months button:hover { opacity: 0.9; }
+  .maps button.active, .months button.active { opacity: 1; border-bottom-color: var(--ink); }
   .help { left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 12px; white-space: nowrap; }
   .help span { opacity: 0.5; }
   .help button { padding: 4px 14px; border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--halo) 75%, transparent); }
@@ -34,7 +42,11 @@
   @media (max-width: 700px) { .help span { display: none; } }
   /* Phones, held either way: the tabs in one row that scrolls sideways, finger-sized, with the reset button and settings side by side at the bottom. */
   @media (max-width: 600px), (max-height: 500px) {
-    .maps { left: 0; right: 0; max-width: none; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); top: calc(6px + env(safe-area-inset-top)); font-size: 15px; }
+    .tabs { left: 0; right: 0; max-width: none; top: calc(6px + env(safe-area-inset-top)); }
+    .months { flex-wrap: nowrap; justify-content: space-between; margin: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); font-size: 14px; }
+    .months button { padding: 10px 5px; min-width: 22px; }
+    .months span { display: none; }
+    .maps { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); font-size: 15px; }
     .maps::-webkit-scrollbar { display: none; }
     .maps button { padding: 12px 10px; white-space: nowrap; flex: none; }
     .help span { display: none; } /* the caption says how to move instead */
@@ -46,7 +58,7 @@
   .readout b { font-weight: 400; font-size: 14px; }
   .readout small { font-size: 11px; opacity: 0.75; }
   .readout[hidden] { display: none; }
-  body.glide .maps, body.glide .help, body.glide .readout, body.glide .lil-gui { display: none !important; }
+  body.glide .tabs, body.glide .help, body.glide .readout, body.glide .lil-gui { display: none !important; }
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

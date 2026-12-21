@@ -1,0 +1,159 @@
+// Loads the maps and builds their columns away from the main thread, so
+// switching maps never holds up a frame. It keeps the decoded maps; the page
+// gets finished columns, and asks for the value under the pointer.
+//
+// Requests are {id, type, ...}, answered by {id, result} or {id, error}.
+import {
+  NO_VALUE,
+  blocks,
+  columnData,
+  powerPyramid,
+  quantile,
+  ranked,
+  shareBelow,
+} from './columns.js';
+
+// The open-window maps keep their value in R (`noData` off land); the others
+// are 16-bit, high byte in R and low in G (65535 off land). Either way a map
+// decodes to one number per cell, NO_VALUE off land. One with `sources`
+// keeps, in blue, which census or survey each cell's figure comes from.
+// Each file is decoded once; the cache holds the promise, so two requests at
+// once share one download.
+const decoded = new Map();
+function load(file) {
+  if (!decoded.has(file.name)) {
+    const loading = decode(file);
+    loading.catch(() => decoded.delete(file.name)); // so it can be retried
+    decoded.set(file.name, loading);
+  }
+  return decoded.get(file.name);
+}
+async function decode({name, width, height, noData, sources}) {
+  const response = await fetch(new URL(`data/${name}.png`, import.meta.url));
+  if (!response.ok) throw new Error(`${name}.png: ${response.status}`);
+  const bitmap = await createImageBitmap(await response.blob(), {
+    premultiplyAlpha: 'none',
+    colorSpaceConversion: 'none',
+  });
+  const c = new OffscreenCanvas(width, height).getContext('2d', {
+    willReadFrequently: true,
+  });
+  c.drawImage(bitmap, 0, 0);
+  const rgba = c.getImageData(0, 0, width, height).data;
+  const values = new Uint16Array(width * height);
+  const source = sources ? new Uint8Array(width * height) : null;
+  for (let i = 0; i < values.length; i++) {
+    const r = rgba[i * 4];
+    if (noData === undefined) values[i] = (r << 8) | rgba[i * 4 + 1];
+    else values[i] = r === noData ? NO_VALUE : r;
+    if (source) source[i] = rgba[i * 4 + 2];
+  }
+  return {values, source, width, height};
+}
+
+let inView = null; // the last build's blocks by value, for maps that rank them
+
+async function build({file, weights, spec, cell, main, detail, places, reach}) {
+  const map = await load(file);
+  const people = weights && (await load(weights)).values;
+  const columns = blocks(map, main, spec, people);
+  inView = spec.fit || people ? ranked(columns) : null;
+
+  // Fitted, the floor and top are the view's 5th and 99.5th percentiles,
+  // set before the columns are shaped from them. A map with a two-sided
+  // ramp (`centered`) instead puts the view's median in the middle, as far
+  // (on its scale) from the floor as from the top, so its neutral color
+  // means typical for what's in view. Only its colors follow the view: its
+  // heights stay on the map's own scale, so they don't jump.
+  let fitMid = null;
+  let colorRange = spec.colors ?? null;
+  if (spec.fit && inView.values.length) {
+    const at = (q) => quantile(inView, q);
+    if (spec.centered) {
+      fitMid = at(0.5);
+      const spread = Math.max(
+        fitMid / Math.max(at(0.05), 1),
+        at(0.95) / fitMid,
+      );
+      const low = Math.round(fitMid / spread);
+      colorRange = {low, high: Math.max(Math.round(fitMid * spread), low + 1)};
+    } else {
+      spec.low = Math.round(at(0.05));
+      spec.high = Math.max(Math.round(at(0.995)), spec.low + 1);
+    }
+  }
+
+  const finish = (values, size, w, h) => {
+    const made = columnData(values, size, spec, colorRange);
+    return {...made, width: w, height: h};
+  };
+  const built = finish(columns.values, main.block * cell, main.w, main.h);
+  let fine = null;
+  if (detail) {
+    // The main grid's cells under the detail grid stand empty.
+    for (let y = detail.y; y < detail.y + detail.h; y++)
+      for (let x = detail.x; x < detail.x + detail.w; x++)
+        built.data[((y - main.y) * main.w + x - main.x) * 4 + 3] = 0;
+    const window = {
+      block: detail.block,
+      x: detail.x * detail.scale,
+      y: detail.y * detail.scale,
+      w: detail.w * detail.scale,
+      h: detail.h * detail.scale,
+    };
+    const {values} = blocks(map, window, spec, people);
+    fine = finish(values, detail.block * cell, window.w, window.h);
+  }
+  if (spec.glows) {
+    for (const g of [built, fine])
+      if (g) g.power = powerPyramid(g.data, g.width, g.height);
+  }
+
+  // Each labelled place's own cell. A coastal city whose cell is sea borrows
+  // the nearest land cell.
+  const found = places.map(([cx, cy]) => {
+    let best = Infinity;
+    let at = {x: cx, y: cy};
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        const v = map.values[(cy + dy) * map.width + cx + dx];
+        if (v !== NO_VALUE && dx * dx + dy * dy < best) {
+          best = dx * dx + dy * dy;
+          at = {x: cx + dx, y: cy + dy};
+        }
+      }
+    }
+    return {...at, value: map.values[at.y * map.width + at.x]};
+  });
+  const {low, high} = spec;
+  return {main: built, fine, places: found, low, high, colorRange, fitMid};
+}
+
+// One cell's value, where its figure comes from (an index into the map's
+// sources), and the share of what's in view below it.
+async function valueAt({file, x, y}) {
+  const {values, source, width} = await load(file);
+  const value = values[y * width + x];
+  return {
+    value,
+    source: source?.[y * width + x],
+    below: inView?.total ? shareBelow(inView, value) : null,
+  };
+}
+
+const handlers = {
+  build,
+  valueAt,
+  preload: ({file}) => load(file).then(() => 0),
+};
+onmessage = async ({data: {id, type, ...request}}) => {
+  try {
+    const result = await handlers[type](request);
+    const buffers = [result.main, result.fine].flatMap((g) =>
+      g ? [g.data.buffer, ...(g.power ?? []).map((l) => l.data.buffer)] : [],
+    );
+    postMessage({id, result}, buffers);
+  } catch (error) {
+    postMessage({id, error: String(error)});
+  }
+};
