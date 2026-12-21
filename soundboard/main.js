@@ -1,6 +1,6 @@
-import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
+import {stages, blocked, auxChecks} from './routing.js';
 import {parseScene} from './scn.js';
-import {eqDb, lowCutDb} from './eq.js';
+import {eqDb} from './eq.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = document.querySelector('svg');
@@ -62,7 +62,7 @@ const colorOf = (c) => COLORS[c.replace(/i$/, '')] ?? COLORS.OFF;
 // page uses it (see layout()).
 const COL_WIDTHS = {
   name: 150,
-  preamp: 104,
+  preamp: 140,
   gate: 140,
   insPre: 56,
   dynPre: 150,
@@ -73,19 +73,19 @@ const COL_WIDTHS = {
 };
 const HEADERS = {
   name: 'Strip',
-  preamp: 'Preamp',
+  preamp: 'Gain · low cut',
   gate: 'Gate',
   insPre: 'Insert',
   dynPre: 'Comp (pre EQ)',
-  eq: 'Low cut + EQ',
+  eq: 'EQ',
   dynPost: 'Comp',
   insPost: 'Insert',
   fader: 'Mute · fader',
 };
 const GAP = 14;
 const BH = 54; // block height
-const PITCH = 68; // row spacing
-const CW = 96; // send grid column width
+const PITCH = 74; // row spacing
+const CW = 105; // send grid column width
 const MUTE_W = 30; // the mute part at the left of the fader block
 
 const TAP_STYLE = {
@@ -162,9 +162,7 @@ const block = (row, c, {cls = '', title, lines = [], raw = [], h = BH}) => {
   return g;
 };
 
-// The strip's tone: the EQ curve with the preamp low cut folded in. The low
-// cut's share is shaded so it's clear which part it does.
-const eqCurve = (g, w, bands, lc) => {
+const eqCurve = (g, w, bands) => {
   const x0 = 8;
   const x1 = w - 8;
   const y0 = 20;
@@ -176,7 +174,6 @@ const eqCurve = (g, w, bands, lc) => {
   const fx = (f) => x0 + ((Math.log10(f) - lo) / (hi - lo)) * (x1 - x0);
   const fy = (d) =>
     mid - (Math.max(-range, Math.min(range, d)) / range) * (y1 - y0) * 0.5;
-  const lcDb = (f) => (lc ? lowCutDb(lc.freq, lc.slope, f) : 0);
   el('line', {x1: x0, x2: x1, y1: mid, y2: mid, class: 'zero'}, g);
   for (const f of [100, 1000, 10000]) {
     el('line', {x1: fx(f), x2: fx(f), y1: y0, y2: y1, class: 'grid'}, g);
@@ -185,32 +182,25 @@ const eqCurve = (g, w, bands, lc) => {
     {length: 81},
     (_, i) => 10 ** (lo + ((hi - lo) * i) / 80),
   );
-  if (lc) {
-    let d = `M${x0},${mid}`;
-    for (const f of freqs)
-      d += `L${fx(f).toFixed(1)},${fy(lcDb(f)).toFixed(1)}`;
-    el('path', {d: `${d}L${x1},${mid}Z`, class: 'lcfill'}, g);
-  }
   let d = '';
   freqs.forEach((f, i) => {
-    d += `${i ? 'L' : 'M'}${fx(f).toFixed(1)},${fy(eqDb(bands, f) + lcDb(f)).toFixed(1)}`;
+    d += `${i ? 'L' : 'M'}${fx(f).toFixed(1)},${fy(eqDb(bands, f)).toFixed(1)}`;
   });
   el('path', {d, class: 'curve'}, g);
   for (const b of bands) {
     if (b.type === 'LCut' || b.type === 'HCut' || b.gain !== 0) {
-      el(
-        'circle',
-        {cx: fx(b.freq), cy: fy(eqDb(bands, b.freq) + lcDb(b.freq)), r: 2},
-        g,
-      );
+      el('circle', {cx: fx(b.freq), cy: fy(eqDb(bands, b.freq)), r: 2}, g);
     }
   }
 };
 
 const isUnused = (s) =>
-  s.kind === 'bus' || s.kind === 'mtx'
+  !scene.outputs.some((o) => keyOf(o.source) === keyOf(s)) &&
+  !s.sends.some((x) => x.on && isFinite(x.level)) &&
+  !(s.mix.lr && isFinite(s.mix.fader)) &&
+  (s.kind === 'bus' || s.kind === 'mtx'
     ? !s.name.trim()
-    : !s.name.trim() || /do not use/i.test(s.name);
+    : !s.name.trim() || /do not use/i.test(s.name));
 
 const keyOf = (s) => `${s.kind}${s.n}`;
 
@@ -257,10 +247,6 @@ const fxLines = (f) => {
 
 // ---- outputs ----
 
-// What's plugged into each output, where known. Keyed by the output's label
-// (e.g. 'Out 6', 'P16 3', 'USB 1'). Shown on the output chips.
-const DESTINATIONS = {};
-
 // Merge runs like Aux out 1, 2, 3 into one chip "Aux out 1–3"
 const groupOutputs = (list) => {
   const idOf = (o) =>
@@ -278,12 +264,21 @@ const groupOutputs = (list) => {
       id !== null &&
       last.prefix === prefix &&
       last.tap === o.tap &&
+      last.followsMute === o.followsMute &&
+      last.items[0].delay === o.delay &&
+      last.items[0].invert === o.invert &&
       (typeof id === 'string' || id === last.ids.at(-1) + 1)
     ) {
       last.ids.push(id);
       last.items.push(o);
     } else {
-      groups.push({prefix, tap: o.tap, ids: [id], items: [o]});
+      groups.push({
+        prefix,
+        followsMute: o.followsMute,
+        tap: o.tap,
+        ids: [id],
+        items: [o],
+      });
     }
   }
   for (const g of groups) {
@@ -296,8 +291,7 @@ const groupOutputs = (list) => {
           : typeof ids[0] === 'string'
             ? `${prefix} ${ids.join('/')}`
             : `${prefix} ${ids[0]}–${ids.at(-1)}`;
-    const dest = DESTINATIONS[g.items[0].label];
-    if (dest) g.label += ` → ${dest}`;
+    if (g.followsMute && g.tap !== 'POST') g.label += ' +M';
   }
   return groups;
 };
@@ -388,6 +382,16 @@ const dynGraphics = (b, w, fn, thr, lo, times, opens, top = 5) => {
 
 const placeW = (place) => (typeof place === 'string' ? col[place].w : place.w);
 
+const timing = (d) =>
+  [
+    d.auto
+      ? 'Automatic timing'
+      : `Attack ${d.attack} ms · Hold ${d.hold} ms · Release ${d.release} ms`,
+    d.filter.on && `Key filter ${d.filter.type} at ${hz(d.filter.freq)} Hz`,
+    d.key && `Key source ${d.key}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
 const gateBlock = (parent, place, s) => {
   const g = s.gate;
   if (!g.on) return;
@@ -397,6 +401,7 @@ const gateBlock = (parent, place, s) => {
     lines: [`${db(g.thr)} dB · −${g.range}`],
     raw: s.raw.gate,
   });
+  rawFor.get(b).description = timing(g);
   dynGraphics(b, placeW(place), gateCurve(g), g.thr, -80, g, true);
 };
 
@@ -418,6 +423,17 @@ const compBlock = (parent, place, s, tall) => {
     raw: s.raw.dyn,
     h,
   });
+  rawFor.get(b).description =
+    timing(d) +
+    '\n' +
+    d.det +
+    ' · Knee ' +
+    d.knee +
+    ' · Makeup ' +
+    db(d.gain) +
+    ' dB · Mix ' +
+    d.mix +
+    '%';
   // a narrow mix strip has room for the transfer curve only, under the text
   if (tall) transferGraph(b, 8, 34, compCurve(d), d.thr, -60);
   else dynGraphics(b, placeW(place), compCurve(d), d.thr, -60, d, false);
@@ -432,20 +448,22 @@ const insertBlock = (parent, place, s) =>
     raw: s.raw.insert,
   });
 
-// low cut + EQ on one graph
 const eqBlock = (parent, place, s) => {
-  const p = s.preamp;
-  const lc = p?.lcOn ? {freq: p.lcFreq, slope: p.lcSlope} : null;
-  const on = s.eq.on;
-  if (!on && !lc) return 0;
-  const e = block(parent, place, {
-    cls: 'eq',
-    title: [lc && `Low cut ${hz(lc.freq)}`, on && 'EQ']
-      .filter(Boolean)
-      .join(' + '),
-    raw: [...(lc ? s.raw.preamp : []), ...s.raw.eq],
-  });
-  eqCurve(e, placeW(place), on ? s.eq.bands : [], lc);
+  if (!s.eq.on) return 0;
+  const e = block(parent, place, {cls: 'eq', title: 'EQ', raw: s.raw.eq});
+  rawFor.get(e).description = s.eq.bands
+    .map((b) =>
+      [
+        b.type,
+        hz(b.freq) + ' Hz',
+        !b.type.endsWith('Cut') && db(b.gain) + ' dB',
+        b.type.endsWith('EQ') && 'Q ' + b.q,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    )
+    .join('\n');
+  eqCurve(e, placeW(place), s.eq.bands);
   return BH;
 };
 
@@ -455,13 +473,21 @@ const faderBlock = (parent, place, s, tall, panLabel) => {
   const w = placeW(place);
   const mw = tall ? 22 : MUTE_W;
   const m = s.mix;
+  const muted = params.mutes === 'As loaded' && s.mutedBy.length;
   const f = block(parent, place, {
-    cls: `fader ${s.mutedBy.length ? 'muted' : 'open'}`,
+    cls: `fader ${muted ? 'muted' : 'open'}`,
     title: '',
     raw: [...s.raw.mix, ...s.raw.config.filter((l) => l.includes('/grp'))],
   });
   el('rect', {width: mw, height: BH, rx: 5, class: 'mutepart'}, f);
-  text(f, mw / 2, BH / 2 + 4, m.on ? 'on' : 'M', 'mutetext');
+  text(f, mw / 2, BH / 2 + 4, muted ? 'M' : 'on', 'mutetext');
+  rawFor.get(f).title =
+    'Fader ' +
+    db(m.fader) +
+    ' dB · ' +
+    (s.mutedBy.length
+      ? 'Saved mute: ' + s.mutedBy.join(', ')
+      : 'Saved unmuted');
   const fx0 = mw + 8;
   const fw = w - fx0 - 8;
   text(f, fx0, 15, `${db(m.fader)} dB`, 'title');
@@ -502,10 +528,13 @@ const faderBlock = (parent, place, s, tall, panLabel) => {
     bx += bw + 4;
   };
   for (const n of s.muteGroups ?? []) {
-    badge(`G${n}`, scene.muteGroupsOn.includes(n) ? 'engaged' : 'idle');
+    badge(
+      `G${n}`,
+      muted && scene.muteGroupsOn.includes(n) ? 'engaged' : 'idle',
+    );
   }
   for (const n of s.dca ?? []) {
-    badge(`DCA${n}`, scene.dcas[n - 1]?.on ? 'idle' : 'engaged');
+    badge(`DCA${n}`, !muted || scene.dcas[n - 1]?.on ? 'idle' : 'engaged');
   }
   return BH;
 };
@@ -523,12 +552,18 @@ const drawChip = (parent, x, y, w, grp, s, key, live) => {
     }${grp.items.some((o) => o.invert) ? ', polarity inverted' : ''}${
       first.delay ? `, delayed ${first.delay} ms` : ''
     }`,
+    description:
+      grp.tap === 'POST'
+        ? 'Follows mute and fader'
+        : grp.followsMute
+          ? 'Follows mute, bypasses fader'
+          : 'Bypasses mute and fader',
     raw: grp.items.flatMap((o) => o.raw),
     rowKey: key,
   });
   return g;
 };
-const chipW = (grp) => grp.label.length * 6 + 14;
+const chipW = (grp) => grp.label.length * 7 + 17;
 
 // ---- input rows: processing blocks, left to right ----
 
@@ -547,6 +582,9 @@ const sameProcessing = (a, b) => {
       x.mix.fader,
       x.mix.lr,
       x.mix.mono,
+      x.mix.monoLevel,
+      x.headamp?.phantom,
+      x.automix,
       x.sends.map((y) => [y.on, y.level, y.tap]),
       x.muteGroups,
       x.dca,
@@ -560,7 +598,7 @@ const pairLabel = (a, b) => {
   while (i < a.length && a[i] === b[i]) i++;
   // back up to a word or number boundary
   while (i > 0 && /[\w]/.test(a[i - 1]) && /[\w]/.test(a[i] ?? '')) i--;
-  return `${a}/${b.slice(i)}`;
+  return `${a}/${b.slice(i)}`.replace(/Left\/Right$/, 'L/R');
 };
 const panNote = (a, b) =>
   b && a.mix.pan === -b.mix.pan && a.mix.pan
@@ -633,8 +671,8 @@ const drawStrip = (s, y, ctx) => {
   const p = s.preamp;
   const ha = s.headamp;
   const hb = pair?.headamp;
-  if (p && col.preamp && (ha || p.trim || p.invert)) {
-    block(row, 'preamp', {
+  if (p && col.preamp && (ha || p.trim || p.invert || p.lcOn)) {
+    const pre = block(row, 'preamp', {
       cls: 'preamp',
       title: ha
         ? `Gain ${db(ha.gain)}${hb && hb.gain !== ha.gain ? ` / ${db(hb.gain)}` : ''} dB`
@@ -642,12 +680,20 @@ const drawStrip = (s, y, ctx) => {
           ? `Trim ${db(p.trim)} dB`
           : 'Preamp',
       lines: [
+        p.lcOn && 'Low cut ' + hz(p.lcFreq) + ' Hz',
         ha?.phantom && '+48V phantom',
         ha && p.trim && `trim ${db(p.trim)} dB`,
         p.invert && 'ø polarity inverted',
       ].filter(Boolean),
       raw: [...(ha?.raw ?? []), ...(hb?.raw ?? []), ...s.raw.preamp],
     });
+    rawFor.get(pre).description = [
+      p.lcOn && `Low cut ${hz(p.lcFreq)} Hz · ${p.lcSlope} dB/oct`,
+      ha?.phantom && '+48V phantom',
+      p.invert && 'Polarity inverted',
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   if (s.gate && col.gate) gateBlock(row, 'gate', s);
@@ -667,7 +713,18 @@ const drawStrip = (s, y, ctx) => {
 // Columns: main LR, mono, the buses, then the matrices. Each column is a mix,
 // running down the page into the strip that processes it.
 const gridColumns = (scene) => {
-  const used = (c) => c.strip && !(params.hideUnused && isUnused(c.strip));
+  const used = (c) =>
+    !params.hideUnused ||
+    !isUnused(c.strip) ||
+    [
+      ...scene.channels,
+      ...scene.auxins,
+      ...scene.fxrtns,
+      ...scene.buses,
+      ...scene.mains,
+    ].some((s) =>
+      sendsOf(s).some((x) => x.col === c.key && x.on && isFinite(x.level)),
+    );
   const anyMono = [
     ...scene.channels,
     ...scene.auxins,
@@ -778,11 +835,12 @@ let rowEls = {}; // strip key → row element
 let colEls = {}; // column key → [elements]
 let colDest = {}; // column key → strip key(s) it feeds
 
-const DIRECT_W = 130; // direct outs column
-const BUS_W = CW - 12; // a mix strip under its column
+const DIRECT_W = 145; // direct outs column
+const BUS_W = CW - 8; // a mix strip under its column
 const LOOP_M = 70; // margin on the left for the FX loops
 
 const draw = () => {
+  clearFocus();
   world.replaceChildren();
   sendEls = [];
   rowEls = {};
@@ -818,31 +876,6 @@ const draw = () => {
   const headBg = el('rect', {class: 'stickybg'}, head);
   sticky = {head, names, headTop: 0};
 
-  // title and tap legend
-  text(root, 0, 24, params.scene, 'heading');
-  text(
-    root,
-    width,
-    24,
-    scene.header.match(/"([^"]*)"/)?.[1] ?? '',
-    'heading right',
-  );
-  let lx = 260;
-  text(root, lx, 20, 'Send taps:', 'legend');
-  lx += 80;
-  for (const [tap, t] of Object.entries(TAPS)) {
-    el('circle', {cx: lx, cy: 16, r: 5, fill: t.color}, root);
-    text(root, lx + 9, 20, `${tap} ${t.label}`, 'legend');
-    lx += 150;
-  }
-  text(
-    root,
-    lx + 20,
-    20,
-    'Hover to trace · click to pin · Esc to let go',
-    'legend hint',
-  );
-
   // column headers, with each mix's destinations
   const dests = {};
   for (const c of cols) {
@@ -856,7 +889,7 @@ const draw = () => {
       : [];
   }
   const destLines = Math.max(0, ...Object.values(dests).map((d) => d.length));
-  let y = 60;
+  let y = 20;
   sticky.headTop = y - 16;
   drawGridHeader(head, cols, y, dests);
   y += 28 + destLines * 11;
@@ -911,7 +944,9 @@ const draw = () => {
       // outs. Each tap it uses gets a line in the gap under the row, from the
       // tap point to everything fed from it.
       const sends = sendsOf(s)
-        .filter((x) => colByKey[x.col] && x.level > -Infinity)
+        .filter(
+          (x) => colByKey[x.col] && (x.level > -Infinity || x.col === 'LR'),
+        )
         .map((x) => (x.col === 'LR' ? {...x, note: panNote(s, pair)} : x));
       const direct = groupOutputs(
         [s, pair].filter(Boolean).flatMap((x) => outputsByKey[keyOf(x)] ?? []),
@@ -921,11 +956,27 @@ const draw = () => {
           sends.some((x) => x.on && x.tap === t) ||
           direct.some((g) => g.tap === t),
       );
-      const lane = (t) => y + BH + 3 + Math.max(0, taps.indexOf(t)) * 2.5;
+      const lane = (t) => y + BH + 4 + Math.max(0, taps.indexOf(t)) * 3;
+      const band = el(
+        'rect',
+        {
+          x: 0,
+          y: y - 3,
+          width,
+          height: BH + 6,
+          fill: '#c6dcff',
+          opacity: Object.keys(rowTop).length % 2 ? 0.038 : 0,
+          class: 'band',
+          'pointer-events': 'none',
+        },
+        lines,
+      );
+      rowEls[key].push(band);
 
       for (const x of sends) {
         const c = colByKey[x.col];
-        const live = x.on && !silent;
+        const reason = blocked(s, x.tap, asLoaded);
+        const live = x.on && !reason;
         const t = TAPS[x.tap] ?? TAPS.POST;
         const r = 3 + 9 * faderPos(x.level);
         const path = el(
@@ -948,9 +999,9 @@ const draw = () => {
         rawFor.set(g, {
           title: `${s.name || key} → ${c.name}: ${db(x.level)} dB, ${t.label}${
             x.on ? '' : ' (send switched off)'
-          }${silent ? ` (silent: ${s.mutedBy.join(', ')})` : ''}`,
+          }${reason ? ` (${reason})` : ''}`,
           raw: x.raw,
-          col: c.key,
+          rowKey: key,
         });
         sendEls.push({row: key, col: c.key, live, els: [g, path]});
       }
@@ -966,11 +1017,13 @@ const draw = () => {
         }
         const top = y + 6 + chipLine * 24;
         const t = TAPS[grp.tap] ?? TAPS.POST;
-        const g = drawChip(rows, chipX, top, w, grp, s, key, !silent);
+        const live = !blocked(s, grp.tap, asLoaded, grp.followsMute);
+        const g = drawChip(rows, chipX, top, w, grp, s, key, live);
         const path = el(
           'path',
           {
-            d: `M${t.x},${cy}V${lane(grp.tap)}H${chipX - 6}V${top + 9}H${chipX}`,
+            class: live ? '' : 'dead',
+            d: `M${grp.tap === 'PRE' ? col.fader.x - GAP / 2 : t.x},${cy}V${lane(grp.tap)}H${chipX - 6}V${top + 9}H${chipX}`,
             stroke: t.color,
           },
           overlay,
@@ -978,7 +1031,7 @@ const draw = () => {
         sendEls.push({
           row: key,
           col: `out:${grp.label}`,
-          live: !silent,
+          live,
           els: [g, path],
         });
         chipX += w + 6;
@@ -986,10 +1039,14 @@ const draw = () => {
 
       for (const tap of taps) {
         const t = TAPS[tap];
+        const markX =
+          tap === 'PRE' && !sends.some((x) => x.on && x.tap === 'PRE')
+            ? col.fader.x - GAP / 2
+            : t.x;
         el(
           'path',
           {
-            d: `M${t.x - 5},${BH / 2 + 9}h10l-5,-8z`,
+            d: `M${markX - 5},${BH / 2 + 9}h10l-5,-8z`,
             fill: t.color,
             class: 'tapmark',
           },
@@ -1064,68 +1121,63 @@ const draw = () => {
     sy = 8 + nameLines.length * 14;
     const wireTop = sy;
 
-    const dynFirst = s.dyn?.on && s.dyn.pos === 'PRE';
-    if (s.dyn && dynFirst) next((g) => compBlock(g, place, s, true));
-    if (s.insert?.on && s.insert.pos === 'PRE')
-      next((g) => (insertBlock(g, place, s), BH));
-    if (s.eq) next((g) => eqBlock(g, place, s));
-    if (s.dyn && !dynFirst) next((g) => compBlock(g, place, s, true));
-    if (s.insert?.on && s.insert.pos !== 'PRE')
-      next((g) => (insertBlock(g, place, s), BH));
-    const faderY = sy;
-    next((g) => faderBlock(g, place, s, true));
-    // the signal wire down the middle, dashed after an engaged mute
-    el(
-      'line',
-      {
-        x1: BUS_W / 2,
-        x2: BUS_W / 2,
-        y1: wireTop,
-        y2: faderY + BH / 2,
-        class: 'wire',
-      },
-      strip,
-    );
-    strip.prepend(strip.lastChild);
-
-    // outputs, one chip per line
-    for (const grp of outGroups(s)) {
-      const first = grp.items[0];
-      if (first.kind === 'fx') {
-        // the FX unit this bus feeds, with a loop back up to its returns
-        const f = scene.fx[first.n - 1];
-        const lines = fxLines(f).slice(1);
-        const h = 22 + lines.length * 11;
-        let fxBlock;
+    const groups = outGroups(s);
+    for (const stage of stages(s)) {
+      if (stage === 'dynPre' || stage === 'dynPost')
+        next((g) => compBlock(g, place, s, true));
+      if (stage === 'insPre' || stage === 'insPost')
         next((g) => {
-          fxBlock = block(g, place, {
-            cls: 'fxunit',
-            title: `FX${f.n} ${FX_NAMES[f.type] ?? f.type}`,
-            lines,
-            raw: f.raw,
-            h,
+          insertBlock(g, place, s);
+          return BH;
+        });
+      if (stage === 'eq') next((g) => eqBlock(g, place, s));
+      if (stage === 'fader') next((g) => faderBlock(g, place, s, true));
+      for (const grp of groups.filter((g) => g.tap === stage)) {
+        const live = !blocked(s, stage, asLoaded, grp.followsMute);
+        const first = grp.items[0];
+        if (first.kind === 'fx') {
+          // the FX unit this bus feeds, with a loop back up to its returns
+          const f = scene.fx[first.n - 1];
+          const lines = fxLines(f).slice(1);
+          const h = 22 + lines.length * 11;
+          let fxBlock;
+          next((g) => {
+            fxBlock = block(g, place, {
+              cls: 'fxunit',
+              title: `FX${f.n} ${FX_NAMES[f.type] ?? f.type}`,
+              lines,
+              raw: f.raw,
+              h,
+            });
+            return h;
           });
-          return h;
+          fxUnits.push({
+            n: f.n,
+            key,
+            silent: !live,
+            x: c.x,
+            y: busTop + sy - 8,
+            block: fxBlock,
+          });
+          continue;
+        }
+        const g = drawChip(strip, 0, sy, BUS_W, grp, s, key, live);
+        sendEls.push({
+          row: key,
+          col: `out:${grp.label}`,
+          live,
+          els: [g],
         });
-        fxUnits.push({
-          n: f.n,
-          key,
-          silent,
-          x: c.x,
-          y: busTop + sy - 8,
-          block: fxBlock,
-        });
-        continue;
+        sy += 22;
       }
-      const g = drawChip(strip, 0, sy, BUS_W, grp, s, key, !silent);
-      sendEls.push({
-        row: key,
-        col: `out:${grp.label}`,
-        live: !silent,
-        els: [g],
-      });
-      sy += 22;
     }
+    strip.prepend(
+      el(
+        'line',
+        {x1: BUS_W / 2, x2: BUS_W / 2, y1: wireTop, y2: sy - 8, class: 'wire'},
+        strip,
+      ),
+    );
     // sends into a matrix or the main LR from this mix
     for (const x of sendsOf(s)) {
       if (!x.on || x.level === -Infinity || !colByKey[x.col]) continue;
@@ -1145,7 +1197,12 @@ const draw = () => {
       );
       text(g, 7, sy + 13, `→ ${to.name} ${db(x.level)}`, 'chiptext');
       rawFor.set(g, {title: `${c.name} → ${to.name}`, raw: x.raw, rowKey: key});
-      sendEls.push({row: key, col: x.col, live: !silent, els: [g]});
+      sendEls.push({
+        row: key,
+        col: x.col,
+        live: !blocked(s, x.tap, asLoaded),
+        els: [g],
+      });
       sy += 22;
     }
     bottom = Math.max(bottom, busTop + sy);
@@ -1240,11 +1297,21 @@ const focusCol = (c, fresh = true) => {
   if (fresh) clearFocus();
   svg.classList.add('focusing');
   colEls[c]?.forEach(hl);
-  for (const s of sendEls) {
-    if (s.col !== c) continue;
-    s.els.forEach(hl);
-    if (s.live) hl(rowEls[s.row]);
+  const visited = new Set();
+  function upstream(colKey) {
+    if (visited.has(colKey)) return;
+    visited.add(colKey);
+    colEls[colKey]?.forEach(hl);
+    for (const s of sendEls) {
+      if (s.col !== colKey) continue;
+      s.els.forEach(hl);
+      if (!s.live) continue;
+      hl(rowEls[s.row]);
+      for (const parent of Object.keys(colDest))
+        if (destKeys(parent).includes(s.row)) upstream(parent);
+    }
   }
+  upstream(c);
   const seen = new Set();
   for (const k of destKeys(c)) downstream(k, seen);
 };
@@ -1267,7 +1334,10 @@ const focusOn = (target) => {
 let hovered;
 let pinned = null;
 const pin = (target) => {
+  hovered = null;
+  tip.hidden = true;
   pinned = target;
+  syncSelection();
   svg.classList.toggle('pinned', !!target);
   focusOn(target);
 };
@@ -1279,7 +1349,7 @@ svg.addEventListener('mouseover', (e) => {
   focusOn(target);
 });
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') pin(null);
+  if (e.key === 'Escape' && !document.querySelector('dialog').open) pin(null);
 });
 
 // ---- pan and zoom ----
@@ -1314,8 +1384,8 @@ const zoomAt = (px, py, factor) => {
   apply();
 };
 const fit = (whole = false) => {
-  const kw = (innerWidth - 40) / worldSize.w;
-  const kh = (innerHeight - 40) / worldSize.h;
+  const kw = (svg.clientWidth - 40) / worldSize.w;
+  const kh = (svg.clientHeight - 40) / worldSize.h;
   view.k = whole ? Math.min(kw, kh) : Math.min(kw, 1.4);
   view.x = (innerWidth - worldSize.w * view.k) / 2;
   view.y = 20;
@@ -1327,8 +1397,13 @@ svg.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
+    tip.hidden = true;
     if (e.ctrlKey || e.metaKey) {
-      zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.01));
+      zoomAt(
+        e.clientX,
+        e.clientY - svg.getBoundingClientRect().top,
+        Math.exp(-e.deltaY * 0.01),
+      );
     } else {
       view.x -= e.deltaX;
       view.y -= e.deltaY;
@@ -1361,6 +1436,9 @@ svg.addEventListener('pointermove', (e) => {
     apply();
   }
 });
+svg.addEventListener('pointercancel', () => {
+  drag = null;
+});
 svg.addEventListener('pointerup', () => {
   if (drag && !drag.moved) {
     const target = targetOf(drag.target);
@@ -1368,7 +1446,9 @@ svg.addEventListener('pointerup', () => {
   }
   drag = null;
 });
-svg.addEventListener('dblclick', (e) => zoomAt(e.clientX, e.clientY, 2));
+svg.addEventListener('dblclick', (e) =>
+  zoomAt(e.clientX, e.clientY - svg.getBoundingClientRect().top, 2),
+);
 
 // ---- tooltip: the scene lines behind a block ----
 
@@ -1380,11 +1460,12 @@ svg.addEventListener('mousemove', (e) => {
     return;
   }
   tip.hidden = false;
-  tip.innerHTML = '';
+  tip.replaceChildren();
   const h = document.createElement('b');
   h.textContent = info.title;
   tip.append(h);
-  if (info.raw.length) {
+  if (info.description) add(tip, 'div', info.description);
+  if (info.raw.length && ($('raw').checked || e.shiftKey)) {
     const pre = document.createElement('pre');
     pre.textContent = info.raw.join('\n');
     tip.append(pre);
@@ -1408,49 +1489,393 @@ const redraw = () => {
     for (const r of [row].flat()) r.dataset.key ??= key;
   }
   apply();
+  hovered = null;
   if (pinned) focusOn(pinned);
 };
 
 const show = (name, txt) => {
+  const parsed = parseScene(txt);
+  if (parsed.outputs.some((o) => !TAP_STYLE[o.tap]))
+    throw Error('Unsupported output tap');
+  pin(null);
   params.scene = name;
-  scene = parseScene(txt);
-  window.scene = scene; // for poking at in the console
+  scene = parsed;
+  populate();
   redraw();
 };
 
-const load = async (name) => {
-  show(name, await (await fetch(name)).text());
+const $ = (id) => document.getElementById(id);
+const sheet = document.querySelector('main');
+const add = (parent, tag, label, cls = '') => {
+  const node = document.createElement(tag);
+  node.className = cls;
+  node.textContent = label;
+  parent.append(node);
+  return node;
 };
+for (const t of Object.values(TAP_STYLE))
+  add(document.querySelector('footer'), 'span', t.label).style.setProperty(
+    '--color',
+    t.color,
+  );
 
-const gui = new GUI({title: 'Soundboard'});
-// bottom right, off the column headers, and folded until it's wanted
-Object.assign(gui.domElement.style, {top: 'auto', bottom: '0'});
-gui.close();
-gui
-  .add(params, 'scene', ['master.scn', '81626.scn'])
-  .name('Scene')
-  .onChange(async (n) => {
-    await load(n);
-    home();
-  });
-gui.add(params, 'hideUnused').name('Hide unused').onChange(redraw);
-gui
-  .add(params, 'mutes', ['All unmuted', 'As loaded'])
-  .name('Mutes')
-  .onChange(redraw);
-gui.add({fit: () => fit(true)}, 'fit').name('Fit all');
-gui.add({fit: () => fit()}, 'fit').name('Fit width');
+const label = (s) =>
+  s.kind === 'main'
+    ? s.name
+    : {ch: 'Ch', auxin: 'Aux', fxrtn: 'Return', bus: 'Bus', mtx: 'Matrix'}[
+        s.kind
+      ] +
+      ' ' +
+      s.n +
+      ' · ' +
+      (s.name || 'Unnamed');
+let strips, checks;
+function populate() {
+  strips = [
+    ...scene.channels,
+    ...scene.auxins,
+    ...scene.fxrtns,
+    ...scene.mains,
+    ...scene.buses,
+    ...scene.matrices,
+  ];
+  $('pick').replaceChildren(new Option('Trace a strip…', ''));
+  for (const s of strips)
+    if (!params.hideUnused || !isUnused(s) || s.kind === 'main')
+      $('pick').add(new Option(label(s), keyOf(s)));
+  checks = auxChecks(scene);
+  $('checks').title =
+    'Cycle through channels that differ from the church Aux Mix baseline';
+  $('checks').hidden = !checks.length;
+  $('checks').textContent = checks.length + ' Aux deviations';
+}
+function chain(s, tap = 'POST') {
+  const p = s.preamp;
+  const d = s.dyn;
+  const comp = d?.on
+    ? 'Comp ' +
+      d.ratio +
+      ':1 at ' +
+      db(d.thr) +
+      ' dB' +
+      (d.gain ? ' · makeup ' + db(d.gain) + ' dB' : '')
+    : '';
+  const names = {
+    input: [
+      s.headamp && 'Gain ' + db(s.headamp.gain) + ' dB',
+      p?.trim && 'Trim ' + db(p.trim) + ' dB',
+      p?.invert && 'Invert',
+      p?.lcOn && 'Low cut ' + hz(p.lcFreq) + ' Hz',
+      s.delay?.on && 'Delay ' + s.delay.ms + ' ms',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    gate: s.gate?.on ? s.gate.mode + ' ' + db(s.gate.thr) + ' dB' : '',
+    insPre: s.insert?.sel,
+    insPost: s.insert?.sel,
+    dynPre: comp,
+    dynPost: comp,
+    eq: 'EQ',
+    fader: 'Fader ' + db(s.mix.fader) + ' dB',
+  };
+  const seq = stages(s);
+  return seq
+    .slice(0, seq.indexOf(tap))
+    .map((k) => names[k])
+    .filter(Boolean);
+}
+function renderSheet(start) {
+  sheet.replaceChildren();
+  sheet.scrollTop = 0;
+  const loaded = params.mutes === 'As loaded';
+  const mixes = Object.fromEntries(
+    gridColumns(scene).map((c) => [c.key, c.strip]),
+  );
+  const bySource = Object.groupBy(scene.outputs, (o) => keyOf(o.source));
+  const outputs = (s) => groupOutputs(bySource[keyOf(s)] ?? []);
+  add(sheet, 'h1', label(start));
+  add(
+    sheet,
+    'p',
+    [
+      params.scene,
+      start.sourceLabel,
+      loaded ? 'Saved mutes' : 'Ignoring mutes',
+      start.mutedBy.length
+        ? 'Saved mute sources · ' + start.mutedBy.join(', ')
+        : 'Saved unmuted',
+    ].join('   /   '),
+  );
+  if (checks.includes(start)) {
+    const send = start.sends[4];
+    const expected =
+      start.name.toLowerCase() === 'crowd mic'
+        ? '−16.5 dB pre fader'
+        : '0.0 dB post fader';
+    add(
+      sheet,
+      'p',
+      'Aux Mix differs from the church baseline. Expected ' +
+        expected +
+        ', found ' +
+        (send?.on ? db(send.level) + ' dB ' + send.tap : 'send off') +
+        '.',
+      'warning',
+    );
+  }
+  const strip = add(sheet, 'div', '', 'chain');
+  for (const step of chain(start)) add(strip, 'b', step);
+  const follows = new Set(),
+    independent = new Set();
+  function impact(tap, name) {
+    (tap === 'POST' || tap === 'GRP' ? follows : independent).add(name);
+  }
+  for (const x of sendsOf(start))
+    if (x.on && mixes[x.col] && (isFinite(x.level) || x.col === 'LR'))
+      impact(x.tap, mixes[x.col].name || x.col);
+  for (const g of outputs(start)) impact(g.tap, g.label);
+  for (const [items, caption] of [
+    [follows, 'Fader controls'],
+    [independent, 'Independent of fader'],
+  ]) {
+    if (!items.size) continue;
+    const p = add(sheet, 'div', '', 'impact');
+    add(p, 'b', caption);
+    p.append([...items].join('  ·  '));
+  }
+  const partners = new Map();
+  const pending = new Set([start]);
+  for (const s of pending) {
+    if (s !== start) {
+      const pair = partners.get(s);
+      add(
+        sheet,
+        'h2',
+        pair
+          ? `Returns ${s.n} + ${pair.n} · ${pairLabel(s.name, pair.name)}`
+          : label(s),
+      );
+      add(sheet, 'p', chain(s).join(' → '));
+    }
+    const head = add(sheet, 'div', '', 'route head');
+    for (const x of [
+      'Branch point',
+      'Destination',
+      'Processing to output',
+      'Output / next step',
+    ])
+      add(head, 'span', x);
+    let count = 0;
+    function branch(tap, amount, dest, processing, end, stop, outputTap) {
+      count++;
+      const row = add(sheet, 'div', '', 'route');
+      const style = TAP_STYLE[tap];
+      row.style.setProperty('--color', style?.color || '#fff');
+      const first = add(row, 'strong', style?.label || tap);
+      add(first, 'small', amount);
+      add(row, 'b', dest);
+      const via = add(row, 'div', processing || 'No further processing');
+      if (stop) add(via, 'em', ' · ' + stop);
+      const last = add(row, 'div', end);
+      if (outputTap)
+        add(last, 'small', TAP_STYLE[outputTap]?.label || outputTap);
+    }
+    function emit(m, x, groups) {
+      const direct = !x;
+      const tap = x?.tap ?? groups[0].tap;
+      const endTap = groups[0].tap;
+      const stop =
+        (!direct && (!x.on ? 'Send off' : blocked(s, tap, loaded))) ||
+        blocked(m, endTap, loaded, groups[0].followsMute);
+      const amount = direct
+        ? tap === 'POST'
+          ? 'Follows fader'
+          : groups[0].followsMute
+            ? 'Follows mute only'
+            : 'Bypasses mute & fader'
+        : x.col === 'LR'
+          ? 'Main pan · ' +
+            (partners.has(s)
+              ? pan(s.mix.pan) + ' / ' + pan(partners.get(s).mix.pan)
+              : pan(s.mix.pan))
+          : db(x.level) + ' dB send';
+      const unit = groups[0].items[0];
+      const steps = direct ? chain(s, tap) : chain(m, endTap);
+      let end = groups
+        .map(
+          (g) =>
+            g.label +
+            (g.items[0].via ? ' via ' + g.items[0].via : '') +
+            (g.items[0].invert ? ' · inverted' : '') +
+            (g.items[0].delay ? ' · ' + g.items[0].delay + ' ms' : ''),
+        )
+        .join(', ');
+      if (unit.kind === 'fx') {
+        steps.push(
+          end +
+            ' · ' +
+            fxLines(scene.fx[unit.n - 1])
+              .slice(1, 3)
+              .join(' · '),
+        );
+        end = 'Returns ' + (2 * unit.n - 1) + ' + ' + 2 * unit.n;
+        if (!stop) {
+          const [left, right] = scene.fxrtns.slice(2 * unit.n - 2, 2 * unit.n);
+          if (left && right) {
+            pending.add(left);
+            if (
+              left.linked &&
+              sameProcessing(left, right) &&
+              !outputs(left).length &&
+              !outputs(right).length
+            )
+              partners.set(left, right);
+            else pending.add(right);
+          }
+        }
+      }
+      branch(
+        tap,
+        amount,
+        direct ? 'Direct out' : label(m),
+        steps.join(' → '),
+        end,
+        stop,
+        direct ? null : endTap,
+      );
+    }
+    for (const tap of TAP_ORDER) {
+      const direct = outputs(s).filter((g) => g.tap === tap);
+      for (const group of Object.values(
+        Object.groupBy(direct, (g) =>
+          g.items[0].kind === 'fx' ? g.label : String(g.followsMute),
+        ),
+      ))
+        emit(s, null, group);
+      for (const x of sendsOf(s).filter(
+        (x) =>
+          x.tap === tap &&
+          mixes[x.col] &&
+          (isFinite(x.level) || x.col === 'LR'),
+      )) {
+        const m = mixes[x.col];
+        const out = outputs(m);
+        for (const group of Object.values(
+          Object.groupBy(out, (g) =>
+            g.items[0].kind === 'fx' ? g.label : g.tap + g.followsMute,
+          ),
+        ))
+          emit(m, x, group);
+        const onward = sendsOf(m).some((y) => y.on && isFinite(y.level));
+        if (!out.length || onward) {
+          const stop = !x.on ? 'Send off' : blocked(s, tap, loaded);
+          branch(
+            tap,
+            db(x.level) + ' dB',
+            label(m),
+            '',
+            onward ? 'See mix below' : 'No mapped output',
+            stop,
+          );
+          if (onward && !stop) pending.add(m);
+        }
+      }
+    }
+    if (!count) add(sheet, 'p', 'No mapped outputs or finite sends.');
+  }
+  add(
+    sheet,
+    'p',
+    'Each row starts at the indicated tap on the strip above. Later stages on that strip are skipped. Dimming and mute checks describe saved settings, not live audio.',
+  );
+}
+function syncSelection() {
+  const key = pinned?.startsWith('col:')
+    ? destKeys(pinned.slice(4))[0]
+    : pinned?.slice(4);
+  $('pick').value = key || '';
+  $('trace').disabled = !key;
+  $('clear').hidden = !key;
+  if (!key) sheet.hidden = true;
 
-// Drop a .scn file (say a fresh current.scn) onto the page to view it
+  svg.toggleAttribute('hidden', !sheet.hidden);
+  $('trace').textContent = sheet.hidden ? 'Signal path' : 'Board';
+  if (!sheet.hidden) renderSheet(strips.find((s) => keyOf(s) === key));
+}
+$('trace').onclick = () => {
+  sheet.hidden = !sheet.hidden;
+  syncSelection();
+};
+$('clear').onclick = () => pin(null);
+$('pick').onchange = (e) => {
+  const key = e.target.value;
+  if (!key) return pin(null);
+  sheet.hidden = false;
+  pin('row:' + key);
+};
+$('mode').onchange = (e) => {
+  params.mutes = e.target.value;
+  redraw();
+  syncSelection();
+};
+$('guide').onclick = () => document.querySelector('dialog').showModal();
+$('unused').onchange = (e) => {
+  pin(null);
+  params.hideUnused = !e.target.checked;
+  populate();
+  redraw();
+  fit();
+};
+$('checks').onclick = () => {
+  sheet.hidden = false;
+  const current = checks.findIndex((s) => keyOf(s) === $('pick').value);
+  pin('row:' + keyOf(checks[(current + 1) % checks.length]));
+};
+for (const [id, fn] of Object.entries({
+  width: () => fit(),
+  all: () => fit(true),
+  home,
+  minus: () => zoomAt(svg.clientWidth / 2, svg.clientHeight / 2, 0.8),
+  plus: () => zoomAt(svg.clientWidth / 2, svg.clientHeight / 2, 1.25),
+})) {
+  $(id).onclick = () => {
+    sheet.hidden = true;
+    syncSelection();
+    fn();
+  };
+}
+let request = 0;
+async function load(name, file) {
+  const id = ++request;
+  try {
+    const response = file || (await fetch(name));
+    if (!file && !response.ok) throw Error(response.status);
+    const txt = await response.text();
+    if (id !== request) return;
+    show(name, txt);
+    $('file').querySelector('[data-drop]')?.remove();
+    if (file) {
+      const option = new Option(name, '');
+      option.dataset.drop = '';
+      $('file').add(option);
+    }
+    $('file').selectedIndex = file ? 2 : name === 'master.scn' ? 0 : 1;
+    $('status').textContent = '';
+    fit();
+  } catch (err) {
+    if (id !== request) return;
+    console.error(err);
+    $('status').textContent = 'Could not open scene';
+    $('file').selectedIndex = [...$('file').options].findIndex(
+      (o) => o.text === params.scene,
+    );
+  }
+}
+$('file').onchange = (e) => load(e.target.value);
 addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', async (e) => {
+addEventListener('drop', (e) => {
   e.preventDefault();
   const file = e.dataTransfer.files[0];
-  if (file) {
-    show(file.name, await file.text());
-    home();
-  }
+  if (file) load(file.name, file);
 });
-
 await load(params.scene);
-home();

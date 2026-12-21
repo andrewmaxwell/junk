@@ -175,17 +175,6 @@
         fill: #e8ecf0;
         stroke: #111418;
       }
-      .eq .lcfill {
-        fill: #5b9cf0;
-        opacity: 0.25;
-        stroke: none;
-      }
-
-      /* send grid */
-      .legend {
-        font-size: 12px;
-        fill: #8b98a8;
-      }
       .gridnum {
         font-size: 15px;
         font-weight: 700;
@@ -237,10 +226,7 @@
       .cellval {
         text-anchor: start;
       }
-      .legend.hint {
-        fill: #6c7886;
-        font-style: italic;
-      }
+
       .pinned .row.hl > .block > rect:first-child {
         stroke-width: 2;
       }
@@ -396,11 +382,365 @@
         color: #9fb0c2;
         white-space: pre-wrap;
       }
+
+      body {
+        display: flex;
+        flex-direction: column;
+        color: #dce6ef;
+        color-scheme: dark;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      header,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 16px;
+        background: #191f26;
+        overflow: auto;
+        white-space: nowrap;
+        flex: none;
+      }
+      header {
+        border-bottom: 1px solid #343d48;
+      }
+      header strong {
+        font-size: 15px;
+        margin-right: 12px;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #414d59;
+        background: #222b35;
+        border-radius: 6px;
+        padding: 6px 9px;
+        cursor: pointer;
+      }
+      button:hover,
+      select:hover {
+        border-color: #97afc8;
+      }
+      #pick {
+        width: 200px;
+      }
+      #trace {
+        background: #a0e5d1;
+        color: #112824;
+        font-weight: 650;
+      }
+      #trace:disabled {
+        display: none;
+      }
+      #width {
+        margin-left: auto;
+      }
+      footer {
+        font-size: 12px;
+        gap: 18px;
+        color: #b9c6d4;
+        border-top: 1px solid #323c48;
+      }
+      footer span {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      footer span:before {
+        content: '';
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--color);
+      }
+      #guide {
+        margin-left: auto;
+      }
+      svg,
+      main {
+        min-height: 0;
+        flex: 1;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .paths {
+        pointer-events: none;
+      }
+      .paths path {
+        opacity: 0.19;
+      }
+      .focusing .paths path.dead.hl,
+      .focusing .chip.dead.hl {
+        opacity: 0.3;
+      }
+      .colhead,
+      .griddest,
+      .celltap {
+        fill: #a7b6c7;
+      }
+      .cellval {
+        font-size: 11px;
+        fill: #dce6ef;
+      }
+      .name .title,
+      .gridname {
+        font-size: 12px;
+      }
+      .far-label {
+        font-size: 16px;
+      }
+      .far .block .title {
+        font-size: 11px;
+      }
+      main {
+        overflow: auto;
+        padding: 20px max(18px, calc(50% - 630px)) 40px;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0 0 6px;
+      }
+      h2 {
+        margin: 24px 0 10px;
+        font-size: 16px;
+      }
+      p {
+        margin: 6px 0 14px;
+        color: #acbdce;
+        line-height: 1.6;
+      }
+      .chain {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 0;
+      }
+      .chain b {
+        padding: 10px 14px;
+        border: 1px solid #425263;
+        background: #1c252e;
+        border-radius: 6px;
+        font-weight: 550;
+      }
+      .chain b + b:before {
+        content: '→ ';
+        color: #90a9be;
+      }
+      .route {
+        display: grid;
+        grid-template-columns: 165px 165px 1fr 23%;
+        align-items: center;
+        gap: 15px;
+        border-top: 1px solid #303b47;
+        padding: 12px 10px;
+        line-height: 1.5;
+      }
+      .route:hover {
+        background: #19212a;
+      }
+      .route strong {
+        color: var(--color);
+      }
+      .route small {
+        display: block;
+        font-size: 12px;
+        color: #a9bacb;
+      }
+      .route em,
+      #checks {
+        font-style: normal;
+        color: #ffc37c;
+      }
+      .route.head {
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #abbccc;
+        background: #202832;
+      }
+      dialog {
+        max-width: min(520px, 85vw);
+        background: #19212a;
+        color: inherit;
+        border: 1px solid #425263;
+        border-radius: 12px;
+        padding: 24px;
+      }
+      dialog::backdrop {
+        background: #060a10bb;
+      }
+      dialog button {
+        float: right;
+      }
+      #status {
+        color: #ffcb88;
+      }
+      @media (max-width: 800px) {
+        .route {
+          grid-template-columns: 1fr 1fr;
+        }
+        .route.head {
+          display: none;
+        }
+        header {
+          flex-wrap: wrap;
+          padding: 6px;
+          gap: 4px;
+        }
+        header strong {
+          display: none;
+        }
+        #pick {
+          width: 156px;
+        }
+      }
+      .band.hl {
+        opacity: 0.1;
+      }
+      .warning {
+        color: #ffbe77;
+      }
+      .impact {
+        color: #b8c9d8;
+        margin: 6px 0;
+      }
+      .impact b {
+        display: inline-block;
+        min-width: 175px;
+        color: #dee8f1;
+      }
+      .impact + .route,
+      .chain + .route {
+        margin-top: 18px;
+      }
+      .name .title,
+      .preamp .title,
+      .colhead,
+      .gridname,
+      .cellval {
+        font-size: 14px;
+      }
+      .gridname {
+        font-size: 13px;
+        fill: #d9e4f2;
+        font-weight: 600;
+      }
+      .griddest,
+      .chiptext,
+      .name .detail,
+      .preamp .detail {
+        font-size: 12px;
+      }
+      .block.fader .title {
+        font-size: 13px;
+      }
+      .name .title,
+      .preamp .title {
+        transform: translateY(2px);
+      }
+      .name .detail,
+      .preamp .detail {
+        transform: translateY(3px);
+      }
+      .gridnum {
+        font-size: 17px;
+      }
+      .far .gridname {
+        font-size: 13px;
+      }
+      .far .griddest {
+        display: none;
+      }
+      .far .block.name .title {
+        display: none;
+      }
+      .far .far-label {
+        font-size: 16px;
+      }
+      #tip pre {
+        overflow-wrap: anywhere;
+      }
+      #tip div {
+        white-space: pre-line;
+        line-height: 1.6;
+        color: #c3d3e1;
+      }
+      #tip {
+        max-width: min(520px, 85vw);
+        max-height: 85vh;
+        overflow: hidden;
+      }
+      dialog label {
+        display: block;
+        margin-top: 8px;
+      }
     </style>
   </head>
   <body>
-    <svg><g id="world"></g></svg>
+    <header>
+      <strong>X32 &nbsp; Signal flow</strong>
+      <select id="file" aria-label="Scene">
+        <option>master.scn</option>
+        <option>81626.scn</option>
+      </select>
+      <select id="mode" aria-label="Mute behavior">
+        <option value="All unmuted">Ignore mutes</option>
+        <option value="As loaded">Saved mutes</option>
+      </select>
+      <select id="pick" aria-label="Trace a strip"></select>
+      <button id="trace" disabled>Signal path</button>
+      <button id="clear" hidden>Clear ×</button>
+      <button id="checks" hidden></button>
+      <span id="status" role="status"></span>
+      <button id="width">Fit width</button><button id="all">Fit all</button
+      ><button id="home">100%</button>
+      <button id="minus" aria-label="Zoom out">−</button
+      ><button id="plus" aria-label="Zoom in">+</button>
+      <button id="guide">Guide</button>
+    </header>
+    <main hidden></main>
+    <svg aria-label="X32 routing matrix"><g id="world"></g></svg>
     <div id="tip" hidden></div>
+    <footer>Click a strip to pin · Esc clears</footer>
+    <dialog>
+      <form method="dialog"><button>Close</button></form>
+      <h1>Reading the board</h1>
+      <p>
+        Follow a row from left to right. A wire skips a bypassed stage.
+        Triangles mark branches. Follow a dot down to the mix and its outputs.
+        Pink loops bring effects back through the return rows.
+      </p>
+      <p>
+        Select a strip and open <b>Signal path</b> for a branch-by-branch
+        breakdown. Hover blocks for scene values. Drag to pan, pinch or use Ctrl
+        + scroll to zoom. Drop a full X32 .scn file to inspect it locally.
+      </p>
+      <p>
+        Dot size shows the send setting in dB. LR repeats the fader level.
+        Hollow dots are off. Dim routes are blocked or off. A blank can mean −∞
+        or no assignment. No meters are live.
+      </p>
+      <p>
+        PRE sends follow mute but skip the fader. Plain early direct outputs
+        skip both. A +M output follows mute while bypassing the fader. POST
+        follows both. G means mute group. Ignore mutes keeps faders and send
+        switches as saved.
+      </p>
+      <p>
+        Curves are approximate. Out numbers are logical slots. Card decoding
+        covers user outputs patched from Out 1–16. External DSP, physical
+        cabling and other digital patches are outside this map.
+      </p>
+      <label><input type="checkbox" id="unused" /> Show unused strips</label>
+      <label
+        ><input type="checkbox" id="raw" /> Show raw scene lines on hover (or
+        hold Shift)</label
+      >
+    </dialog>
     <script type="module" src="main.js"></script>
   </body>
 </html>

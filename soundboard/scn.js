@@ -300,7 +300,8 @@ export const parseScene = (text) => {
     const add = (kind, n, path, label) => {
       const args = get(path);
       if (!args) return;
-      const [src, tap, invert] = args;
+      const [src, position, invert] = args;
+      const tap = position.replace(/\+M$/, '');
       const delay = get(`${path}/delay`);
       list.push({
         kind,
@@ -308,6 +309,7 @@ export const parseScene = (text) => {
         label,
         source: outputSource(+src),
         tap,
+        followsMute: tap === 'POST' || position.endsWith('+M'),
         invert: isOn(invert),
         delay: delay && isOn(delay[0]) ? num(delay[1]) : 0,
         raw: rawOf(path, `${path}/delay`, `${path}/iQ`),
