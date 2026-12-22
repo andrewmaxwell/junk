@@ -194,7 +194,8 @@
   font-size: 14px;
   margin-bottom: 6px;
 }
-#headTrace {
+
+.closeUp {
   position: absolute;
   top: 0;
   left: 0;
@@ -216,10 +217,10 @@
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
 }
-#headTrace[hidden] {
+.closeUp[hidden] {
   display: none;
 }
-#headTrace :is(button, select) {
+.closeUp :is(button, select) {
   cursor: pointer;
   font: inherit;
   color: inherit;
@@ -228,8 +229,7 @@
   border-radius: 7px;
   padding: 5px 12px;
 }
-#headTrace
-  :is(button, select):is(:hover, :focus-visible, [aria-pressed='true']) {
+.closeUp :is(button, select):is(:hover, :focus-visible, [aria-pressed='true']) {
   color: #a5fff0;
   border-color: #6bdaca;
   background: #19363e;
@@ -400,4 +400,176 @@
 }
 .htGrid.adding :is([data-kind='v'], [data-kind='weight'], [data-kind='part']) {
   color: #a5fff0;
+}
+
+/* ---- both close-ups ---- */
+.closeUp p {
+  margin: 10px 0;
+  color: #c0cfe3;
+}
+.closeUp b {
+  color: #ffda94;
+}
+.closeTop {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.closeTop strong {
+  font-size: 21px;
+  color: #84e3db;
+}
+#neuronView .closeTop strong {
+  color: #c3aaff;
+}
+.closeTop span {
+  color: #98a9c2;
+}
+.closeTop [data-math] {
+  margin-left: auto;
+}
+.htTop [data-math] {
+  white-space: nowrap;
+}
+/* ---- attention, as words ---- */
+.htHeads {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.htHead {
+  flex: 1 0 auto;
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  gap: 22px;
+  align-items: center;
+  border-top: 1px solid #ffffff14;
+  padding: 7px 0;
+}
+.htHead > div span {
+  display: block;
+  font-size: 14px;
+  color: #98a9c2;
+}
+.htHead.muted {
+  opacity: 0.4;
+}
+#headTrace .htHead p {
+  margin: 0;
+  font:
+    var(--size) / 1.5 Georgia,
+    serif;
+}
+/* --w is the word's share of this head, --r its share of the brightest word */
+.htHead p span {
+  padding: 1px 3px;
+  margin: 0 -3px;
+  border-radius: 5px;
+  color: rgb(255 246 226 / calc(0.36 + 0.64 * var(--r) * var(--lit, 1)));
+  background: rgb(255 201 110 / calc(0.75 * var(--w) * var(--lit, 1)));
+}
+.htHead p .last {
+  text-decoration: underline 2px #ffce7966;
+  text-underline-offset: 5px;
+}
+/* ---- neurons ---- */
+.nvLights {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), 1fr);
+  margin: 0 0 8px;
+  cursor: crosshair;
+}
+.nvLights i {
+  height: 14px;
+  background: radial-gradient(circle, #d9c6ff, #a884ff 32%, #a884ff00 68%);
+  opacity: calc(0.09 + 0.91 * var(--x) * var(--lit, 1));
+}
+.nvLights .top {
+  background: radial-gradient(circle, #fff3d2, #ffcf7d 36%, #ffcf7d00 70%);
+}
+.nvLights .on {
+  outline: 1.5px solid #fff;
+  border-radius: 4px;
+  opacity: 1;
+}
+.nvRows {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.nvRow {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 120px 1.45fr 1fr;
+  gap: 24px;
+  align-items: center;
+  border-top: 1px solid #ffffff14;
+  min-height: 38px;
+}
+.nvHead {
+  flex: none;
+  min-height: 26px;
+  border: 0;
+  font-weight: 600;
+  color: #98b2ce;
+}
+.nvRow.on {
+  background: #ffffff0f;
+}
+.nvFiring {
+  background: #ffffff0f;
+  border-radius: 4px;
+}
+.nvFiring i {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+  background: #ffcf7d;
+}
+.nvOn em {
+  display: block;
+  font:
+    italic 14px Georgia,
+    serif;
+  color: #93a4be;
+}
+.nvTo {
+  color: #d9c9ff;
+}
+.closeUp .nvNote {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: #98a9c2;
+}
+/* ---- block view: neurons, and steps not reached yet ---- */
+.transform dl {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  align-content: space-evenly;
+  height: 230px;
+  margin: 0;
+}
+.transform dt,
+.transform dd {
+  margin: 0;
+  padding: 14px 12px 14px 0;
+  border-top: 1px solid #ffffff14;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transform dd {
+  color: #d0bdff;
+}
+.transform dd::before {
+  content: '→ ';
+  color: #7f8da6;
+}
+.transform b {
+  color: #ffda94;
+}
+.probes .ahead > :is(b, i, svg) {
+  visibility: hidden;
 }

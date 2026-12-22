@@ -1,7 +1,9 @@
+import {firesOn} from './neurons.js';
+import {showToken} from './tokenizer.js';
+
 // Middle distance on the same 8-slot block as the network. All geometry
 // below is local to one 1200-unit block. No extra inference is needed.
 const fmt = (n) => n.toFixed(2);
-const signed = (n) => (n >= 0 ? '+' : '') + fmt(n);
 const percent = (p) =>
   p < 0.0001 ? '<0.01%' : p > 0.9999 ? '>99.99%' : fmt(100 * p) + '%';
 const esc = (s) =>
@@ -9,8 +11,6 @@ const esc = (s) =>
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
-const strongest = (xs) =>
-  xs.reduce((best, x, i) => (Math.abs(x) > Math.abs(xs[best]) ? i : best), 0);
 
 // Group the tail by position, never by token ID: identical words may receive
 // very different weights. Preserve the total mass rather than renormalizing.
@@ -27,17 +27,6 @@ export function attentionRows(weights, tokens) {
       label: 'Other ' + (rows.length - 4),
     },
   ];
-}
-
-export function mlpTrace(layer, weights, bias) {
-  const D = bias.length,
-    F = weights.length / D;
-  const write = layer.mlp_write.slice(-D),
-    d = strongest(write);
-  const post = layer.mlp_post.slice(-F);
-  const terms = Array.from(post, (v, n) => v * weights[n * D + d]);
-  const total = terms.reduce((x, v) => x + v, bias[d]);
-  return {terms, d, total, unit: strongest(terms), bias: bias[d]};
 }
 
 function attentionDiagram(s, b, h, disabled) {
@@ -65,26 +54,9 @@ function attentionDiagram(s, b, h, disabled) {
  <text transform="translate(487 126) rotate(-90)" text-anchor="middle" fill="#aabbd2">${disabled ? 'Replaced' : 'Weighted mix'}</text></svg>`;
 }
 
-function neuronDiagram(trace) {
-  const {terms, unit} = trace,
-    max = Math.abs(terms[unit]) || 1;
-  const width = 508 / terms.length;
-  const bars = terms
-    .map((v, i) => {
-      const h = (Math.abs(v) / max) * 98;
-      return `<rect x="${1 + i * width}" y="${v > 0 ? 125 - h : 125}" width="${width}" height="${h}" fill="${v > 0 ? '#7de1d3' : '#ff9383'}"><title>Neuron ${i} · ${v.toFixed(4)}</title></rect>`;
-    })
-    .join('');
-  return `<svg viewBox="0 0 510 250" role="img" aria-label="Signed contributions from all ${terms.length} neurons">
- <path d="M0 125 H510" stroke="#71849d" stroke-width="1"/>
- ${bars}
- <text x="${unit < terms.length / 2 ? 505 : 2}" text-anchor="${unit < terms.length / 2 ? 'end' : 'start'}" y="25" fill="#7de1d3">+ adds</text>
- <text x="${unit < terms.length / 2 ? 505 : 2}" text-anchor="${unit < terms.length / 2 ? 'end' : 'start'}" y="226" fill="#ff9383">− subtracts</text></svg>`;
-}
-
 export function makeBlockFlow({
   config,
-  tensors,
+  reader,
   root,
   seek,
   detail,
@@ -126,14 +98,11 @@ export function makeBlockFlow({
       h = heads[b],
       key = 'a' + b + 'h' + h;
     const disabled = off.has(key) || off.has('a' + b);
-    const trace = mlpTrace(
-      s.activations.layers[b],
-      tensors.get('block.' + b + '.mlp.down.w'),
-      tensors.get('block.' + b + '.mlp.down.b'),
-    );
-    const {unit, d, terms, total} = trace;
-    const query = esc(s.windowTokens.at(-1)),
-      target = esc(s.token);
+    const query = esc(s.windowTokens.at(-1));
+    const neurons = reader
+      .ranked(s, b)
+      .slice(0, 3)
+      .map(({n}) => reader.describe(b, n, s.windowTokens.at(-1)));
     const buttons = s.attention[b]
       .map(
         (_, n) =>
@@ -153,14 +122,13 @@ export function makeBlockFlow({
     const stages = ['Before', 'After attention', 'After MLP']
       .map((label, j) => {
         const i = b * 2 + j,
-          point = s.activations.checkpoints[i],
-          p = point.probs[s.tokenId];
+          {id, prob: p} = s.activations.checkpoints[i].top[0];
         const heat = Array.from(
           vectors[j],
           (x, n) =>
             `<rect x="${n * 3}" fill="${x > 0 ? '#82e8d6' : '#ff9988'}" fill-opacity="${0.12 + 0.88 * Math.sqrt(Math.abs(x) / max)}" width="2.5" height="24"/>`,
         ).join('');
-        return `<button data-seek="${i}"><span>${label}</span><b>${percent(p)}</b><i style="--mass:${p * 100}%"></i><svg viewBox="0 0 288 24" aria-label="96 vector entries">${heat}</svg></button>`;
+        return `<button data-seek="${i}"><span>${label}</span><b>“${esc(showToken(config.vocab[id]))}” ${percent(p)}</b><i style="--mass:${p * 100}%"></i><svg viewBox="0 0 288 24" aria-label="96 vector entries">${heat}</svg></button>`;
       })
       .join('');
     const focused = panel.contains(document.activeElement)
@@ -176,12 +144,12 @@ export function makeBlockFlow({
     </div>
     <div class="transform">
      <button class="drill" data-detail="${2 * b + 2}">MLP ↗</button>
-     <div class="flowOptions"><span>Dimension ${d} · largest update</span><button class="ablate" data-toggle="m${b}">${off.has('m' + b) ? 'Restore MLP' : 'Mute MLP'}</button></div>
-     ${neuronDiagram(trace)}
-     <p>${off.has('m' + b) ? 'The MLP still runs, but its update is replaced.' : 'Neuron ' + unit + ' contributes ' + signed(terms[unit]) + '. All ' + terms.length + ' neurons plus bias write ' + signed(total) + ' to this dimension.'}</p>
+     <div class="flowOptions"><span>Hardest-firing neurons</span><button class="ablate" data-toggle="m${b}">${off.has('m' + b) ? 'Restore MLP' : 'Mute MLP'}</button></div>
+     <dl>${neurons.map((n) => `<dt>${firesOn(n)}</dt><dd>${n.toward.slice(0, 3).map(esc).join(', ')}</dd>`).join('')}</dl>
+     <p>${off.has('m' + b) ? 'The MLP still runs, but its update is replaced.' : 'What each neuron usually fires on, and the next words it nudges toward. ' + config.d_ff + ' of them work on “' + query + '” alone.'}</p>
     </div>
    </div>
-   <div class="probeTitle">Preview at each step · probability of “${target}”</div>
+   <div class="probeTitle">Best guess so far, read at each step</div>
    <div class="probes">${stages}</div>
    <div class="flowLegend">96 numbers at each step · <span>positive</span> / <em>negative</em> · select a step to inspect</div>`;
     if (focused >= 0)
@@ -216,8 +184,11 @@ export function makeBlockFlow({
     root.style.setProperty('--travel', -t * 190 + 'px');
     if (Math.ceil(t) !== Math.ceil(lastTime)) {
       for (const panel of panels)
-        for (const btn of panel.querySelectorAll('[data-seek]'))
+        for (const btn of panel.querySelectorAll('[data-seek]')) {
           btn.classList.toggle('lit', +btn.dataset.seek === Math.ceil(t));
+          // not computed yet, so don't give it away
+          btn.classList.toggle('ahead', +btn.dataset.seek > Math.ceil(t));
+        }
     }
     lastTime = t;
   }

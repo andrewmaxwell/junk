@@ -27,6 +27,15 @@ const NO_SPACE_AFTER = new Set(['(', '[', '{']);
 export const showToken = (t) =>
   t.startsWith('##') ? '·' + t.slice(2) : t === '<UNK>' ? UNK_GLYPH : t;
 
+// Whether a leading space is needed before `tok` given the previous token.
+export function needsSpaceBefore(prevTok, tok) {
+  if (prevTok == null) return false;
+  if (typeof tok === 'string' && tok.startsWith('##')) return false; // continuation glues on
+  if (NO_SPACE_BEFORE.has(tok)) return false;
+  if (NO_SPACE_AFTER.has(prevTok)) return false;
+  return true;
+}
+
 export const UNK = 0;
 export const UNK_GLYPH = '◌';
 
@@ -64,15 +73,6 @@ export function makeTokenizer(vocab) {
     for (const t of splitTokens(text))
       for (const id of encodeToken(t)) out.push(id);
     return out;
-  }
-
-  // Whether a leading space is needed before `tok` given the previous token.
-  function needsSpaceBefore(prevTok, tok) {
-    if (prevTok == null) return false;
-    if (typeof tok === 'string' && tok.startsWith('##')) return false; // continuation glues on
-    if (NO_SPACE_BEFORE.has(tok)) return false;
-    if (NO_SPACE_AFTER.has(prevTok)) return false;
-    return true;
   }
 
   return {

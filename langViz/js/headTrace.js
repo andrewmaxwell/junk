@@ -1,3 +1,20 @@
+// The attention close-up. It opens on the text as each head reads it; the
+// numbers behind one head are a click further in.
+import {needsSpaceBefore} from './tokenizer.js';
+
+// Where a head mostly looks, in words. `weights` is the last token's row.
+export function describeReading(weights, tokens) {
+  const last = weights.length - 1;
+  const i = weights.indexOf(Math.max(...weights));
+  const back = last - i;
+  const word = `“${tokens[i]}”`;
+  const share = Math.round(100 * weights[i]) + '%';
+  if (weights[i] < 0.3) return `Spread out, most on ${word} (${share})`;
+  if (!back) return `Mostly ${word} itself (${share})`;
+  if (back === 1) return `Mostly the word before, ${word} (${share})`;
+  return `Mostly ${word}, ${back} words back (${share})`;
+}
+
 // Follow the final query through one head. Use the actual forward-pass
 // probabilities, even when an intervention later replaces the mixed vector.
 export function traceHead(s, b, h, config, d) {
@@ -60,14 +77,41 @@ export function makeHeadTrace({
     phase = -1,
     previous = -1,
     dirty = true,
+    math = false, // showing the numbers instead of the words
     shown;
   const get = (selector) => root.querySelector(selector);
   function render() {
+    head = heads[block];
+    phase = previous = -1;
+    dirty = false;
+    root.classList.toggle('words', !math);
+    if (math) renderMath();
+    else renderWords();
+  }
+  function renderWords() {
+    const raw = snap.windowIds.map((id) => config.vocab[id]);
+    const query = escape(snap.windowTokens.at(-1));
+    const rows = snap.attention[block].map((reads, h) => {
+      const weights = reads[snap.lastPos];
+      const max = Math.max(...weights);
+      const muted = off.has('a' + block) || off.has('a' + block + 'h' + h);
+      const text = raw.map(
+        (token, i) =>
+          `${needsSpaceBefore(raw[i - 1], token) ? ' ' : ''}<span class="${i === snap.lastPos ? 'last' : ''}" style="--w:${weights[i].toFixed(3)};--r:${(weights[i] / max).toFixed(3)}" title="${(100 * weights[i]).toFixed(1)}%">${escape(token.replace(/^##/, ''))}</span>`,
+      );
+      return `<div class="htHead ${muted ? 'muted' : ''}"><div><strong>Head ${h}</strong><span>${muted ? 'Muted, so this is ignored' : escape(describeReading(weights, snap.windowTokens))}</span></div><p>${text.join('')}</p></div>`;
+    });
+    const size = raw.length <= 14 ? 28 : raw.length <= 36 ? 19 : 15;
+    root.innerHTML = `<div class="closeTop"><button data-back>← Block ${block}</button><strong>Attention</strong>
+      <span>${config.n_heads} heads read the same text in their own way</span><button data-math>Show the numbers</button></div>
+    <p>“${query}” needs context, so each head looks back and picks out words. The brighter a word, the more of it gets mixed into “${query}”.</p>
+    <div class="htHeads" style="--size:${size}px">${rows.join('')}</div>`;
+  }
+  function renderMath() {
     // Open on the last token, whose query this is. Then leave the scroll alone.
     const key = snap.windowTokens.length + ':' + block;
     const scroll = key === shown ? get('.htRows').scrollTop : 1e6;
     shown = key;
-    head = heads[block];
     trace = traceHead(snap, block, head, config, d);
     const {rows, query, total} = trace;
     const max = Math.max(...rows.map((r) => Math.abs(r.part)), 1e-8);
@@ -77,7 +121,7 @@ export function makeHeadTrace({
     root.innerHTML = `<div class="htTop"><button data-back>← Block ${block}</button><strong>Attention</strong>
     ${Array.from({length: config.n_heads}, (_, h) => `<button data-h="${h}" aria-pressed="${head === h}">H${h}</button>`).join('')}
     <label>Dimension <select aria-label="Head dimension">${Array.from(query, (_, i) => `<option ${i === d ? 'selected' : ''}>${i}</option>`).join('')}</select></label>
-    <button data-play>▶ Replay head</button></div>
+    <button data-play>▶ Replay head</button><button data-math>Show the words</button></div>
     <div class="htSteps">${steps.map((step, i) => `<button data-step="${i}">${i + 1} · ${step}</button>`).join('')}</div>
     <input type="range" aria-label="Scrub attention" min="0" max="1" step=".001">
     <div class="htText"></div>
@@ -112,8 +156,6 @@ export function makeHeadTrace({
       'beforeend',
       `<svg aria-hidden="true" width="100%" height="${last.offsetTop + last.offsetHeight}">${lines.join('')}</svg>`,
     );
-    phase = previous = -1;
-    dirty = false;
   }
   function explain(btn) {
     const {query, max, denominator, rows, total} = trace;
@@ -214,6 +256,12 @@ export function makeHeadTrace({
       if (event !== 'click') return;
       const start = 2 * block;
       if ('back' in data) back(block);
+      if ('math' in data) {
+        math = !math;
+        shown = null;
+        render();
+        get('[data-math]').focus({preventScroll: true});
+      }
       if ('play' in data) play(start);
       // Stop one scrub tick before the next caption so the diagram is complete.
       if ('step' in data)
@@ -244,18 +292,22 @@ export function makeHeadTrace({
       off = disabled;
       dirty = true;
     },
-    sync(view, b, t, opacity) {
+    // `transform` places it over the network. `opacity` 0 hides it.
+    sync(transform, b, t, opacity) {
       root.hidden = !opacity || !snap;
       if (root.hidden) return;
       if (block !== b || heads[b] !== head || dirty) {
         block = b;
         render();
       }
-      root.style.transform = `translate(${view.tx + (1200 * b + 300) * view.scale}px,${view.ty - 540 * view.scale}px) scale(${view.scale}) translate(-50%,-50%)`;
+      root.style.transform = transform;
       root.style.opacity = opacity;
       const u = Math.min(1, Math.max(0, t - 2 * b));
       if (u === previous) return;
       previous = u;
+      // the words light up while this attention runs
+      root.style.setProperty('--lit', u);
+      if (!math) return;
       get('input').value = u;
       const next = Math.min(3, Math.floor(u * 4));
       for (let i = 0; i < 4; i++)

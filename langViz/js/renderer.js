@@ -24,6 +24,7 @@
 
 import {makeBlockFlow} from './blockFlow.js';
 import {makeHeadTrace} from './headTrace.js';
+import {makeNeuronReader, makeNeuronView} from './neurons.js';
 import {makeLandscape} from './overview.js';
 import {showToken} from './tokenizer.js';
 
@@ -170,9 +171,15 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   });
   let onSeek, onPlayHead;
   const heads = new Uint8Array(L);
+  const reader = makeNeuronReader({config, tensors, labels: neuronLabels});
+  const backToBlock = (b) => {
+    freeLook();
+    framedBlock = b;
+    flyTo(blockView(b));
+  };
   const flow = makeBlockFlow({
     config,
-    tensors,
+    reader,
     heads,
     root: document.getElementById('blockFlow'),
     seek: (i) => onSeek?.(i),
@@ -190,11 +197,12 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     seek: (i, stage) => onSeek?.(i, stage),
     play: (i) => onPlayHead?.(i),
     invalidate: flow.invalidate,
-    back: (b) => {
-      freeLook();
-      framedBlock = b;
-      flyTo(blockView(b));
-    },
+    back: backToBlock,
+  });
+  const neurons = makeNeuronView({
+    root: document.getElementById('neuronView'),
+    reader,
+    back: backToBlock,
   });
   const flowAmount = (sc) =>
     smoothstep(0.32, 0.46, sc) * (1 - smoothstep(0.62, 0.705, sc));
@@ -538,10 +546,10 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     stages.push({
       name: `block ${b} · MLP`,
       rect: {
-        x0: slotX(s0 + 3.8),
-        x1: slotX(s0 + 8.2),
-        y0: 115,
-        y1: yMlp + MLP_H / 2 + 332,
+        x0: slotX(s0 + 6) - 550,
+        x1: slotX(s0 + 6) + 550,
+        y0: 220,
+        y1: 740,
       },
     });
   }
@@ -664,7 +672,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   canvas.parentElement.addEventListener(
     'wheel',
     (e) => {
-      if (e.target !== canvas && !e.target.closest('#blockFlow,#headTrace'))
+      if (e.target !== canvas && !e.target.closest('#blockFlow,.closeUp'))
         return;
       const rows = e.target.closest('.htRows');
       if (rows && rows.scrollHeight > rows.clientHeight && !e.ctrlKey) return;
@@ -865,6 +873,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     landscape.load(snap);
     flow.load(snap, offSet);
     trace.load(snap, offSet);
+    neurons.load(snap, offSet);
     // capture previous displayed values, set new targets
     for (const c of columns) {
       c.prev.set(c.display);
@@ -1086,20 +1095,23 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
 
     landscape.draw(sc, progress * (2 * L + 1), Math.max(detail, mix), offSet);
     flow.sync(view, mix, progress * (2 * L + 1), cssW);
+    // A close-up covers its branch until you zoom in past it to the wiring.
     const center = toWorld(cssW / 2, cssH / 2);
-    const b = Math.round((center.x - 300) / 1200);
-    const focus =
-      b >= 0 &&
-      b < L &&
-      Math.abs(center.x - 1200 * b - 300) < 560 &&
-      center.y < -130 &&
-      center.y > -960;
-    trace.sync(
-      view,
-      b,
-      progress * (2 * L + 1),
-      focus ? detail * (1 - smoothstep(1.4, 1.65, sc)) : 0,
-    );
+    const near = detail * (1 - smoothstep(1.4, 1.65, sc));
+    for (const [panel, x, y] of [
+      [trace, 300, -540],
+      [neurons, 900, 480],
+    ]) {
+      const b = clamp(Math.round((center.x - x) / 1200), 0, L - 1);
+      const focus =
+        Math.abs(center.x - 1200 * b - x) < 560 && Math.abs(center.y - y) < 420;
+      panel.sync(
+        `translate(${view.tx + (1200 * b + x) * sc}px,${view.ty + y * sc}px) scale(${sc}) translate(-50%,-50%)`,
+        b,
+        progress * (2 * L + 1),
+        focus ? near : 0,
+      );
+    }
     worldInner.style.opacity = detail;
     if (worldInner.ariaHidden !== String(!detail))
       worldInner.ariaHidden = String(!detail);
@@ -2208,12 +2220,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   function stageView() {
     const rect = stages[stageIndex].rect;
     const target = fitRect(rect);
-    if (
-      stageIndex >= 2 &&
-      stageIndex <= 2 * L &&
-      stageIndex % 2 === 0 &&
-      target.scale > 1.35
-    ) {
+    if (stageIndex >= 2 && stageIndex <= 2 * L + 1 && target.scale > 1.35) {
       target.tx += ((rect.x0 + rect.x1) / 2) * (target.scale - 1.35);
       target.ty += ((rect.y0 + rect.y1) / 2) * (target.scale - 1.35);
       target.scale = 1.35;

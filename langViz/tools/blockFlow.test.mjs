@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {attentionRows, mlpTrace} from '../js/blockFlow.js';
+import {attentionRows} from '../js/blockFlow.js';
+import {makeNeuronReader} from '../js/neurons.js';
 import {makeWith, tokenizer, loaded} from './node-model.mjs';
 
 test('attention keeps repeated positions distinct and preserves the full mass', () => {
@@ -18,27 +19,60 @@ test('attention keeps repeated positions distinct and preserves the full mass', 
   assert.equal(attentionRows([1], ['only'])[0].p, 1);
 });
 
-test('signed neuron contributions and bias reconstruct the largest actual MLP write in every block', () => {
+test('what the neurons push toward adds up to the MLP contribution to each word', () => {
   const model = makeWith(null);
-  for (const input of ['And it came to', 'Thus saith the LORD', 'I']) {
-    const {activations} = model.forward(tokenizer.encode(input));
-    activations.layers.forEach((layer, i) => {
-      const get = (part) =>
-        loaded.tensors.get('block.' + i + '.mlp.down.' + part);
-      const {d, terms, unit, total, bias} = mlpTrace(layer, get('w'), get('b'));
-      const write = layer.mlp_write.slice(-loaded.config.d_model);
-      assert.equal(terms.length, loaded.config.d_ff);
-      assert.equal(Math.abs(write[d]), Math.max(...write.map(Math.abs)));
-      assert.ok(Math.abs(total - write[d]) < 1e-5);
-      assert.equal(Math.abs(terms[unit]), Math.max(...terms.map(Math.abs)));
-      assert.ok(
-        Math.abs(terms.reduce((s, v) => s + v, bias) - write[d]) < 1e-5,
-      );
-    });
+  const {tensors, config} = loaded;
+  const {d_model: D} = config;
+  const reader = makeNeuronReader({config, tensors, labels: null});
+  const gain = tensors.get('ln_f.w'),
+    embedding = tensors.get('tok_emb');
+  const {activations} = model.forward(tokenizer.encode('And it came to'));
+  for (let b = 0; b < config.n_layers; b++) {
+    const total = new Map();
+    for (const {n, value} of reader.ranked({activations}, b))
+      for (const {id, push} of reader.scores(b, n))
+        total.set(id, (total.get(id) || 0) + push * value);
+    const bias = tensors.get(`block.${b}.mlp.down.b`);
+    const mean = bias.reduce((s, x) => s + x, 0) / D;
+    const [one, two] = [...total.keys()].slice(5, 7);
+    // only differences between words matter, so compare a pair
+    const direct = (id) => {
+      let sum = total.get(id);
+      for (let k = 0; k < D; k++)
+        sum += (bias[k] - mean) * gain[k] * embedding[id * D + k];
+      return sum * activations.lnfInv;
+    };
+    const exact = (id) =>
+      model
+        .attribute(activations, id)
+        .parts.find((p) => p.kind === 'mlp' && p.block === b).value;
+    assert.ok(
+      Math.abs(direct(one) - direct(two) - (exact(one) - exact(two))) < 1e-3,
+    );
   }
 });
 
-import {traceHead} from '../js/headTrace.js';
+test('a head reading is described by where most of it goes', () => {
+  const words = ['And', 'it', 'came', 'to'];
+  assert.equal(
+    describeReading([0.1, 0.7, 0.1, 0.1], words),
+    'Mostly “it”, 2 words back (70%)',
+  );
+  assert.equal(
+    describeReading([0, 0, 0.8, 0.2], words),
+    'Mostly the word before, “came” (80%)',
+  );
+  assert.equal(
+    describeReading([0, 0, 0.1, 0.9], words),
+    'Mostly “to” itself (90%)',
+  );
+  assert.equal(
+    describeReading([0.25, 0.25, 0.26, 0.24], words),
+    'Spread out, most on “came” (26%)',
+  );
+});
+
+import {describeReading, traceHead} from '../js/headTrace.js';
 test('attention walkthrough reconstructs softmax and each output for every head', () => {
   const model = makeWith(null);
   const {d_model: D, head_dim: N, n_heads: H} = loaded.config;
