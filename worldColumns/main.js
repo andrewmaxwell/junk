@@ -17,6 +17,7 @@
 //
 // Rendering pauses while the window isn't focused, since it keeps the GPU
 // busy; ?noPause turns that off. ?map=<name> opens another map.
+import {createPlaces} from './places.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
@@ -117,6 +118,7 @@ const MAPS = {
     unit: '% open',
     format: (v) => `${Math.round(v)}%`,
     readout: ' of hours open', // after the value, on hover
+    cardUnit: '', // or, on a place's card, this
     source: [
       'Weather: ERA5-Land reanalysis, 0.1°, hourly. Dust and smoke: CAMS PM10 and PM2.5 over AQI 100.',
       'All 24 hours of the day, in Equal Earth projection.',
@@ -161,6 +163,7 @@ const MAPS = {
     unit: 'people per ½ km²', // halved to fit 16 bits; the densest is 108,000/km²
     format: (v) => compact.format(v * 2 * 2.58999), // per square mile
     readout: ' people per sq mi', // after the value, on hover
+    cardUnit: ' per sq mi',
     source: [
       'Population: GHS-POP R2023A (EU Joint Research Centre), 2025 estimate, 30″ grid.',
       'In Equal Earth projection.',
@@ -191,6 +194,7 @@ const MAPS = {
     unit: 'min',
     format: hours,
     readout: ' to a city of 50,000', // after the value, on hover
+    cardUnit: '',
     source: [
       'Travel time: Nelson 2019 on the Weiss et al. 2018 friction surface, 30″ grid.',
       'In Equal Earth projection.',
@@ -223,6 +227,7 @@ const MAPS = {
     format: (mm) =>
       mm > 0 && mm < 2.54 ? '< 0.1 in' : `${round2.format(mm / 25.4)} in`,
     readout: ' of rain and snow', // after the value, on hover
+    cardUnit: '/yr',
     // No place averages more than about 12 m a year (Mawsynram, India).
     // ERA5-Land passes that only on steep slopes it gets wrong, up to 25 m in
     // the Andes near Manizales (about 2 m in fact), so the top stops there
@@ -269,6 +274,7 @@ const MAPS = {
     unit: 'people ×100',
     format: (v) => (v / 100).toFixed(1),
     readout: ' people per household', // after the value, on hover
+    cardUnit: ' people',
     // Land with no value: no one lives there (under 1 person per km²), or
     // no census or survey covers it.
     empty: {0: 'No one lives here', 1: 'No data'},
@@ -1220,6 +1226,7 @@ async function build(why = 'scene', ms = 400, going = null) {
     return false;
   }
   const ticket = ++building;
+  const {place} = places;
   const key = params.map;
   const map = current();
   const file = fileOf(key, params.period);
@@ -1239,7 +1246,8 @@ async function build(why = 'scene', ms = 400, going = null) {
   if (
     why === 'view' &&
     !params.fit &&
-    grid?.file.name === file.name &&
+    grid?.place === place &&
+    grid.file.name === file.name &&
     serves(grid, want)
   )
     return true;
@@ -1250,7 +1258,10 @@ async function build(why = 'scene', ms = 400, going = null) {
   const top = (-H * cell) / 2;
   const scale = W / nx; // this map's cells per open-window cell
   // A tour stop's own places come first.
-  const pins = touring?.stop.pins ?? {};
+  const pins = {
+    ...touring?.stop.pins,
+    ...(place && {[place.name]: [place.lat, place.lon]}),
+  };
   const exact = !!touring?.stop.exact; // quoting its pins' own cells
   const all = {...(map.places ?? PLACES), ...pins};
   const names = [...new Set([...Object.keys(pins), ...Object.keys(all)])];
@@ -1310,7 +1321,7 @@ async function build(why = 'scene', ms = 400, going = null) {
   const sameMap = grid?.key === key;
   tracer.setColumns(scene, morphs);
   const {data} = built.main;
-  grid = {key, file, cell, main, detail, size, origin, data, fine};
+  grid = {key, place, file, cell, main, detail, size, origin, data, fine};
 
   // Each label points at the middle of its place's column top and quotes the
   // cell's own value, not the block average. Places outside the window get
@@ -1536,7 +1547,8 @@ function toLatLon(gx, gy) {
 // Cities of 100,000 or more (GeoNames, via build/cities.py), loaded on the
 // first hover: [name, country, lat, lon].
 let cities = null;
-function nearestCity(lat, lon, withinKm = 150) {
+// (Or, with `biggest`, the biggest that close; they're listed largest first.)
+function nearestCity(lat, lon, withinKm = 150, biggest = false) {
   if (!cities) return null;
   const rad = Math.PI / 180;
   let best = null;
@@ -1548,7 +1560,10 @@ function nearestCity(lat, lon, withinKm = 150) {
       Math.sin(dLat / 2) ** 2 +
       Math.cos(lat * rad) * Math.cos(city[2] * rad) * Math.sin(dLon / 2) ** 2;
     const km = 12742 * Math.asin(Math.sqrt(a));
-    if (km < bestKm) [best, bestKm] = [city, km];
+    if (km < bestKm) {
+      if (biggest) return city;
+      [best, bestKm] = [city, km];
+    }
   }
   return best;
 }
@@ -1629,12 +1644,15 @@ async function showReadout() {
       : hover.y + gap;
   readout.style.transform = `translate(${Math.max(8, x)}px, ${Math.max(8, y)}px)`;
 }
+let citiesLoad = null;
 function loadCities() {
-  if (cities) return;
-  cities = [];
-  fetch('data/cities.json')
+  citiesLoad ??= fetch('data/cities.json')
     .then((r) => r.json())
-    .then((list) => ((cities = list), hover && showReadout()));
+    .then((list) => {
+      cities = list;
+      if (hover) showReadout();
+    });
+  return citiesLoad;
 }
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse' || e.buttons) {
@@ -1957,7 +1975,7 @@ function drawOverlay(c, w, h) {
   // the screen.
   const pad = narrow ? 14 * dpr : 36 * u;
   const top = narrow ? tabs.getBoundingClientRect().bottom * dpr + 6 * u : pad;
-  const full = !moved;
+  const full = !moved && !places.place;
   let captionBottom = 0;
   if (full) {
     c.font = `400 ${9.5 * u}px ${FONT}`;
@@ -1996,9 +2014,10 @@ function drawOverlay(c, w, h) {
   // Legend, bottom left: the ramp with the floor and top it stands for. On a
   // phone it sits above the reset and settings buttons.
   let bottom = h - pad;
-  // Above a tour's card, where they'd meet.
-  const cardTop = touring ? card.getBoundingClientRect().top : Infinity;
-  if (touring && innerWidth < 1450) bottom = cardTop * dpr - 10 * u;
+  // Above a tour's card, or a place's on a phone, where they'd meet.
+  const sheet = touring ? card : places.place && narrow ? places.card : null;
+  const cardTop = sheet ? sheet.getBoundingClientRect().top : Infinity;
+  if (sheet && innerWidth < 1450) bottom = cardTop * dpr - 10 * u;
   else if (narrow) {
     const guiTop = gui._closed
       ? gui.domElement.getBoundingClientRect().top
@@ -2086,7 +2105,9 @@ function drawOverlay(c, w, h) {
   // skipping any whose name would overlap one already drawn or a button.
   const bar = tabs.getBoundingClientRect();
   const rail = compass.getBoundingClientRect();
+  const about = places.card.getBoundingClientRect(); // empty when closed
   const taken = [
+    [about.left, about.top, about.right, about.bottom].map((v) => v * dpr),
     [bar.left, bar.top, bar.right, bar.bottom].map((v) => v * dpr),
     [rail.left, rail.top, rail.right, rail.bottom].map((v) => v * dpr),
   ];
@@ -2155,6 +2176,80 @@ function drawOverlay(c, w, h) {
   c.globalAlpha = 1;
 }
 
+// --- places ----------------------------------------------------------------
+
+// Clicking the map (or finding a town by name) opens a card with every map's
+// number for it; see places.js.
+const places = createPlaces({
+  rows: Object.entries(MAPS).map(([key, map]) => [
+    ...[key, map.button],
+    key === 'quakes'
+      ? (n) => `${n} within 60 mi`
+      : (v) => map.format(v) + (map.cardUnit ?? map.readout),
+  ]),
+  onMap: (key) => switchMap(key),
+  onPick(place) {
+    endTour();
+    showPlace(place);
+    setMoved(true);
+    const {target, distance, bearing} = poseOf(viewHere());
+    const view = stopView({
+      ...{at: [place.lat, place.lon], tilt: 52, distance: 12},
+      bearing: THREE.MathUtils.radToDeg(bearing),
+    });
+    const far = target.distanceTo(view.target) + Math.abs(distance - 12) / 4;
+    travel(view, Math.min(1.6 + far * 0.03, 4));
+  },
+  onChange(place) {
+    const url = new URL(location.href);
+    if (place) url.searchParams.set('place', `${place.lat},${place.lon}`);
+    else url.searchParams.delete('place');
+    history.replaceState(null, '', url);
+    build('view'); // for its label
+  },
+});
+const showPlace = (place) => places.open(place).catch(console.error);
+
+// The town a click or tap means: the biggest within about 20 pixels, so a city
+// wins over its suburbs from afar, or the nearest.
+async function clickPlace(x, y) {
+  if (!grid || changing || morph || touring) return;
+  const hit = pick(x, y);
+  const onLand = hit && columnAt(hit.x, hit.z)?.height > 0;
+  await loadCities();
+  const spot =
+    onLand &&
+    toLatLon((hit.x + WORLD / 2) / CELL, (hit.z + (ny * CELL) / 2) / CELL);
+  const pixel =
+    (2 *
+      hit?.distanceTo(camera.position) *
+      Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) /
+    innerHeight;
+  const city =
+    spot &&
+    (nearestCity(...spot, 20 * pixel * KM_PER_UNIT, true) ??
+      nearestCity(...spot));
+  const place = city && (await places.find(city[2], city[3]));
+  if (place) showPlace(place);
+  else places.close();
+}
+// A double click zooms instead, so a click waits to see if it's one.
+let clicked = 0;
+let pressed = null;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  pressed = e.isPrimary && !e.button && {x: e.clientX, y: e.clientY};
+});
+renderer.domElement.addEventListener('click', (e) => {
+  clearTimeout(clicked);
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.detail > 1 || !pressed) return;
+  if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 5) return;
+  const {clientX, clientY} = e;
+  clicked = setTimeout(
+    () => clickPlace(clientX, clientY).catch(console.error),
+    250,
+  );
+});
+
 // --- map buttons -----------------------------------------------------------
 
 // The maps as a row of tabs, top right; number keys switch too. At the
@@ -2174,14 +2269,23 @@ const help = document.createElement('div');
 help.className = 'help';
 const hint = document.createElement('span');
 hint.textContent =
-  'Drag to move · scroll or pinch to zoom · hold ctrl and drag to turn and tilt';
+  'Drag to move · scroll or pinch to zoom · ctrl-drag to turn and tilt · click a city for its numbers';
 const resetButton = document.createElement('button');
-resetButton.textContent = 'Reset view';
-resetButton.onclick = () => (resetView(1.2), resetButton.blur());
+resetButton.innerHTML = 'Reset<span> view</span>'; // just Reset on a phone
+resetButton.onclick = () => (
+  places.close(),
+  resetView(1.2),
+  resetButton.blur()
+);
 const tourButton = document.createElement('button');
 tourButton.textContent = '▶ Tour';
 tourButton.onclick = () => (startTour(), tourButton.blur());
-help.append(tourButton, hint, resetButton);
+const searchButton = document.createElement('button');
+searchButton.className = 'find';
+searchButton.textContent = 'Find a city';
+searchButton.title = 'Key /';
+searchButton.onclick = () => places.startSearch();
+help.append(tourButton, searchButton, hint, resetButton);
 
 // As on Google Maps, at the right: a compass whose needle keeps to north (click
 // to face it), a switch between straight down and tilted, and zoom.
@@ -2202,12 +2306,18 @@ const lookFrom = (change) => {
   moveTo(viewFrom({...poseOf(viewHere()), ...change}), STILL ? 0 : 0.6);
 };
 const isFlat = () => controls.getPolarAngle() < 0.1;
+// Only on a phone, where there's no room for the button at the bottom.
+compassButton(
+  '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 5 5"/></svg>',
+  'Find a city',
+  () => places.startSearch(),
+).className = 'find';
 compassButton(
   '<svg viewBox="0 0 20 20" width="20" height="20"><path d="M10 1 13 10H7z" fill="#e2513f"/><path d="M10 19 7 10h6z" fill="currentColor" opacity=".55"/></svg>',
   'Face north',
   () => lookFrom({bearing: 0}),
 );
-const needle = compass.querySelector('svg');
+const needle = compass.querySelector('button:not(.find) svg');
 const tiltButton = compassButton('', 'Tilt the map or look straight down', () =>
   lookFrom({tilt: isFlat() ? 0.95 : 0.02}),
 );
@@ -2336,6 +2446,7 @@ card.append(cardText, cardRow);
 document.body.append(card);
 
 function startTour() {
+  places.close();
   const {map, period} = params;
   touring = {stops: TOURS[map], i: -1, stop: {}, map, period};
   document.body.classList.add('touring');
@@ -2399,6 +2510,7 @@ function showActive() {
   for (const [period, b] of monthButtons)
     b.classList.toggle('active', period === params.period);
   months.hidden = !current().monthly;
+  places.mark(params.map);
 }
 
 function switchMap(key) {
@@ -2424,10 +2536,17 @@ function chooseMap(key, period = params.period) {
 }
 
 addEventListener('keydown', (e) => {
-  if (e.target.closest?.('.lil-gui') || e.metaKey || e.ctrlKey) return;
+  if (e.target.closest?.('.lil-gui, input') || e.metaKey || e.ctrlKey) return;
   const keys = Object.keys(MAPS);
   if (e.key >= '1' && e.key <= String(keys.length)) switchMap(keys[e.key - 1]);
-  if (e.key === 'Escape') resetView(1.2);
+  if (e.key === 'Escape') {
+    if (places.place) places.close();
+    else resetView(1.2);
+  }
+  if (e.key === '/') {
+    e.preventDefault(); // or it's typed into the box
+    places.startSearch();
+  }
   if (current().monthly) {
     if (e.key === ' ') {
       e.preventDefault();
@@ -2567,6 +2686,12 @@ if (linked) {
   moveTo(linked);
   setMoved(true);
 }
+const linkedPlace = (query.get('place') ?? '').split(',').map(Number);
+if (linkedPlace.length === 2)
+  places
+    .find(...linkedPlace)
+    .then((place) => place && showPlace(place))
+    .catch(console.error);
 // The glide circles a point over Europe once every 4 seconds (the clip's
 // length, so it loops), from a third of the home view's distance. Each frame
 // is a few samples at the clip's own resolution, which the denoiser and its

@@ -787,6 +787,7 @@ uniform bool uDenoised;
 uniform sampler2D uRaw;
 uniform float uRawCount; // samples summed in uRaw
 uniform sampler2D uNoise;
+uniform sampler2D uWorth; // in a, how many samples uNoise's variance counts
 uniform sampler2D uGuideOut; // in a, 1 for the sea
 uniform sampler2D uBloom; // the glow around bright light (see bloom), added
 uniform float uBloomStrength;
@@ -820,12 +821,18 @@ vec4 accum(sampler2D tex, vec2 frag) {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// The variance of the samples' own mean. uNoise's is that of their blend with
+// the last image, which is far surer than a sample or two alone.
+float rawVariance(vec2 frag) {
+  return accum(uNoise, frag).a * accum(uWorth, frag).a / uRawCount;
+}
+
 void main() {
   vec3 a = accum(uAccum, gl_FragCoord.xy).rgb / uCount;
   if (uDenoised) {
     vec3 raw = accum(uRaw, gl_FragCoord.xy).rgb / uRawCount;
     float lum = dot(raw, vec3(0.2126, 0.7152, 0.0722));
-    float variance = accum(uNoise, gl_FragCoord.xy).a;
+    float variance = rawVariance(gl_FragCoord.xy);
     // A pixel that hasn't met a rare light yet looks both dark and sure of
     // itself, so it's no surer than its neighbors, leaving out the noisiest
     // (as in anotherRaytracer's shaders/denoise.js).
@@ -834,7 +841,7 @@ void main() {
     for (int k = 0; k < 9; k++) {
       if (k == 4) continue;
       vec2 at = gl_FragCoord.xy + vec2(k % 3 - 1, k / 3 - 1) / uScale;
-      float v = accum(uNoise, clamp(at, vec2(0.5), uScreen - 0.5)).a;
+      float v = rawVariance(clamp(at, vec2(0.5), uScreen - 0.5));
       most = max(most, v);
       total += v;
     }
@@ -901,13 +908,19 @@ vec3 unpackColor(float v) {
 `;
 
 // The last image (lastT, and lastGuide's distance and face) moved into this
-// view: rgb, and in a how many samples it's worth.
+// view: rgb, and in a how many samples it's worth. Where columns are smaller
+// than a pixel, or growing, the same surface often isn't there to be found:
+// then it's whatever was at about that distance, worth less, and negative so
+// that temporal keeps it within what this view has around the pixel. (Not when
+// columns glow: thin bright ones are sharp from the first sample, and would
+// smear.)
 const priorShader = /* glsl */ `${denoiseCommon}
 uniform sampler2D uAux;
 uniform sampler2D uLastT;
 uniform sampler2D uLastGuide;
 uniform mat4 uPrevViewProj;
 uniform vec3 uPrevCamPos;
+uniform bool uLoose; // take what was near
 out vec4 outPrior;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
@@ -924,18 +937,28 @@ void main() {
   float expected = distance(P, uPrevCamPos);
   vec4 sum = vec4(0.0);
   float total = 0.0;
+  vec4 near = vec4(0.0);
+  float nearTotal = 0.0;
   for (int k = 0; k < 4; k++) {
     ivec2 o = ivec2(k & 1, k >> 1);
     ivec2 q = i0 + o;
     if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
     vec4 g = texelFetch(uLastGuide, q, 0);
-    if (abs(g.z - aux.y) > 0.5 || abs(g.x + g.y - expected) > 0.02 * expected) continue;
+    float off = abs(g.x + g.y - expected) / expected;
+    if (off > 0.15) continue;
     float w = (o.x == 1 ? fr.x : 1.0 - fr.x) * (o.y == 1 ? fr.y : 1.0 - fr.y);
     vec4 t = texelFetch(uLastT, q, 0);
+    near += w * vec4(t.rgb, min(t.a, 5.0));
+    nearTotal += w;
+    if (abs(g.z - aux.y) > 0.5 || off > 0.02) continue;
     sum += w * vec4(t.rgb, min(t.a, 8.0));
     total += w;
   }
   if (total > 1e-3) outPrior = sum / total;
+  else if (uLoose && nearTotal > 1e-3) {
+    outPrior = near / nearTotal;
+    outPrior.a *= -1.0;
+  }
 }
 `;
 
@@ -959,28 +982,63 @@ void main() {
   float n = uCount;
   vec3 m = c.rgb / n;
   vec4 prior = uHavePrior ? texelFetch(uPrior, p, 0) : vec4(0.0);
+  ivec2 size = textureSize(uColor, 0);
+  if (prior.a < 0.0) {
+    vec3 low = m, high = m;
+    for (int k = 0; k < 9; k++) {
+      ivec2 q = clamp(p + ivec2(k % 3, k / 3) - 1, ivec2(0), size - 1);
+      vec3 s = texelFetch(uColor, q, 0).rgb / n;
+      low = min(low, s);
+      high = max(high, s);
+    }
+    prior = vec4(clamp(prior.rgb, low, high), -prior.a);
+  }
   float w = prior.a * clamp(1.0 - n / 16.0, 0.0, 1.0);
-  vec3 mean = (m * n + prior.rgb * w) / (n + w);
   // The spread of single samples: from this pixel's own samples once there
-  // are a few, before that from its neighbors on the same face.
+  // are a few, before that from its neighbors on the same face, or all of
+  // them if hardly any are.
   float spread;
   if (n >= 4.0) {
     spread = max(0.0, c.a / n - lum(m) * lum(m));
   } else {
     float s1 = 0.0, s2 = 0.0, k = 0.0;
-    ivec2 size = textureSize(uColor, 0);
+    float a1 = 0.0, a2 = 0.0;
+    vec3 own = unpackColor(aux.w);
+    float peak = 0.0, priorPeak = 0.0, alike = 0.0;
     for (int dy = -1; dy <= 1; dy++) {
       for (int dx = -1; dx <= 1; dx++) {
         ivec2 q = clamp(p + ivec2(dx, dy), ivec2(0), size - 1);
-        if (abs(texelFetch(uAux, q, 0).y - aux.y) > 0.5) continue;
         float l = lum(texelFetch(uColor, q, 0).rgb / n);
+        a1 += l;
+        a2 += l * l;
+        vec4 other = texelFetch(uAux, q, 0);
+        if (abs(other.y - aux.y) > 0.5) continue;
+        vec3 off = unpackColor(other.w) - own;
+        if (q != p && dot(off, off) < 0.005) {
+          peak = max(peak, l);
+          if (uHavePrior) priorPeak = max(priorPeak, lum(texelFetch(uPrior, q, 0).rgb));
+          alike += 1.0;
+        }
         s1 += l;
         s2 += l * l;
         k += 1.0;
       }
     }
+    // A spark: brighter than all of the same surface around it, by the luck of
+    // one sample. Left in, it would last as long as the image is reused, and
+    // one from a full-size image would fill a preview's bigger pixel.
+    float bright = lum(m);
+    if (alike > 4.0 && bright > peak) m *= peak / bright;
+    float before = lum(prior.rgb);
+    if (alike > 4.0 && before > priorPeak) prior.rgb *= priorPeak / before;
+    if (k < 3.0) {
+      s1 = a1;
+      s2 = a2;
+      k = 9.0;
+    }
     spread = max(0.0, s2 / k - (s1 / k) * (s1 / k)) * n;
   }
+  vec3 mean = (m * n + prior.rgb * w) / (n + w);
   outT = vec4(mean, n + w);
   outFilter = vec4(mean, spread / (n + w));
   float hi = unpackHalf2x16(packHalf2x16(vec2(aux.x, 0.0))).x;
@@ -993,6 +1051,11 @@ uniform sampler2D uIn; // rgb, and the variance of its brightness
 uniform sampler2D uAux;
 uniform int uStep;
 uniform float uPixelAngle; // radians per pixel
+// With a sample or so per pixel, one with hardly any neighbors on its own
+// surface (a column thinner than a pixel) takes the plain average around it,
+// as it would look with more samples, rather than standing out as a speck.
+// Not when columns glow, as with uLoose.
+uniform bool uLone;
 out vec4 outColor;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
@@ -1014,19 +1077,21 @@ void main() {
   vec3 sum = vec3(0.0);
   float sumVar = 0.0;
   float total = 0.0;
+  vec4 around = vec4(0.0);
   for (int dy = -1; dy <= 1; dy++) {
     for (int dx = -1; dx <= 1; dx++) {
       ivec2 q = p + ivec2(dx, dy) * uStep;
       if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
       vec4 aq = texelFetch(uAux, q, 0);
+      float h = (dx == 0 ? 0.5 : 0.25) * (dy == 0 ? 0.5 : 0.25);
+      vec4 cq = texelFetch(uIn, q, 0);
+      if (uLone) around += h * vec4(cq.rgb, 1.0);
       if (aq.x <= 0.0 || abs(aq.y - ap.y) > 0.5) continue;
       vec3 Pq = uCamPos + rayThrough(vec2(q) + 0.5) * aq.x;
       float wP = exp(-abs(dot(np, Pq - Pp)) / reach);
       vec3 dA = Ap - unpackColor(aq.w);
       float wA = exp(-dot(dA, dA) / 0.005);
-      vec4 cq = texelFetch(uIn, q, 0);
       float wL = exp(-abs(lp - lum(cq.rgb)) / sigmaL);
-      float h = (dx == 0 ? 0.5 : 0.25) * (dy == 0 ? 0.5 : 0.25);
       float w = h * wP * wA * wL;
       sum += w * cq.rgb;
       sumVar += w * w * cq.a;
@@ -1034,6 +1099,7 @@ void main() {
     }
   }
   outColor = vec4(sum / total, sumVar / (total * total));
+  if (uLone) outColor.rgb = mix(outColor.rgb, around.rgb / around.a, 1.0 - smoothstep(0.3, 0.55, total));
 }
 `;
 
@@ -1211,6 +1277,7 @@ export function createPathTracer(renderer) {
       uExposure: {value: 1},
       uScale: {value: new THREE.Vector2(1, 1)},
       uCount: {value: 1},
+      uWorth: {value: null},
       uDenoised: {value: false},
       uRaw: {value: null},
       uRawCount: {value: 1},
@@ -1238,6 +1305,7 @@ export function createPathTracer(renderer) {
       uniforms: {...denoiseUniforms(), ...uniforms},
     });
   const priorPass = pass(priorShader, {
+    uLoose: {value: false},
     uAux: {value: null},
     uLastT: {value: null},
     uLastGuide: {value: null},
@@ -1252,6 +1320,7 @@ export function createPathTracer(renderer) {
     uCount: {value: 1},
   });
   const atrousPass = pass(atrousShader, {
+    uLone: {value: false},
     uIn: {value: null},
     uAux: {value: null},
     uStep: {value: 1},
@@ -1371,6 +1440,7 @@ export function createPathTracer(renderer) {
         pu.uLastGuide.value = dn.temporal.textures[2];
         pu.uPrevViewProj.value.copy(history.cam.viewProj);
         pu.uPrevCamPos.value.copy(history.cam.pos);
+        pu.uLoose.value = u.uGlow.value === 0;
         run(priorPass, dn.prior, p);
       }
     }
@@ -1394,6 +1464,8 @@ export function createPathTracer(renderer) {
     for (let i = 0; i < 5; i++) {
       au.uIn.value = input;
       au.uStep.value = 1 << i;
+      au.uLone.value =
+        i === 0 && u.uGlow.value === 0 && (p === small || p.samples < 4);
       run(atrousPass, into, p);
       input = into.texture;
       [into, spare] = [spare, into];
@@ -1808,8 +1880,11 @@ export function createPathTracer(renderer) {
         du.uRaw.value = p.read.texture;
         du.uRawCount.value = p.samples;
         du.uNoise.value = dn.temporal.textures[1];
+        du.uWorth.value = dn.temporal.textures[0];
         du.uGuideOut.value = dn.temporal.textures[2];
-        du.uNoiseRange.value.fromArray(tracer.noiseRange);
+        // A preview's one sample is never the better picture.
+        if (p === small && p.samples < 3) du.uNoiseRange.value.set(-2, -1);
+        else du.uNoiseRange.value.fromArray(tracer.noiseRange);
       }
       du.uBloomStrength.value = tracer.bloom;
       if (tracer.bloom > 0 && p.samples > 0) {

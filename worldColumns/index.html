@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>World Columns</title>
-<meta name="description" content="The world as a path-traced field of columns: night lights glowing under the moon, open-window weather, elevation, population, travel time, rain and household size.">
+<meta name="description" content="The world as a path-traced field of columns: night lights glowing under the moon, open-window weather, elevation, population, travel time, rain, household size and earthquakes.">
 <meta property="og:title" content="World Columns">
-<meta property="og:description" content="The world as a path-traced field of columns: night lights glowing under the moon, open-window weather, elevation, population, travel time, rain and household size.">
+<meta property="og:description" content="The world as a path-traced field of columns: night lights glowing under the moon, open-window weather, elevation, population, travel time, rain, household size and earthquakes.">
 <meta property="og:image" content="https://andrewmaxwell.github.io/junk/worldColumns/image.png">
 <meta property="og:url" content="https://andrewmaxwell.github.io/junk/worldColumns/">
 <meta name="twitter:card" content="summary_large_image">
@@ -34,7 +34,7 @@
   .maps button:hover, .months button:hover { opacity: 0.9; }
   .maps button.active, .months button.active { opacity: 1; border-bottom-color: var(--ink); }
   .help { left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 12px; white-space: nowrap; }
-  .help span { opacity: 0.7; }
+  .help > span { opacity: 0.7; }
   .help button { padding: 4px 14px; border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--halo) 75%, transparent); }
   .help button:hover { border-color: var(--ink); }
   .help [hidden] { display: none; }
@@ -57,8 +57,30 @@
   .tour button:last-child { border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent); padding: 6px 16px; }
   .tour button:hover { opacity: 1; background: color-mix(in srgb, var(--ink) 10%, transparent); }
   .tour button:disabled { opacity: 0.25; cursor: default; background: none; }
+  .place { position: fixed; left: calc(20px + env(safe-area-inset-left)); top: calc(20px + env(safe-area-inset-top)); box-sizing: border-box; width: 330px; padding: 14px 16px 10px; border-radius: 12px; font: 300 13px/1.35 Jost, sans-serif; color: var(--ink); background: color-mix(in srgb, var(--halo) 88%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
+  .place[hidden], .search[hidden] { display: none; }
+  .place h2 { margin: 0; padding-right: 30px; font: 400 20px/1.2 Jost, sans-serif; }
+  .place p { margin: 0 0 8px; opacity: 0.7; }
+  .place .foot { margin: 8px 0 0; font-size: 11px; opacity: 0.6; }
+  .place .close { position: absolute; top: 6px; right: 6px; width: 36px; height: 36px; font: 300 22px/1 Jost, sans-serif; color: inherit; background: none; border: none; cursor: pointer; opacity: 0.6; }
+  .place .close:hover { opacity: 1; }
+  .place .rows button { display: grid; grid-template-columns: 92px 1fr 56px 30px; align-items: center; gap: 6px; width: calc(100% + 16px); margin: 0 -8px; padding: 5px 8px; font: inherit; color: inherit; text-align: left; background: none; border: none; border-radius: 7px; cursor: pointer; }
+  .place .rows button:hover, .place .rows .active { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .place em { font-style: normal; opacity: 0.7; }
+  .place b { font-weight: 400; white-space: nowrap; }
+  .place i { position: relative; height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 25%, transparent); }
+  .place u { position: absolute; top: -3px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--ink); }
+  .place span { font-size: 11px; text-align: right; opacity: 0.7; }
+  .search { position: fixed; left: 50%; top: calc(74px + env(safe-area-inset-top)); transform: translateX(-50%); box-sizing: border-box; width: min(400px, calc(100vw - 24px)); padding: 6px; border-radius: 12px; font: 300 16px/1.3 Jost, sans-serif; color: var(--ink); background: var(--halo); border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); }
+  .search input { box-sizing: border-box; width: 100%; padding: 9px 12px; font: 300 18px Jost, sans-serif; color: inherit; background: none; border: none; outline: none; -webkit-user-select: text; user-select: text; }
+  .search input::placeholder { color: inherit; opacity: 0.5; }
+  .search p { margin: 4px 12px 8px; font-size: 14px; opacity: 0.6; }
+  .search .results button { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; padding: 8px 12px; font: inherit; color: inherit; text-align: left; background: none; border: none; border-radius: 8px; cursor: pointer; }
+  .search .results button:hover, .search .results .active { background: color-mix(in srgb, var(--ink) 11%, transparent); }
+  .search small { font-size: 13px; opacity: 0.65; text-align: right; }
+  .compass .find { display: none; }
   .lil-gui.autoPlace { top: auto; bottom: env(safe-area-inset-bottom); right: calc(15px + env(safe-area-inset-right)); }
-  @media (max-width: 700px) { .help span { display: none; } }
+  @media (max-width: 800px) { .help > span { display: none; } }
   /* Phones, held either way: the tabs in one row that scrolls sideways, finger-sized, with the reset button and settings side by side at the bottom. */
   @media (max-width: 600px), (max-height: 500px) {
     .tabs { left: 0; right: 0; max-width: none; top: calc(6px + env(safe-area-inset-top)); }
@@ -74,6 +96,13 @@
     .compass { bottom: calc(64px + env(safe-area-inset-bottom)); right: calc(10px + env(safe-area-inset-right)); }
     .compass button { width: 42px; height: 42px; }
     .help { gap: 6px; }
+    .help .find { display: none; }
+    .compass .find { display: grid; }
+    .placed .help, .placed .lil-gui, .placed .compass { display: none; }
+    .place { left: calc(10px + env(safe-area-inset-left)); right: calc(10px + env(safe-area-inset-right)); top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); width: auto; padding: 10px 14px 8px; font-size: 14px; }
+    .place > p { margin-bottom: 4px; }
+    .place .rows button { grid-template-columns: 100px 1fr 70px 32px; }
+    .search { top: calc(60px + env(safe-area-inset-top)); }
     .help button { padding: 9px 12px; font-size: 14px; }
     .lil-gui.autoPlace { right: calc(10px + env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom)); --width: 210px; --widget-height: 30px; }
   }
@@ -81,7 +110,7 @@
   .readout b { font-weight: 400; font-size: 14px; }
   .readout small { font-size: 11px; opacity: 0.75; }
   .readout[hidden] { display: none; }
-  body.glide .tabs, body.glide .help, body.glide .readout, body.glide .lil-gui { display: none !important; }
+  body.glide .tabs, body.glide .place, body.glide .help, body.glide .readout, body.glide .lil-gui { display: none !important; }
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
