@@ -205,3 +205,46 @@ test('stellar associations partition each cloud’s light and track global star 
     [...clouds.values()].filter((c) => c.count > 1).length > clouds.size * 0.8,
   );
 });
+
+test('disks start with two trailing arms, and clusters shine where gas is dense', () => {
+  const {L, pos, vel, colors} = spiral(200000, 5);
+  // how strongly particles 1.5 to 2.5 units out bunch into two arms, which
+  // way those point, and which way they turn
+  const arms = (lo, hi) => {
+    let c = 0;
+    let s = 0;
+    let n = 0;
+    let turning = 0;
+    for (let i = L.bulge; i < L.bulge + L.disk; i++) {
+      if (colors[i] >>> 24 !== KIND.old) continue;
+      const [x, y] = [pos[i * 4], pos[i * 4 + 1]];
+      const R = Math.hypot(x, y);
+      if (R < lo || R > hi) continue;
+      const phi = Math.atan2(y, x);
+      c += Math.cos(2 * phi);
+      s += Math.sin(2 * phi);
+      turning += x * vel[i * 4 + 1] - y * vel[i * 4];
+      n++;
+    }
+    return {
+      strength: (2 * Math.hypot(c, s)) / n,
+      angle: Math.atan2(s, c) / 2,
+      turning: Math.sign(turning),
+    };
+  };
+  const inner = arms(1.9, 2);
+  const outer = arms(2.1, 2.2);
+  assert.ok(inner.strength > 0.3, `arms of strength ${inner.strength}`);
+  // farther out, the arm has fallen behind the way the disk turns
+  let behind = outer.angle - inner.angle;
+  behind -= Math.PI * Math.round(behind / Math.PI);
+  assert.ok(behind * inner.turning < 0, `arm turns ${behind} rad`);
+
+  const radii = {[KIND.cloud]: [], [KIND.spent]: []};
+  for (let i = L.total - L.clouds; i < L.total; i++) {
+    radii[colors[i] >>> 24].push(Math.hypot(pos[i * 4], pos[i * 4 + 1]));
+  }
+  const share = (l) => l.filter((R) => R > 5).length / l.length;
+  const [gas, lit] = [share(radii[KIND.cloud]), share(radii[KIND.spent])];
+  assert.ok(gas > 0.05 && lit < 0.01, `${gas} of gas, ${lit} of clusters`);
+});

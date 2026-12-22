@@ -364,6 +364,36 @@ export const BIRTH = {
   done: 0.15,
 };
 
+/*
+Stars form in cold molecular gas, and hydrogen only turns molecular where
+enough of it is piled up to shield itself: in nearby spirals, atomic gas tops
+out at about 9 suns per square parsec, and denser gas is molecular (Bigiel et
+al. 2008). Here half is molecular at that column (in this simulation's units),
+and the ratio goes about as the pressure in the gas's midplane (Blitz &
+Rosolowsky 2006), so as the column squared. Without this, clusters lit up
+alone far outside the disks.
+*/
+export const MOLECULAR_COLUMN = (9 * 3000 ** 2) / 2e11;
+const molecular = (column) => {
+  const x = (column / MOLECULAR_COLUMN) ** 2;
+  return x / (1 + x);
+};
+
+// gas reaches a little farther out than a disk's stars: its scale length,
+// in the stars'
+const GAS_LENGTH = 1.2;
+
+/*
+The spiral arms a disk starts with: two, trailing, at this pitch (radians).
+With a strength of 0.45, stars and gas are 1.8 times as dense as average along
+the arms and 0.7 times between them, as in strong real ones. Real disks have
+always been stirred by something; a perfectly even one takes longer than the
+galaxies take to meet to grow any arms, so encounters opened on two smooth
+ovals. This only moves stars and gas along their orbits at the start. Gravity
+does the rest: the arms grow, wind up and fade within about 400 Myr.
+*/
+const ARMS = {strength: 0.45, pitch: 0.35};
+
 // the share of a disk's mass that is gas
 export const GAS = 0.2;
 
@@ -547,8 +577,23 @@ export const makeParticles = (g, stars, start = 0) => {
     );
     return {vphi, sR, sP: sR * Math.sqrt(ratio), sz};
   };
-  const diskStar = (x, y, z, cold) => {
-    const R = Math.hypot(x, y);
+  // Bunches an even disk into arms: where something at this radius and angle
+  // moves to around the disk, and how dense that makes it there. No arms at
+  // the very middle, and turned differently in every galaxy.
+  const armPhase = random() * 2 * Math.PI;
+  const intoArms = (R, phi) => {
+    const wave = 2 * (phi + Math.log(R / s) / Math.tan(ARMS.pitch)) + armPhase;
+    const strength = ARMS.strength * Math.min(1, R / (0.8 * s));
+    return {
+      turned: phi + 0.5 * strength * Math.sin(wave),
+      density: 1 / (1 + strength * Math.cos(wave)),
+    };
+  };
+  const diskStar = (x0, y0, z, cold) => {
+    const R = Math.hypot(x0, y0);
+    const {turned} = intoArms(R, Math.atan2(y0, x0));
+    const x = R * Math.cos(turned);
+    const y = R * Math.sin(turned);
     const {vphi, sR, sP = sR / Math.SQRT2, sz} = diskOrbit(R, z, cold);
     const uR = sR * gauss();
     const up = vphi + sP * gauss();
@@ -566,9 +611,24 @@ export const makeParticles = (g, stars, start = 0) => {
   };
   const omega = (R) => circularSpeed(g, R) / R;
 
-  const clouds = Array.from({length: L.clouds}, () => {
-    const R = -1.2 * s * Math.log((1 - random()) * (1 - random()));
-    const phi = random() * 2 * Math.PI;
+  // how readily gas forms stars at each place, as sim.js has it: per
+  // free-fall time (so as the root of the density), where it's molecular
+  const gasLength = GAS_LENGTH * s;
+  const starForming = ({R, phi}) => {
+    const column =
+      ((GAS * g.diskM) / (2 * Math.PI * gasLength ** 2)) *
+      Math.exp(-R / gasLength) *
+      intoArms(R, phi).density;
+    return Math.sqrt(column) * molecular(column);
+  };
+  const spots = Array.from({length: L.clouds}, () => ({
+    R: -gasLength * Math.log((1 - random()) * (1 - random())),
+    phi: random() * 2 * Math.PI,
+  }));
+  const meanForming =
+    spots.reduce((sum, spot) => sum + starForming(spot), 0) / L.clouds;
+  const clouds = spots.map((spot) => {
+    const {R, phi} = spot;
     const z = 0.03 * s * Math.atanh(2 * random() - 1 || 0);
     return {
       R,
@@ -576,7 +636,10 @@ export const makeParticles = (g, stars, start = 0) => {
       y: R * Math.sin(phi),
       z,
       // when it formed its cluster, if before the start
-      birth: random() < BIRTH.done ? BIRTH.first * random() : null,
+      birth:
+        random() < (BIRTH.done * starForming(spot)) / meanForming
+          ? BIRTH.first * random()
+          : null,
       metal: metalByte(0.16 - (0.14 * R) / s),
       glow: 0,
     };

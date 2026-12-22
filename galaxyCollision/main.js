@@ -128,7 +128,7 @@ const params = {
   brightness: 1,
   synthesis: true,
   photographic: true,
-  saturation: 1.05,
+  saturation: 1.6,
   // slow down close passes, speed through the long quiet stretches
   pacing: true,
   bloom: 0.4,
@@ -657,8 +657,9 @@ const loop = () => {
     synthesis: params.synthesis,
     photographic: params.photographic && !params.thermal,
     saturation: params.thermal ? 1 : params.saturation,
-    // the tone curve turns from linear to logarithmic at this fraction of white
-    soft: params.photographic && !params.thermal ? 0.006 : 0.01,
+    // the tone curve turns from linear to logarithmic at this fraction of
+    // white: lower lifts faint light. At 0.006 tails were as bright as disks.
+    soft: params.photographic && !params.thermal ? 0.05 : 0.01,
     refDist: 40,
     time,
     bloom: params.bloom,

@@ -34,7 +34,7 @@ Young stars waiting to be born don't move. At the end of each step those
 whose cloud has turned into stars take their place around it.
 */
 import {makeDiagnostics} from './diagnostics.js';
-import {KIND, MYR_PER_TIME} from './galaxies.js';
+import {KIND, MOLECULAR_COLUMN, MYR_PER_TIME} from './galaxies.js';
 
 // cells along each side, and half the box's width: cells 0.5 units (1.5 kpc)
 export const GRID = 128;
@@ -45,13 +45,13 @@ const FIXED = 2 ** 28;
 const PI = '3.14159265358979';
 // gas momentum is added up in fixed point too, scaled to the clouds' mass
 const GAS_FIXED = 2 ** 12;
-// the share of gas turned into stars each free-fall time of the gas around it,
-// on the 128³ grid. Finer cells resolve denser gas in a thin disk, so it
+// the share of molecular gas turned into stars each free-fall time of the gas
+// around it, on the 128³ grid. Finer cells resolve denser gas in a thin disk, so it
 // scales with the square root of the cell size: on the 256³ grid, at 0.08 a
-// quiet disk kept 53% of its gas after 1 Gyr instead of 62%. 0.06 since disks
-// weigh a fifth of their galaxy: their denser gas at 0.08 kept 53% on both
-// grids, now 61%, about two billion years to use it up.
-export const GAS = {efficiency: 0.06};
+// quiet disk kept 53% of its gas after 1 Gyr instead of 62%. A quiet disk
+// now keeps about 65%, a bit over two billion years to use it
+// up. (It was 0.06 when thin gas formed stars too.)
+export const GAS = {efficiency: 0.105};
 
 // every shader, for a grid of GRID cells along each side, with Fourier
 // transforms done LINES lines to a workgroup
@@ -277,7 +277,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       w = min(MAX_U,FLOOR_U + excess * exp(-P.dt*cooling));
       v += (mean - v)*(1.0-retained) + dv;
       let cold = 1.0 / (1.0 + (w-FLOOR_U)/0.004);
-      let rate = cold * ${EFFICIENCY.toFixed(4)} * sqrt(32.0 * density / (3.0 * ${PI}));
+      // Only molecular gas forms stars, which takes a thick enough column of
+      // it (see MOLECULAR_COLUMN). Sharing a thin sheet's mass over the cells
+      // and back spreads it by 1.5 cells, on any grid.
+      let column = 1.5 * g.w / (CELL * CELL * ${MOLECULAR_COLUMN.toExponential(4)});
+      let molecular = column * column / (1.0 + column * column);
+      let rate = cold * molecular * ${EFFICIENCY.toFixed(4)} * sqrt(32.0 * density / (3.0 * ${PI}));
       // a random number from where it is, which changes every step
       let p = bitcast<vec3u>(pos[i].xyz);
       let r = f32(hash(p.x ^ hash(p.y ^ hash(p.z ^ i))) >> 8u) / 16777216.0;
