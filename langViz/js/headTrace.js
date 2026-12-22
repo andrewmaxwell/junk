@@ -102,7 +102,7 @@ export function makeHeadTrace({
       return `<div class="htHead ${muted ? 'muted' : ''}"><div><strong>Head ${h}</strong><span>${muted ? 'Muted, so this is ignored' : escape(describeReading(weights, snap.windowTokens))}</span></div><p>${text.join('')}</p></div>`;
     });
     const size = raw.length <= 14 ? 28 : raw.length <= 36 ? 19 : 15;
-    root.innerHTML = `<div class="closeTop"><button data-back>← Block ${block}</button><strong>Attention</strong>
+    root.innerHTML = `<div class="closeTop"><button data-back>← Back</button><strong>Block ${block} attention</strong>
       <span>${config.n_heads} heads read the same text in their own way</span><button data-math>Show the numbers</button></div>
     <p>“${query}” needs context, so each head looks back and picks out words. The brighter a word, the more of it gets mixed into “${query}”.</p>
     <div class="htHeads" style="--size:${size}px">${rows.join('')}</div>`;
@@ -118,7 +118,7 @@ export function makeHeadTrace({
     const vector = (r, key) =>
       `<button data-kind="${key}" aria-label="${key} at position ${r.i}, dimension ${d}">${fmt(r[key][d])}<span>${Array.from(r[key], (x, j) => `<i style="background:${x < 0 ? '#ff9988' : '#75e9db'};opacity:${j === d ? 1 : Math.min(0.85, 0.12 + Math.abs(x) * 0.28)}" class="${j === d ? 'chosen' : ''}"></i>`).join('')}</span></button>`;
     const muted = off.has('a' + block) || off.has('a' + block + 'h' + head);
-    root.innerHTML = `<div class="htTop"><button data-back>← Block ${block}</button><strong>Attention</strong>
+    root.innerHTML = `<div class="htTop"><button data-back>← Back</button><strong>Block ${block} attention</strong>
     ${Array.from({length: config.n_heads}, (_, h) => `<button data-h="${h}" aria-pressed="${head === h}">H${h}</button>`).join('')}
     <label>Dimension <select aria-label="Head dimension">${Array.from(query, (_, i) => `<option ${i === d ? 'selected' : ''}>${i}</option>`).join('')}</select></label>
     <button data-play>▶ Replay head</button><button data-math>Show the words</button></div>
@@ -287,6 +287,10 @@ export function makeHeadTrace({
     }
   });
   return {
+    showWords() {
+      math = false;
+      dirty = true;
+    },
     load(s, disabled) {
       snap = s;
       off = disabled;

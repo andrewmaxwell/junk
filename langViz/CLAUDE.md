@@ -10,4 +10,7 @@
 - `present(snap, finished)` with `finished` lands at the end of the step, paused. Next token does that when the user paused.
 - The tour (`js/tour.js`) runs steps through `runForTour`, which takes the top word instead of sampling. Any URL query keeps it from opening, which `tools/shot.mjs` relies on; `recordPreviews.js` clicks Skip.
 - Clicks on the canvas only seek or zoom. They never knock anything out.
-- Keep it from becoming a firehose: each piece of information appears once. The logit lens lives only in the rail and attribution only in the rail panel plus branch tint (in-world duplicates were removed on purpose). Explanation goes where the question comes up (the knockout panel's sentence shows only after a click; the attribution footer invites knockouts), not in new always-on text.
+- Keep it from becoming a firehose: each piece of information appears once. The logit lens lives only in the river and attribution only in “Why this word?” plus branch tint (duplicates were removed on purpose). Explanation goes where the question comes up, not in new always-on text.
+- Two overviews share the river, lane levels and colors: `overview.js` (world coordinates, zooms) and `stacked.js` (portrait up to 820px wide, screen pixels, no zoom, close-ups are sheets). The renderer sets `body.stacked` and the `--areaTop`/`--areaBottom` insets the sheets use. Check both after changing what the overview shows.
+- `fitRect` leaves room for whichever `#journey > aside` is open. Call `renderer.refit(true)` after opening or closing one.
+- `tools/shot.mjs` has to be run from the repo root.

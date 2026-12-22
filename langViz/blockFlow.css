@@ -573,3 +573,50 @@
 .probes .ahead > :is(b, i, svg) {
   visibility: hidden;
 }
+
+/* ---- narrow screens: close-ups are sheets over the network ---- */
+.stacked .closeUp {
+  inset: calc(var(--areaTop) + 4px) 8px calc(var(--areaBottom) + 6px);
+  width: auto;
+  height: auto;
+  padding: 12px 14px;
+  overflow: auto;
+  box-shadow: none;
+  font-size: 15px;
+}
+.stacked .closeUp [data-math],
+.stacked .closeTop span {
+  display: none;
+}
+.stacked .htHeads {
+  overflow: visible;
+}
+.stacked .htHead {
+  grid-template-columns: 1fr;
+  gap: 2px;
+}
+.stacked .htHead > div {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.stacked .nvLights {
+  --columns: 32 !important;
+  flex: none;
+  touch-action: none;
+}
+.stacked .nvRow {
+  grid-template-columns: 44px 1.2fr 1fr;
+  gap: 10px;
+  padding: 5px 0;
+}
+.stacked .nvHead {
+  font-size: 13px;
+}
+
+.stacked .nvLights i {
+  height: 11px;
+}
+.stacked #headTrace .htHead p {
+  font-size: min(var(--size), 21px);
+}

@@ -44,7 +44,9 @@ Focusing the prompt box lists a few texts worth trying (`EXAMPLES` in
   river to seek. Click a block to frame it, then click an operation for
   details. Drag to pan, scroll or pinch to zoom, and use **Fit** to return.
 - **Show math** opens the current calculation alongside the network.
-  **Attribution** opens the lens and knockout controls. Both pause playback.
+  **Why this word?** shows how far each part pushed the word's score, and
+  selecting a part turns it off. Both pause playback, and the network moves over
+  to make room.
 - Replay and scrubbing use a single cached forward pass. Sampling uses a
   repetition penalty and min-p cutoff, so the selected token need not lead.
 
@@ -68,32 +70,44 @@ weights into one row. Switching heads changes the view only. **Mute H0**,
 component replaced. Muting one head rarely changes much (table below).
 The comparison shows the final probability of the same token.
 
-Select **Attention ↗** and **Replay head** to slow down one operation.
-Scrub through projection, comparison, softmax and the weighted sum.
-Each row is a separate position. The last query compares with all keys
-across all 24 dimensions. Changing the selected dimension changes the
-displayed values and contributions while the weights stay fixed.
-Hover or tap a number to inspect the arithmetic. Zoom further to see connections.
+The right side lists the neurons firing hardest: what each usually fires on,
+and the next words it nudges toward. The three boxes below give the best guess
+before attention, after it and after the MLP, over strips of the 96 numbers on a
+common scale. Steps that have not run yet stay blank. Click a box to seek.
 
-The MLP chart shows each neuron's signed contribution to the dimension
-with the largest absolute update. The three strips below use a common scale
-for all 96 entries before attention, after attention and after the MLP.
-Click a strip to seek, or an operation name to zoom to individual connections.
+**Attention ↗** opens the same text as each head reads it: the brighter a word,
+the more of it is mixed in. **Show the numbers** gives the arithmetic. There,
+**Replay head** slows down one operation: scrub through projection, comparison,
+softmax and the weighted sum. The last query compares with all keys across all 24
+dimensions. Changing the selected dimension changes the displayed values and
+contributions while the weights stay fixed. Hover or tap a number to inspect it.
+
+**MLP ↗** shows all 384 neurons as lights, with the hardest-firing listed below.
+Pick any light to see that neuron. “Usually fires on” comes from
+`neuron_labels.json`. “Nudges the next word toward” is the neuron's output
+weights read through the unembedding, relative to the average of the 500 most
+common words (rare ones would crowd out what the model really says). It is the
+direct effect only, and a test checks that it sums to the MLP's attribution.
+
+Zoom in past either close-up to see the connections underneath.
+
+On a narrow portrait screen the network runs down the page instead
+(`js/stacked.js`). It doesn't zoom: tapping a part opens its close-up over it,
+and the block view and the numbers are left out.
 
 ## Ask it questions
 
 Two interactions turn it from a thing you watch into a thing you experiment on:
 
-- **Knock parts out.** Use a mute button in a block, or click a row of the
-  attribution panel, and that component stops responding to the text. It still computes, so you
+- **Knock parts out.** Use a mute button in a block, or select a row of
+  **Why this word?**, and that component stops responding to the text. It still computes, so you
   still see its activations, but what it writes to the residual stream is
   replaced by its **average output over real KJV text** (mean-ablation; a
   knocked-out head has its slice replaced by its average before `W_O`). The
   current step is recomputed at once on the same window with the same produced
   token, even while paused, and generation carries on with the broken model. The
-  block panel shows the change, and a panel at the top of the Attribution rail shows what the **intact model** would say
-  on that exact window next to what the knocked-out one gives the same token and
-  what it now says instead. Attribution says *what wrote toward the token*; this
+  block panel and **Why this word?** show what that did to the word's chance on
+  that exact window, and what the model would now say instead. Attribution says *what wrote toward the token*; this
   is the experiment that says whether the model needed it. Knockouts are kept in
   the URL (`?off=m0,a1h2`), as is a custom prompt (`?p=…`).
 
@@ -168,23 +182,12 @@ and each row is labeled by head, with the most-attended token spelled out.
 
 Three overlays make the "what is it actually doing" legible at a glance:
 
-- **Logit lens** — the model's running top-3 **guess for the next token**, read
-  off the residual stream at each depth by applying the final LayerNorm + tied
-  unembedding. You watch the guess go from a vague/common word at the raw
-  embedding (which mostly just echoes the current token) to the real answer by
-  the last block; a guess that already matches the **final** top-1 is drawn in
-  gold. It lives in the **lens rail** (screen space, down the right edge; docked
-  above the stage rail on phones): five cells, embedding → after each block, lit in turn by the wave. The
-    shallowest cell from which the top guess is the final answer and never
-    changes again is flagged `matches onward`. This is retrospective top-1
-    agreement, not evidence of causal commitment: later blocks can still change
-    the scores substantially. Intermediate lens probabilities are probes, not
-    calibrated confidence. It lives on the right because the per-stage camera
-    framings are height-limited, so horizontal room is what's actually spare —
-    and `fitRect` reserves its width so nothing is framed underneath it.
-    (A second copy used to sit in the network as chips above the spine at each
-    block boundary. It was removed to cut the firehose: the rail is always on
-    screen, so the chips only repeated it.)
+- **Logit lens** — the model's running **guess for the next token**, read
+  through the final layer norm and unembedding at every depth. This is what the
+  river draws. Intermediate lens probabilities are probes, not calibrated
+  confidence, and a guess that already matches the final one is retrospective
+  agreement: later blocks can still change the scores substantially. (It also
+  had a panel of its own, which only repeated the river and was removed.)
 - **Direct logit attribution** — the lens says *what* the model is guessing;
   this says *what made it guess that*. The residual stream is a plain sum of
   what each part wrote to it:
@@ -201,12 +204,11 @@ Three overlays make the "what is it actually doing" legible at a glance:
   two places:
   - each branch's **blob is tinted** by how much it moved the produced token, so
     from the overview you can see which blocks directly contributed to the sampled token’s logit glowing warm;
-  - a ranked **"logit contributions to X"** panel under the lens in the right
-    rail. Its footer is where knockouts are offered: attribution says what
-    pushed, not whether the model needed it, and a click on a row tests that.
-
-  (Per-branch bars with signed numbers used to sit under every branch too; they
-  repeated the panel and were removed along with the lens chips.)
+  - **Why this word?** (`js/why.js`) lists the parts in the order they run, and
+    fills in as playback reaches them. It is where knockouts are offered:
+    attribution says what pushed, not whether the model needed it, and selecting
+    a row tests that. The bars keep one scale per word, so they can be compared
+    before and after turning something off.
 
   Attribution is computed for the token the model *actually produced* — the
   sampled one, which under min-p sampling is often not the lens's top-1. That's
@@ -359,6 +361,11 @@ js/model.js       full forward pass: matmul, LayerNorm, GELU, causal MHA, tied h
 js/generate.js    autoregressive loop, sliding 64-token window, temperature/top-k
 js/renderer.js    the visualization: canvas net + DOM world-layer (labels, output, attn), pan/zoom
 js/overview.js    overview: branches, attention curves from the text, prediction river
+js/stacked.js     the overview for narrow screens, running top to bottom
+js/blockFlow.js   one block at middle distance: heads, neurons, best guess so far
+js/headTrace.js   attention close-up: the text as each head reads it, then the numbers
+js/neurons.js     MLP close-up: which neurons fire, on what, pushing toward what
+js/why.js         "Why this word?": attribution and turning parts off
 js/guide.js       optional calculation inspector
 js/tour.js        first-visit tour: the steps and their card
 js/main.js        generation loop + builds the text strip + window.__viz / __parityCheck
@@ -367,7 +374,7 @@ tools/*.test.mjs  node --test: sampling (mock model) + knockout/prediction invar
 parity.py         Python/numpy reference forward pass (see below)
 train.py          trains the model and exports the weights (npm run train)
 neuron_labels.py  offline pass: label each MLP neuron by its top activators
-neuron_labels.json  per-neuron triggers/contexts for the hover inspector (generated)
+neuron_labels.json  per-neuron triggers/contexts for the close-up and hover inspector (generated)
 ablation_means.json mean component outputs over the corpus, for knockouts (tools/means.mjs)
 tools/node-model.mjs loads the shipped model in Node for the tests and tools/means.mjs
 weights.bin       float16 params, model_config.json = hyperparams + vocab + manifest
@@ -494,7 +501,7 @@ allocation problem, not a grammar one.
 
 **Depth (`N_LAYERS=6`).** +18% params, +50% training time, 2% better
 perplexity, slightly *worse* generation. The renderer handles it correctly with
-no changes (six blocks, six lens cells, the stage rail and attribution panel
+no changes (six blocks, the stage rail and attribution panel
 both extend automatically) — so if you want six blocks for the *visual*, the
 cost is 2.46MB -> 2.91MB of `weights.bin` and nothing else. Just don't expect
 better text.

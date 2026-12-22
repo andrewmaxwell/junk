@@ -511,7 +511,7 @@ async function init() {
       message =
         `The model sees ${n} token${n === 1 ? '' : 's'}: words, or pieces of rare ones. ` +
         `Each becomes 96 numbers. We follow the last, “${query}”.` +
-        (gen.generatedCount === 1 ? ' Click a block to look inside.' : '');
+        (gen.generatedCount === 1 ? ' Open a block to look inside.' : '');
     } else if (i === end)
       message =
         (snapshot.candidates == null

@@ -1,6 +1,6 @@
 // The river and the architecture use the same camera and operation spacing.
 import {changes, ribbons, riverPath, riverLine} from './river.js';
-const colors = [
+export const colors = [
   '#75dcd4',
   '#ffc373',
   '#b69aff',
@@ -9,12 +9,30 @@ const colors = [
   '#86bcff',
   '#ffaaca',
 ];
-const pct = (p) =>
+export const pct = (p) =>
   p < 0.0001
     ? '<0.01%'
     : p > 0.9999
       ? '>99.99%'
       : (100 * p).toFixed(p > 0.99 || p < 0.01 ? 2 : 1) + '%';
+
+// How active each lane of each operation is, against the busiest in its branch.
+// A lane represents a head or a group of MLP units.
+export function laneLevels({activations, attention, lastPos}) {
+  const levels = (values, n) => {
+    const last = values.subarray((lastPos * values.length) / (lastPos + 1));
+    const size = last.length / n;
+    const rms = Array.from({length: n}, (_, i) =>
+      Math.hypot(...last.subarray(i * size, (i + 1) * size)),
+    );
+    const max = Math.max(...rms, 1e-8);
+    return rms.map((x) => x / max);
+  };
+  return activations.layers.flatMap((l, b) => [
+    levels(l.attnOut, attention[b].length),
+    levels(l.mlp_post, 12),
+  ]);
+}
 
 const LANE_X = 193; // where a lane levels off after leaving the line
 
@@ -66,24 +84,15 @@ export function makeLandscape(ctx, vocab, step, count, text) {
   }
   const top = 800,
     height = 340;
-  // A lane represents a head or a group of MLP units. Its brightness
-  // encodes RMS activity relative to the strongest group in that branch.
-  function lanes(values, n, inverted) {
-    const size = values.length / n;
-    const levels = Array.from({length: n}, (_, i) => {
-      let sum = 0;
-      for (let j = 0; j < size; j++) sum += values[i * size + j] ** 2;
-      return Math.sqrt(sum / size);
-    });
-    const max = Math.max(...levels, 1e-8);
-    return levels.map((value, i) => {
-      const y = (inverted ? 1 : -1) * (225 + (203 * i) / (n - 1));
+  function lanes(levels, inverted) {
+    return levels.map((level, i) => {
+      const y = (inverted ? 1 : -1) * (225 + (203 * i) / (levels.length - 1));
       const path = new Path2D();
       path.moveTo(0, 0);
       path.bezierCurveTo(85, 0, 72, y, LANE_X, y);
       path.lineTo(step - LANE_X, y);
       path.bezierCurveTo(step - 72, y, step - 85, 0, step, 0);
-      return {path, level: value / max, y};
+      return {path, level, y};
     });
   }
   function drawBranches(scale, t, off) {
@@ -219,18 +228,7 @@ export function makeLandscape(ctx, vocab, step, count, text) {
     peek = -1;
     snap = s;
     points = s.activations.checkpoints;
-    paths = s.activations.layers.flatMap((l, b) => [
-      lanes(
-        l.attnOut.subarray((s.lastPos * l.attnOut.length) / (s.lastPos + 1)),
-        s.attention[b].length,
-        false,
-      ),
-      lanes(
-        l.mlp_post.subarray((s.lastPos * l.mlp_post.length) / (s.lastPos + 1)),
-        12,
-        true,
-      ),
-    ]);
+    paths = laneLevels(s).map((levels, i) => lanes(levels, i % 2 === 1));
     select(null);
     inks = new Map();
     bands = ribbons(points, s.tokenId).map(({bands, id}, i) => {

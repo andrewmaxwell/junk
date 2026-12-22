@@ -546,7 +546,7 @@
     font-size: 12px;
   }
 }
-@media (max-width: 540px) {
+@media (max-width: 640px) {
   #journey #context {
     transform: none;
     margin-top: 4px;
@@ -614,7 +614,7 @@ body {
 #journey #scrub {
   margin-inline: 0;
 }
-@media (max-width: 540px) {
+@media (max-width: 640px) {
   #journey #camera {
     top: 26%;
   }
@@ -715,7 +715,7 @@ body {
   font: 12px system-ui;
   color: var(--muted);
 }
-@media (max-width: 540px) {
+@media (max-width: 640px) {
   .touring #camera {
     display: none !important;
   }
@@ -822,4 +822,60 @@ body {
 /* the word is not out yet, so neither is what turning things off did to it */
 .early :is(.whyOff p, .whyNote) {
   visibility: hidden;
+}
+
+/* ---- narrow screens ---- */
+.stacked #journey #camera,
+.stacked #journey #replay {
+  display: none;
+}
+.stacked #viz {
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.stacked #journey :is(#why, #guide) {
+  inset: calc(var(--areaTop) + 4px) 8px calc(var(--areaBottom) + 6px);
+  width: auto;
+  max-height: none;
+}
+.stacked #journey #io {
+  height: auto;
+}
+/* captions vary in length, and the network shouldn't resize with them */
+.stacked #caption {
+  min-height: 66px;
+}
+
+/* keep the outcome in sight while choosing what to turn off */
+.stacked .whyOff {
+  position: sticky;
+  bottom: -16px;
+  margin: 0 -16px -16px;
+  padding: 10px 16px;
+  background: #0e1624;
+}
+.stacked #journey .whyRow {
+  padding-block: 5px;
+}
+
+/* between a phone and a laptop the header has room for the controls only */
+@media (max-width: 1100px) {
+  #journey header small,
+  #journey #promptHint,
+  #journey #promptBar label {
+    display: none;
+  }
+  #journey #context {
+    max-width: 38vw;
+  }
+}
+@media (max-width: 640px) {
+  #journey #context {
+    max-width: 90vw;
+  }
+}
+@media (min-width: 641px) and (max-width: 900px) {
+  #journey #context {
+    max-width: 30vw;
+  }
 }

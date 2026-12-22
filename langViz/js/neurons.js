@@ -103,9 +103,9 @@ export function makeNeuronView({root, reader, back}) {
     for (const {n, value} of order) level[n] = Math.max(0, value) / max;
     const top = new Set(order.slice(0, ROWS).map(({n}) => n));
     const muted = off.has('m' + block);
-    root.innerHTML = `<div class="closeTop"><button data-back>← Block ${block}</button><strong>MLP</strong>
+    root.innerHTML = `<div class="closeTop"><button data-back>← Back</button><strong>Block ${block} MLP</strong>
       <span>${order.length} neurons, each watching for its own patterns</span></div>
-    <p>“${escape(query())}” makes ${firing} of them respond. Each light is one neuron, and brighter means firing harder. Point at one to see what it does.</p>
+    <p>“${escape(query())}” makes ${firing} of them respond. Each light is one neuron, and brighter means firing harder. Pick one to see what it does.</p>
     <div class="nvLights" style="--columns:${COLUMNS}" aria-hidden="true">${Array.from(
       level,
       (x, n) =>
@@ -120,21 +120,19 @@ export function makeNeuronView({root, reader, back}) {
     }</p>`;
     dirty = false;
   }
-  // Pointing at a light puts that neuron in the last row.
+  // The neuron being pointed at goes to the top of the list.
   function pick(n) {
     if (picked === n) return;
     picked = n;
-    const rows = get('.nvRows');
-    const shown = order.slice(0, ROWS);
-    const at = shown.findIndex((o) => o.n === n);
-    if (n != null && at < 0) shown[ROWS - 1] = order.find((o) => o.n === n);
-    rows.innerHTML = shown.map(row).join('');
-    root.querySelectorAll('.nvLights .on').forEach((el) => {
-      el.classList.remove('on');
-    });
+    const shown = [
+      ...order.filter((o) => o.n === n),
+      ...order.slice(0, ROWS).filter((o) => o.n !== n),
+    ].slice(0, ROWS);
+    get('.nvRows').innerHTML = shown.map(row).join('');
+    get('.nvLights .on')?.classList.remove('on');
     if (n == null) return;
     get(`.nvLights [data-n="${n}"]`).classList.add('on');
-    get(`.nvRows [data-n="${n}"]`).classList.add('on');
+    get('.nvRow[data-n]').classList.add('on');
   }
   for (const event of ['pointerover', 'click'])
     root.addEventListener(event, (e) => {

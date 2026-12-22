@@ -26,6 +26,7 @@ import {makeBlockFlow} from './blockFlow.js';
 import {makeHeadTrace} from './headTrace.js';
 import {makeNeuronReader, makeNeuronView} from './neurons.js';
 import {makeLandscape} from './overview.js';
+import {makeStacked} from './stacked.js';
 import {showToken} from './tokenizer.js';
 
 const NB = 16; // |weight| buckets per sign
@@ -162,17 +163,28 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       word.bottom,
     );
   }
-  const landscape = makeLandscape(ctx, vocab.map(showToken), 4 * CX, L * 2, {
+  const text = {
     words: () => [...strip.querySelectorAll('[data-w]')].map(underWord),
     next: () => {
       const el = strip.querySelector('.n');
       return el && underWord(el);
     },
-  });
+  };
+  const words = vocab.map(showToken);
+  const landscape = makeLandscape(ctx, words, 4 * CX, L * 2, text);
+  // Narrow screens get a network that runs down the page and doesn't zoom.
+  // Its close-ups are sheets over it: `sheet` is the operation shown, or 0.
+  const column = makeStacked(ctx, words, L * 2, text);
+  let stacked = false,
+    sheet = 0;
   let onSeek, onPlayHead;
   const heads = new Uint8Array(L);
   const reader = makeNeuronReader({config, tensors, labels: neuronLabels});
   const backToBlock = (b) => {
+    if (stacked) {
+      sheet = 0;
+      return;
+    }
     freeLook();
     framedBlock = b;
     flyTo(blockView(b));
@@ -505,6 +517,10 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
 
   // ------------------------------------------------------ camera & stages ----
   const footer = document.querySelector('#journey footer');
+  const openArea = () => ({
+    top: ioEl.getBoundingClientRect().bottom,
+    bottom: footer.getBoundingClientRect().top,
+  });
   function fitRect(rect, pad = 1.04) {
     const top = ioEl.getBoundingClientRect().bottom + 8;
     // leave room for a panel open at the side
@@ -593,6 +609,10 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   function gotoStage(i, animate = true) {
     landscape.track({x: -1});
     if (!stages.length) return;
+    if (stacked) {
+      sheet = i >= 2 && i <= 2 * L + 1 ? i - 1 : 0;
+      return;
+    }
     framedBlock = null;
     stageIndex = ((i % stages.length) + stages.length) % stages.length;
     if (onStageChange) onStageChange(stageIndex, stages[stageIndex].name);
@@ -674,6 +694,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   canvas.parentElement.addEventListener(
     'wheel',
     (e) => {
+      if (stacked) return;
       if (e.target !== canvas && !e.target.closest('#blockFlow,.closeUp'))
         return;
       const rows = e.target.closest('.htRows');
@@ -690,6 +711,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     {passive: false},
   );
   canvas.addEventListener('pointerdown', (e) => {
+    if (stacked) return;
     const p = localXY(e);
     pointers.set(e.pointerId, p);
     canvas.setPointerCapture(e.pointerId);
@@ -699,7 +721,15 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       pinchPrev = pinchState();
     }
   });
+  canvas.addEventListener('click', (e) => {
+    if (!stacked) return;
+    const p = localXY(e);
+    const {op, river} = column.hit(p.x, p.y);
+    onSeek?.(op);
+    if (!river && op && op <= 2 * L) sheet = op;
+  });
   canvas.addEventListener('pointermove', (e) => {
+    if (stacked) return;
     const p = localXY(e);
     const prev = pointers.get(e.pointerId);
     if (!prev) {
@@ -757,6 +787,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     if (pointers.size === 0) press = null;
   }
   canvas.addEventListener('dblclick', (e) => {
+    if (stacked) return;
     const w = toWorld(localXY(e).x, localXY(e).y);
     if (!landscape.riverAt(w)) resetView(true);
   });
@@ -865,6 +896,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
 
   function pushStep(snap) {
     landscape.load(snap);
+    column.load(snap);
     flow.load(snap, offSet);
     trace.load(snap, offSet);
     neurons.load(snap, offSet);
@@ -1017,7 +1049,21 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     return d < 0 ? Math.exp(-d * d * 2.4) : Math.exp(-d * 0.52);
   };
 
+  function drawStacked() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    const t = progress * (2 * L + 1);
+    const {top, bottom} = openArea();
+    const w = Math.min(cssW - 24, 560);
+    column.draw({x: (cssW - w) / 2, y: top, w, h: bottom - top}, t, offSet);
+    const b = Math.floor((sheet - 1) / 2);
+    trace.sync('', b, t, sheet % 2 ? 1 : 0);
+    neurons.sync('', b, t, sheet && sheet % 2 === 0 ? 1 : 0);
+    raf = requestAnimationFrame(frame);
+  }
+
   function frame() {
+    if (stacked) return drawStacked();
     advance(performance.now());
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
@@ -1955,11 +2001,32 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     return target;
   }
   function refit(animate = false) {
-    const top = ioEl.getBoundingClientRect().bottom;
-    const bottom = cssH - footer.getBoundingClientRect().top;
+    const area = openArea();
+    const top = area.top;
+    const bottom = cssH - area.bottom;
     const clip = 'inset(' + top + 'px 0 ' + bottom + 'px 0)';
     canvas.style.clipPath = clip;
     document.getElementById('world').style.clipPath = clip;
+    const narrow = cssW <= 820 && cssH > cssW;
+    if (narrow !== stacked) {
+      landscape.track({x: -1});
+      hideNeuronTip();
+      gotoStage(0, false);
+      stacked = narrow;
+      sheet = 0;
+      document.body.classList.toggle('stacked', stacked);
+      worldInner.style.opacity = 0;
+      flow.sync(view, 0);
+      trace.showWords();
+      for (const el of document.querySelectorAll('.closeUp'))
+        el.style.transform = '';
+    }
+    document.body.style.setProperty('--areaTop', top + 'px');
+    document.body.style.setProperty('--areaBottom', bottom + 'px');
+    if (stacked) {
+      camAnim = null;
+      return applyView({scale: 1, tx: 0, ty: 0}); // drawn in screen pixels
+    }
     if (framedBlock != null) flyTo(blockView(framedBlock), animate);
     else if (stageIndex >= 0) flyTo(stageView(), animate);
   }
@@ -2008,6 +2075,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       onSeek = fn;
     },
     zoom(factor) {
+      if (stacked) return;
       freeLook();
       zoomAt(cssW / 2, cssH / 2, factor);
       if (view.scale <= fitRect(worldBounds).scale) resetView(true);
