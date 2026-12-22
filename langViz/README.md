@@ -4,18 +4,26 @@ Language Model Visualizer - Watch the inner workings of a tiny GPT doing inferen
 
 A tiny GPT (4 layers, d_model 96, 4 heads, ~8.1k-token vocab, ~1.2M params)
 trained on the KJV bible, running **inference entirely in the browser** in vanilla
-JS. Start at **And it came to**. Continuous playback starts automatically. Turn it off to pause after each selection. Edit the prompt and press Enter to try another context.
+JS. Start at **And it came to**. The text at the top feeds the network: while an
+attention layer runs, curves drop from the words it reads into its four heads, as
+thick as the attention each word gets. The chosen token then flies up to join the
+text. Continuous playback starts automatically. Turn it off to pause after each selection. Edit the prompt and press Enter to try another context.
 
 ## Follow a token
 
 - Pause or replay the same sampled token. Drag the slider or use the left
-  and right arrows to revisit individual operations. **Next token** adds the
-  current selection to the input and generates once more. **Continuous**
+  and right arrows to revisit individual operations. The river and the output
+  stay hidden until playback reaches them. **Next token** adds the
+  current selection to the input and generates once more. If you paused, it
+  skips the animation and shows the finished step. **Continuous**
   repeats this cycle, restarting from the prompt after 96 generated tokens.
 - Ribbon thickness is the probability obtained by applying the final layer
   normalization and output projection to the last position at nine checkpoints.
-  Earlier readings are probes. Only the last distribution is the model output.
+  Earlier readings are probes. “Echo” marks one that just gives back the last
+  token: the same matrix embeds tokens and scores them, so a barely changed
+  vector scores its own token highest. Only the last distribution is the model output.
   Curves interpolate between measurements. Gray pools the remaining vocabulary.
+- Hover over an attention branch to see what it reads at any time.
 - Hover over a ribbon to hold playback and follow that token at every checkpoint.
   Green and coral branches show increases and decreases in percentage points.
   These compare adjacent previews. To test a causal effect, mute a component.
@@ -42,8 +50,9 @@ to the running representation.
 
 Click a block and try **H0** through **H3**. The ribbons show how the last
 position weights input values. Long inputs group all but the four largest
-weights into one row. Switching heads changes the view only. **Mute head**
-or **Mute MLP** recomputes the same prediction with that component replaced.
+weights into one row. Switching heads changes the view only. **Mute H0**,
+**Mute attention** and **Mute MLP** recompute the same prediction with that
+component replaced. Muting one head rarely changes much (table below).
 The comparison shows the final probability of the same token.
 
 Select **Attention ↗** and **Replay head** to slow down one operation.
@@ -62,15 +71,14 @@ Click a strip to seek, or an operation name to zoom to individual connections.
 
 Two interactions turn it from a thing you watch into a thing you experiment on:
 
-- **Knock parts out.** Click any attention or MLP branch in the network, a
-  single head's row in an attention panel, or a row of the attribution panel,
-  and that component stops responding to the text. It still computes, so you
+- **Knock parts out.** Use a mute button in a block, or click a row of the
+  attribution panel, and that component stops responding to the text. It still computes, so you
   still see its activations, but what it writes to the residual stream is
   replaced by its **average output over real KJV text** (mean-ablation; a
   knocked-out head has its slice replaced by its average before `W_O`). The
   current step is recomputed at once on the same window with the same produced
-  token, even while paused, and generation carries on with the broken model. A
-  panel at the top of the right rail shows what the **intact model** would say
+  token, even while paused, and generation carries on with the broken model. The
+  block panel shows the change, and a panel at the top of the Attribution rail shows what the **intact model** would say
   on that exact window next to what the knocked-out one gives the same token and
   what it now says instead. Attribution says *what wrote toward the token*; this
   is the experiment that says whether the model needed it. Knockouts are kept in
@@ -106,7 +114,8 @@ Two interactions turn it from a thing you watch into a thing you experiment on:
   negative ones, are noise at this sample size): the four heads overlap enough
   that expect head knockouts to look like they do nothing. That is the result,
   not a bug.
-- **Inspect any word.** Every word in the strip is tinted by how much it
+- **Inspect any word.** Ticks divide a word the model has to spell out in
+  pieces, and hovering a piece says so. Every word in the strip is tinted by how much it
   **surprised** the model (`-log2 p`, red from 5 bits, full at 17). Hover or
   tap one to see the probability the model gave it, its rank, and the eight
   words it expected instead; click to pin the popover (this pauses generation),
@@ -218,16 +227,14 @@ The interpolation between checkpoints illustrates execution order, not timing.
   color is a diverging blue→dark→orange scale by activation value; each attention
   head has its own hue.
 - **Text strip** (top): the model's actual input **window** — what it can
-  currently see — with **prompt** tokens in gold, and the just-produced token
-  appended and highlighted (it matches the lit token in the output column). As
+  currently see — with the just-produced token
+  appended in gold (it matches the lit token in the output column). As
   generation runs past the window size the prompt scrolls out of view, which is
   itself honest: the model can no longer see it. The spine's left end is marked
   `input ▸`, the right end `output`. A continuation word-piece shows glued to its
-  predecessor; `◌` would be `<UNK>` but effectively never appears. It carries
-  one line of key above (red = surprised the model, click any word) and one
-  caption below (what the arcs are); the sampling settings are a hover on that
-  caption. Gold prompt and highlighted next word are left to explain
-  themselves.
+  predecessor; `◌` is `<UNK>`. While a
+  prediction runs, the next word holds its place invisibly so the text does not
+  shift when it lands. The red tint is explained by the word's own popover.
 
 ### Motion
 
@@ -285,7 +292,7 @@ Generation starts on load and loops on its own.
   The counter shows how many tokens your text encodes — a quick way to see the
   tokenizer at work, since a rare word costs one token per letter. The counter also identifies unsupported characters and prompts longer than
   the 64-token context. The fallback covers English letters, not arbitrary Unicode.
-- **Click a branch or head at high zoom** to knock it out. Click again to
+- **Mute** a head, attention or an MLP inside a block. Click again to
   restore it. Click a token in the text to see alternatives or rewrite it.
 - **Space** toggles playback. **Period** advances to a new token.
   **Left / right** pause and step through the current prediction.
@@ -332,13 +339,13 @@ best val, nats/word) for collecting a table across runs.
 ## Files
 
 ```
-index.html        markup + styles: canvas + #world DOM layer + #io text strip/arcs
+index.html        markup + styles: canvas + #world DOM layer + #io text strip
 js/weights.js     fetch weights.bin, decode float16 -> Float32Array per tensor
 js/tokenizer.js   word/punct tokenizer + char fallback (matches train.py exactly)
 js/model.js       full forward pass: matmul, LayerNorm, GELU, causal MHA, tied head, logit lens, attribution
 js/generate.js    autoregressive loop, sliding 64-token window, temperature/top-k
 js/renderer.js    the visualization: canvas net + DOM world-layer (labels, output, attn), pan/zoom
-js/overview.js    shared world labels and prediction river
+js/overview.js    overview: branches, attention curves from the text, prediction river
 js/guide.js       optional calculation inspector
 js/main.js        generation loop + builds the text strip + window.__viz / __parityCheck
 tools/shot.mjs    self-contained headless screenshot / parity / perf harness

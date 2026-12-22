@@ -169,8 +169,8 @@ export function makeBlockFlow({
     panel.innerHTML = `<div class="blockHeading"><strong>Block ${b}</strong><span>Updating “${query}” · position ${s.lastPos}</span></div>
    <div class="operations">
     <div class="mix">
-     <button class="drill" data-detail="${2 * b + 1}">Attention ↗</button>
-     <div class="flowOptions">${buttons}<button class="ablate" data-toggle="${off.has('a' + b) ? 'a' + b : key}">${off.has('a' + b) ? 'Restore attention' : disabled ? 'Restore head' : 'Mute head'}</button></div>
+     <button class="drill" data-detail="${2 * b + 1}">Attention ↗</button><button class="ablate" data-toggle="a${b}">${off.has('a' + b) ? 'Restore attention' : 'Mute attention'}</button>
+     <div class="flowOptions">${buttons}${off.has('a' + b) ? '' : `<button class="ablate" data-toggle="${key}">${disabled ? 'Restore' : 'Mute'} H${h}</button>`}</div>
      ${attentionDiagram(s, b, h, disabled)}
      <p>${disabled ? 'This mix is replaced before it reaches the stream.' : 'Head ' + h + ' mixes token values in these proportions. Select a head to compare weights.'}</p>
     </div>
@@ -214,10 +214,10 @@ export function makeBlockFlow({
     });
     if (lastTime === t) return;
     root.style.setProperty('--travel', -t * 190 + 'px');
-    if (Math.floor(t) !== Math.floor(lastTime)) {
+    if (Math.ceil(t) !== Math.ceil(lastTime)) {
       for (const panel of panels)
         for (const btn of panel.querySelectorAll('[data-seek]'))
-          btn.classList.toggle('lit', +btn.dataset.seek === Math.floor(t));
+          btn.classList.toggle('lit', +btn.dataset.seek === Math.ceil(t));
     }
     lastTime = t;
   }

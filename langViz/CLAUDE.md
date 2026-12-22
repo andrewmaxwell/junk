@@ -1,9 +1,12 @@
 # langViz notes
 
 - Timing in the desktop app's built-in browser pane is meaningless while the pane is hidden (it runs as a background page: a knockout toggle measured 400ms there vs 37ms headless). Measure performance with Playwright.
-- Knockout keys are shared by `model.forward(ids, off)`, the renderer's hit-testing and the URL: `a{b}` attention branch, `m{b}` MLP, `a{b}h{h}` one head. Mean-ablation from `ablation_means.json`; the branch still computes so the viz has activations. Re-run `npm run means` after any retrain (the page checks a fingerprint of `ln_f.w` and falls back to zero-ablation). Zero-ablation overstated every branch but block 0's MLP by 20-100% (README table), so don't switch back.
+- Knockout keys are shared by `model.forward(ids, off)`, the block panels' mute buttons and the URL: `a{b}` attention branch, `m{b}` MLP, `a{b}h{h}` one head. Mean-ablation from `ablation_means.json`; the branch still computes so the viz has activations. Re-run `npm run means` after any retrain (the page checks a fingerprint of `ln_f.w` and falls back to zero-ablation). Zero-ablation overstated every branch but block 0's MLP by 20-100% (README table), so don't switch back.
 - `tools/node-model.mjs` loads the real model in Node; measuring knockouts over held-out text is slow (~4s per knockout per 40 windows), so keep sweeps small.
 - `gen.restep()` recomputes the current step under a new knockout set by popping the last token and re-producing it with `force`, so toggling never resamples. `gen.records[i]` is what the model predicted at position i (null for the first token).
 - On toggle, the network updates first and the whole-window re-score (`gen.rescore`, one extra forward + per-position unembedding) runs in a later task.
 - The JS was never Prettier-formatted before the formatting-only commit; keep formatting changes in their own commits so feature diffs stay readable.
+- Playback time `t` runs from i-1 to i while operation i is computed, so the current operation is `Math.ceil(t)` everywhere (caption, block title, block panels). Nothing on the overview may show a result before `t` reaches it, except while a ribbon is hovered.
+- `present(snap, finished)` with `finished` lands at the end of the step, paused. Next token does that when the user paused.
+- Clicks on the canvas only seek or zoom. They never knock anything out.
 - Keep it from becoming a firehose: each piece of information appears once. The logit lens lives only in the rail and attribution only in the rail panel plus branch tint (in-world duplicates were removed on purpose). Explanation goes where the question comes up (the knockout panel's sentence shows only after a click; the attribution footer invites knockouts), not in new always-on text.

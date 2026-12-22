@@ -59,10 +59,14 @@ export function makeHeadTrace({
     trace,
     phase = -1,
     previous = -1,
-    dirty = true;
+    dirty = true,
+    shown;
   const get = (selector) => root.querySelector(selector);
   function render() {
-    const scroll = get('.htRows')?.scrollTop || 0;
+    // Open on the last token, whose query this is. Then leave the scroll alone.
+    const key = snap.windowTokens.length + ':' + block;
+    const scroll = key === shown ? get('.htRows').scrollTop : 1e6;
+    shown = key;
     head = heads[block];
     trace = traceHead(snap, block, head, config, d);
     const {rows, query, total} = trace;
@@ -93,21 +97,20 @@ export function makeHeadTrace({
     <div class="htFormula" aria-live="polite"></div>`;
     get('.htRows').scrollTop = scroll;
     const panel = get('.htRows');
-    const qCell = panel.lastElementChild.querySelector('[data-kind=q]');
-    const kCell = panel.lastElementChild.querySelector('[data-kind=k]');
+    const last = panel.lastElementChild;
+    const qCell = last.querySelector('[data-kind=q]');
+    const kCell = last.querySelector('[data-kind=k]');
     const start = qCell.offsetLeft + qCell.offsetWidth - 13,
       end = kCell.offsetLeft + 13;
     const lines = rows.map((r, i) => {
       const y =
         panel.children[i].offsetTop + panel.children[i].offsetHeight / 2;
-      const last =
-        panel.lastElementChild.offsetTop +
-        panel.lastElementChild.offsetHeight / 2;
-      return `<path pathLength="1" d="M${start} ${last} C${end} ${last} ${start} ${y} ${end} ${y}"/>`;
+      const from = last.offsetTop + last.offsetHeight / 2;
+      return `<path pathLength="1" d="M${start} ${from} C${end} ${from} ${start} ${y} ${end} ${y}"/>`;
     });
     panel.insertAdjacentHTML(
       'beforeend',
-      `<svg aria-hidden="true" width="100%" height="${panel.scrollHeight}">${lines.join('')}</svg>`,
+      `<svg aria-hidden="true" width="100%" height="${last.offsetTop + last.offsetHeight}">${lines.join('')}</svg>`,
     );
     phase = previous = -1;
     dirty = false;

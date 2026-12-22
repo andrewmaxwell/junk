@@ -1,11 +1,16 @@
 #worldInner.compact :is(.wl-desc, .wl-gloss, .wl-mark-a-sub, .wl-mark-m-sub) {
   display: none;
 }
-.pending #strip .n {
-  display: none;
+/* The next word holds its place, unseen, until it arrives. */
+.pending #journey #strip .n {
+  color: transparent;
+  text-shadow: none;
+  text-decoration: none;
+  pointer-events: none;
 }
-.pending #strip::after {
+.pending #strip .n::before {
   content: '▏';
+  position: absolute;
   color: #ffce79;
   animation: blink 1.2s alternate infinite;
 }
@@ -39,7 +44,6 @@
 }
 #hint,
 #stages,
-#arcs,
 #samplingNote,
 #io .tag,
 #btnStep,
@@ -149,9 +153,17 @@ body:not(.analysis) #lensRail {
   font-size: clamp(19px, 2.3vw, 32px);
 }
 #journey #strip :is(.p, .g) {
-  background: none;
-  box-shadow: none;
   color: #f6f3eb;
+}
+/* a tick between the pieces of a word the model has to spell out */
+#strip .piece {
+  margin-left: 3px;
+  border-left: 1px solid #ffffff59;
+  border-radius: 0 3px 3px 0;
+  padding-left: 2px;
+}
+#tokTip .sur {
+  color: #ff9682;
 }
 #journey #strip .query {
   text-decoration-color: #ffce7966;
@@ -495,13 +507,7 @@ body:not(.analysis) #lensRail {
   left: 5vw;
   width: 90vw;
   padding-bottom: 12px;
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    black 3%,
-    black 97%,
-    transparent
-  );
+  mask-image: linear-gradient(to right, transparent, black 3%);
 }
 #journey #io {
   height: 95px;

@@ -16,14 +16,19 @@ const pct = (p) =>
       ? '>99.99%'
       : (100 * p).toFixed(p > 0.99 || p < 0.01 ? 2 : 1) + '%';
 
-export function makeLandscape(ctx, vocab, step, count) {
+const LANE_X = 193; // where a lane levels off after leaving the line
+
+// `text` gives world positions under the words of the text at the top.
+export function makeLandscape(ctx, vocab, step, count, text) {
   const width = step * count;
   let paths,
     snap,
     points,
     bands = [],
     inks,
-    hover = null;
+    hover = null,
+    peek = -1, // block whose attention is under the cursor
+    now = 0;
   let shifts = [];
   const readout = document.getElementById('riverReadout');
   const delta = (d) =>
@@ -59,7 +64,7 @@ export function makeLandscape(ctx, vocab, step, count) {
       delta(shifts[peak]) +
       ' percentage points)';
   }
-  const top = 950,
+  const top = 800,
     height = 340;
   // A lane represents a head or a group of MLP units. Its brightness
   // encodes RMS activity relative to the strongest group in that branch.
@@ -75,8 +80,8 @@ export function makeLandscape(ctx, vocab, step, count) {
       const y = (inverted ? 1 : -1) * (225 + (203 * i) / (n - 1));
       const path = new Path2D();
       path.moveTo(0, 0);
-      path.bezierCurveTo(85, 0, 72, y, 193, y);
-      path.lineTo(step - 193, y);
+      path.bezierCurveTo(85, 0, 72, y, LANE_X, y);
+      path.lineTo(step - LANE_X, y);
       path.bezierCurveTo(step - 72, y, step - 85, 0, step, 0);
       return {path, level: value / max, y};
     });
@@ -150,7 +155,68 @@ export function makeLandscape(ctx, vocab, step, count) {
     ctx.restore();
   }
 
+  // What each head of a block's attention reads: a curve from every word in the
+  // text to the head's lane, as thick as the attention it gets. Shown while that
+  // attention runs, or when the cursor is over it.
+  const unit = (x) => Math.max(0, Math.min(1, x));
+  function drawReading(scale, t, off) {
+    const {attention, lastPos} = snap;
+    let words;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let b = 0; b < attention.length; b++) {
+      const u = t - 2 * b; // 0 to 1 while this attention runs
+      const shown = b === peek ? 1 : unit(u * 6) * unit((1.2 - u) * 5);
+      if (!shown || off.has('a' + b)) continue;
+      words ??= text.words();
+      attention[b].forEach((head, h) => {
+        if (off.has('a' + b + 'h' + h)) return;
+        // spread the heads out so each one's curves land apart
+        const spread = (step - 2 * LANE_X) / (attention[b].length - 1);
+        const x = step * 2 * b + LANE_X + spread * h,
+          y = paths[2 * b][h].y;
+        words.forEach((word, i) => {
+          const w = head[lastPos][i];
+          if (w < 0.02) return;
+          const mid = (word.y + y) / 2;
+          const path = new Path2D();
+          path.moveTo(word.x, word.y);
+          path.bezierCurveTo(word.x, mid, x, mid, x, y);
+          ctx.strokeStyle = '#ffda94';
+          ctx.globalAlpha = shown * (0.12 + 0.6 * w);
+          ctx.lineWidth = (0.7 + 7 * w) / scale;
+          ctx.stroke(path);
+          if (w < 0.1) return;
+          ctx.globalAlpha = shown * w;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4 / scale;
+          ctx.setLineDash([5 / scale, 22 / scale]);
+          ctx.lineDashOffset = (-t * 130) / scale;
+          ctx.stroke(path);
+          ctx.setLineDash([]);
+        });
+      });
+    }
+    // Before any of that, the last token's own numbers start down the line.
+    const start = unit(1 - t * 2);
+    if (start) {
+      const word = (words ?? text.words())[lastPos];
+      if (word) {
+        const x = -step * 0.56;
+        ctx.globalAlpha = 0.6 * start;
+        ctx.strokeStyle = '#ffda94';
+        ctx.lineWidth = 2 / scale;
+        ctx.beginPath();
+        ctx.moveTo(word.x, word.y);
+        ctx.bezierCurveTo(word.x, word.y / 2, x, word.y, x, -200);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   function load(s) {
+    peek = -1;
     snap = s;
     points = s.activations.checkpoints;
     paths = s.activations.layers.flatMap((l, b) => [
@@ -181,7 +247,12 @@ export function makeLandscape(ctx, vocab, step, count) {
     return x >= 0 && x <= width && y >= top && y <= top + height;
   }
   function track(w) {
-    if (!riverAt(w)) return select(null);
+    peek =
+      Math.abs(w.y) < 700 && w.x > 0 && w.x < width && w.x % (2 * step) < step
+        ? Math.floor(w.x / (2 * step))
+        : -1;
+    // the river is drawn only as far as playback, or all of it while tracing
+    if (!riverAt(w) || (hover == null && w.x > step * now)) return select(null);
     ctx.save();
     ctx.resetTransform();
     const id =
@@ -197,8 +268,18 @@ export function makeLandscape(ctx, vocab, step, count) {
   }
   function draw(scale, t, detail, off) {
     if (!snap) return;
+    now = t;
     const small = scale < 0.14;
-    const text = (str, x, y, px, color, max = step * 0.94, bold = false) => {
+    const label = (
+      str,
+      x,
+      y,
+      px,
+      color,
+      max = step * 0.94,
+      bold = false,
+      halo = false,
+    ) => {
       ctx.font =
         (bold ? '600 ' : '') +
         Math.min(px / scale, small ? 130 : 108) +
@@ -206,18 +287,29 @@ export function makeLandscape(ctx, vocab, step, count) {
       ctx.fillStyle = color;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      if (halo) {
+        // keep it readable over the curves that pass behind it
+        ctx.strokeStyle = '#131c2a';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 7 / scale;
+        ctx.strokeText(str, x, y, max);
+      }
       ctx.fillText(str, x, y, max);
     };
+    const lastId = snap.windowIds.at(-1);
     const gold = '#ffda94',
       muted = '#a3b3c9';
 
     ctx.save();
     ctx.globalAlpha = 1 - detail;
-    if (detail < 1) drawBranches(scale, t, off);
+    if (detail < 1) {
+      drawBranches(scale, t, off);
+      if (!shifts.length) drawReading(scale, t, off);
+    }
     for (let b = 0; b < count / 2; b++) {
       const x = step * 2 * b;
-      const active = Math.max(0, Math.floor((Math.floor(t) - 1) / 2)) === b;
-      text(
+      const active = Math.floor((Math.ceil(t) - 1) / 2) === b;
+      label(
         'Block ' + b,
         x + step,
         -692,
@@ -225,13 +317,14 @@ export function makeLandscape(ctx, vocab, step, count) {
         active ? gold : '#e1e6f1',
         step,
         true,
+        true,
       );
       for (let m = 0; m < 2; m++) {
         const mid = x + step * (m + 0.5),
           i = b * 2 + m + 1;
         const ink = m ? '#c4a7ff' : '#85d9eb';
         const disabled = off.has((m ? 'm' : 'a') + b);
-        text(
+        label(
           (m ? 'MLP' : small ? 'Attn' : 'Attention') + (disabled ? ' ×' : ''),
           mid,
           m ? 572 : -558,
@@ -239,9 +332,10 @@ export function makeLandscape(ctx, vocab, step, count) {
           disabled ? '#ff927f' : ink,
           step * 0.92,
           true,
+          true,
         );
         if (shifts.length) {
-          text(
+          label(
             delta(shifts[i - 1]),
             mid,
             m ? 119 : -119,
@@ -252,7 +346,7 @@ export function makeLandscape(ctx, vocab, step, count) {
           );
         } else if (scale > 0.27) {
           const y = m ? -245 : 278;
-          text(
+          label(
             m ? 'Transform this position' : 'Mix information from tokens',
             mid,
             y,
@@ -262,7 +356,7 @@ export function makeLandscape(ctx, vocab, step, count) {
           const before = points[i - 1].top[0],
             after = points[i].top[0];
           const same = before.id === after.id;
-          text(
+          label(
             same
               ? '“' + vocab[after.id] + '”'
               : '“' + vocab[before.id] + '” → “' + vocab[after.id] + '”',
@@ -271,7 +365,7 @@ export function makeLandscape(ctx, vocab, step, count) {
             16,
             '#fff1cf',
           );
-          text(
+          label(
             pct(before.prob) + ' → ' + pct(after.prob),
             mid,
             y + 158,
@@ -281,8 +375,8 @@ export function makeLandscape(ctx, vocab, step, count) {
         }
       }
     }
-    text('INPUT', -step * 0.56, -140, 12, muted);
-    text(
+    label('LAST TOKEN', -step * 0.56, -140, 12, muted);
+    label(
       snap.windowTokens.at(-1),
       -step * 0.56,
       0,
@@ -291,12 +385,13 @@ export function makeLandscape(ctx, vocab, step, count) {
       step * 0.87,
       true,
     );
-    text('OUTPUT', width + step * 1.08, -420, 12, muted);
-    const shown = snap.topOutputs.slice(0, 3);
-    if (t >= count && !shown.some((o) => o.sampled))
+    label('NEXT TOKEN', width + step * 1.08, -420, 12, muted);
+    if (t < count) label('?', width + step * 1.5, 0, 24, muted, step, true);
+    const shown = t < count ? [] : snap.topOutputs.slice(0, 3);
+    if (shown.length && !shown.some((o) => o.sampled))
       shown[2] = snap.topOutputs.find((o) => o.sampled);
     shown.forEach(({token, prob, sampled}, i) => {
-      text(
+      label(
         token,
         width + step * 1.5,
         -252 + 240 * i,
@@ -305,7 +400,7 @@ export function makeLandscape(ctx, vocab, step, count) {
         step * 0.73,
         true,
       );
-      text(
+      label(
         pct(prob),
         width + step * 1.5,
         -149 + 240 * i,
@@ -314,49 +409,41 @@ export function makeLandscape(ctx, vocab, step, count) {
         step * 0.72,
       );
     });
-    if (!shifts.length && t >= count && detail < 1) {
-      // During selection show how the sampled token becomes the next input.
-      const x = width + step * 1.16;
+    const next = !shifts.length && t > count && detail < 1 && text.next();
+    if (next) {
+      // The chosen token flies up to the end of the text, where the next
+      // prediction will read it.
+      const x0 = width + step * 1.5,
+        y0 = -252 + 240 * shown.findIndex((o) => o.sampled) - 80;
+      const rise = next.y - y0;
+      const at = (q) => {
+        const r = 1 - q;
+        const mix = (a, b, c, d) =>
+          r ** 3 * a + 3 * r * r * q * b + 3 * r * q * q * c + q ** 3 * d;
+        return [
+          mix(x0, x0, next.x, next.x),
+          mix(y0, y0 + rise * 0.7, next.y - rise * 0.35, next.y),
+        ];
+      };
+      const p = unit((t - count - 0.25) / 0.75);
       ctx.strokeStyle = '#ffd58988';
-      ctx.lineWidth = 1 / scale;
+      ctx.lineWidth = 1.5 / scale;
       ctx.beginPath();
-      ctx.moveTo(x, 340);
-      ctx.quadraticCurveTo(x, 750, x - 380, 750);
-      ctx.lineTo(-40, 750);
-      ctx.quadraticCurveTo(-step * 0.56, 750, -step * 0.56, 410);
-      ctx.lineTo(-step * 0.56, 170);
+      for (let q = 0; q <= 40; q++) ctx.lineTo(...at((p * q) / 40));
       ctx.stroke();
-      // Follow the two quadratic bends as well as the straight return.
-      const progress = t - count;
-      const left = -step * 0.56;
-      let px, py;
-      if (progress < 0.1) {
-        const q = progress / 0.1;
-        px = x - 380 * q * q;
-        py = 750 - 410 * (1 - q) ** 2;
-      } else if (progress < 0.86) {
-        px = x - 380 - ((x - 340) * (progress - 0.1)) / 0.76;
-        py = 750;
-      } else if (progress < 0.94) {
-        const q = (progress - 0.86) / 0.08;
-        px = left + (-40 - left) * (1 - q) ** 2;
-        py = 750 - 340 * q * q;
-      } else {
-        px = left;
-        py = 410 - (240 * (progress - 0.94)) / 0.06;
-      }
-      if (progress > 0.1 && progress < 0.86)
-        text('“' + snap.token + '”', px, 665, 13, gold);
-      ctx.fillStyle = gold;
-      ctx.beginPath();
-      ctx.arc(px, py, 4 / scale, 0, 2 * Math.PI);
-      ctx.fill();
-      text('↑', -step * 0.56, 165, 16, gold);
+      if (p > 0 && p < 1) label(snap.token, ...at(p), 19, gold, step, true);
     }
     ctx.globalAlpha = 1;
     ctx.translate(0, top);
     ctx.save();
     ctx.scale(width / 800, height / 160);
+    ctx.fillStyle = '#ffffff0a';
+    ctx.fillRect(0, 0, 800, 160);
+    // Reveal the river as playback reaches it. Tracing a token shows it all.
+    const seen = hover == null ? Math.min(t, count) : count;
+    ctx.beginPath();
+    ctx.rect(0, 0, (800 * seen) / count, 160);
+    ctx.clip();
     ctx.fillStyle = '#364457';
     ctx.fillRect(0, 0, 800, 160);
     for (const b of bands) {
@@ -377,10 +464,10 @@ export function makeLandscape(ctx, vocab, step, count) {
       const x = step * i;
       ctx.fillStyle = i % 2 ? '#10151c45' : '#10151c99';
       ctx.fillRect(x, 0, 1 / scale, height);
-      if (i % 2 && scale < 0.25) continue;
+      if (i > seen || (i % 2 && scale < 0.25)) continue;
       const p = points[i],
         id = hover ?? p.top[0].id;
-      text(
+      label(
         vocab[id],
         x,
         height + 110,
@@ -389,8 +476,10 @@ export function makeLandscape(ctx, vocab, step, count) {
         step * 0.98,
         true,
       );
-      text(
-        pct(p.probs[id]),
+      label(
+        // Read this early, the vector mostly spells the token it came from.
+        (i < count && id === lastId && id === p.top[0].id ? 'echo ' : '') +
+          pct(p.probs[id]),
         x,
         height + 218,
         small ? 10 : 13,
@@ -398,7 +487,7 @@ export function makeLandscape(ctx, vocab, step, count) {
         step * 0.96,
       );
       if (scale > 0.25)
-        text(
+        label(
           i === 0 ? 'Input' : i % 2 ? 'Attention' : 'MLP',
           x,
           height + 315,
@@ -413,7 +502,7 @@ export function makeLandscape(ctx, vocab, step, count) {
     ctx.arc(x, -20, 4 / scale, 0, 2 * Math.PI);
     ctx.fill();
     if (!small) {
-      text(
+      label(
         shifts.length ? 'CHANGE' : 'PREDICTION',
         -step * 0.6,
         height / 2 - 48,
@@ -421,7 +510,7 @@ export function makeLandscape(ctx, vocab, step, count) {
         muted,
         step,
       );
-      text(
+      label(
         shifts.length ? 'IN POINTS' : 'RIVER',
         -step * 0.6,
         height / 2 + 48,

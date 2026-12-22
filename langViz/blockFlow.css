@@ -70,6 +70,9 @@
   font-weight: 600;
   margin: 0 0 9px;
 }
+.mix .drill + .ablate {
+  float: right;
+}
 .transform .drill {
   color: #c3aaff;
 }
@@ -199,6 +202,8 @@
   box-sizing: border-box;
   width: 1040px;
   height: 490px;
+  display: flex;
+  flex-direction: column;
   background: linear-gradient(120deg, #0d202e, #111928 58%, #191a30);
   border: 1px solid #41546a;
   border-radius: 18px;
@@ -210,6 +215,9 @@
   font: 16px/1.28 system-ui;
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
+}
+#headTrace[hidden] {
+  display: none;
 }
 #headTrace :is(button, select) {
   cursor: pointer;
@@ -284,12 +292,20 @@
   border-bottom: 1px solid #34455a;
   padding-bottom: 5px;
 }
+/* The shadows show only where there is more to scroll to. */
 .htRows {
-  height: 178px;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  background:
+    linear-gradient(#111c2b, #111c2b00) local top / 100% 26px no-repeat,
+    linear-gradient(#111c2b00, #111c2b) local bottom / 100% 26px no-repeat,
+    linear-gradient(#8fb4d855, #8fb4d800) top / 100% 13px no-repeat,
+    linear-gradient(#8fb4d800, #8fb4d855) bottom / 100% 13px no-repeat;
 }
 .htRows .htGrid {
+  box-sizing: border-box;
   height: 43px;
   border-bottom: 1px solid #ffffff0e;
 }
@@ -352,6 +368,7 @@
   color: #a2efe2;
 }
 .htFormula {
+  min-height: 20px;
   color: #ffda94;
   font-size: 15px;
 }

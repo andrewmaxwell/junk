@@ -23,6 +23,10 @@ const NO_SPACE_BEFORE = new Set([
 // Opening brackets: the next token hugs them (no space after).
 const NO_SPACE_AFTER = new Set(['(', '[', '{']);
 
+// How a token is written on screen: "·x" for a "##x" piece, ◌ for <UNK>.
+export const showToken = (t) =>
+  t.startsWith('##') ? '·' + t.slice(2) : t === '<UNK>' ? UNK_GLYPH : t;
+
 export const UNK = 0;
 export const UNK_GLYPH = '◌';
 

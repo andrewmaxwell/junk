@@ -4,6 +4,7 @@
 // spot — the strip's surprise tint and token inspector read it.
 
 import {topOf} from './model.js';
+import {showToken} from './tokenizer.js';
 
 function softmax(logits, temperature) {
   const t = temperature > 0 ? temperature : 1;
@@ -202,7 +203,7 @@ export function makeGenerator(model, tokenizer) {
     const topOutputs = displayed.map((i) => ({
       rank: order.indexOf(i) + 1,
       id: i,
-      token: tokenizer.idToToken(i),
+      token: showToken(tokenizer.idToToken(i)),
       prob: trueProbs[i],
       sampled: i === sampled,
     }));
@@ -212,7 +213,7 @@ export function makeGenerator(model, tokenizer) {
       windowIds: window,
       logits,
       tokenId: sampled,
-      token: tokenizer.idToToken(sampled),
+      token: showToken(tokenizer.idToToken(sampled)),
       // how many tokens survived the min-p cut this step (viz-friendly: it
       // moves from a handful to hundreds depending on how sure the model is)
       candidates,
@@ -221,7 +222,7 @@ export function makeGenerator(model, tokenizer) {
       // which part of the model pushed toward the token it actually produced
       attribution: model.attribute(fwd.activations, sampled),
       attention: fwd.attention,
-      windowTokens: window.map((id) => tokenizer.idToToken(id)),
+      windowTokens: window.map((id) => showToken(tokenizer.idToToken(id))),
       lastPos: window.length - 1,
       topOutputs,
       intact,

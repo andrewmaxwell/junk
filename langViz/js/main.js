@@ -3,7 +3,7 @@
 // until the output tokens light up, with prompt, transport and stage controls.
 
 import {loadModel} from './weights.js';
-import {makeTokenizer} from './tokenizer.js';
+import {makeTokenizer, showToken} from './tokenizer.js';
 import {makeModel} from './model.js';
 import {makeGenerator} from './generate.js';
 import {makeRenderer} from './renderer.js';
@@ -21,6 +21,8 @@ const MIN_P = 0.08;
 const REP_PENALTY = 0.6;
 const REP_WINDOW = 48;
 const TOP_K = 40; // only used when MIN_P is 0
+const STEP_MS = 850; // playback time per operation
+const INPUT_MS = 1400; // pause on the input before the first one
 const LOOP_AFTER = 96; // restart from the prompt after this many tokens
 
 // The strip caption states the sampling actually in force. It used to be hard
@@ -174,7 +176,9 @@ async function init() {
       const a = windowStartAbs + i;
       const rec = gen.records[a];
       const cls =
-        (a < promptLen ? 'p' : 'g') + (rec && rec.chosen ? ' chosen' : '');
+        (a < promptLen ? 'p' : 'g') +
+        (rec && rec.chosen ? ' chosen' : '') +
+        (tok.startsWith('##') ? ' piece' : '');
       const origin = sampledTok != null && i === windowTokens.length - 1;
       html += `${space}<span class="${cls}${origin ? ' query' : ''}" data-w="${i}" data-a="${a}"${surpriseAttr(a)}${origin ? ' data-origin="1"' : ''}>${esc(glyph(tok))}</span>`;
     }
@@ -185,7 +189,7 @@ async function init() {
       const space = tokenizer.needsSpaceBefore(prev, sampledTok) ? ' ' : '';
       const a = windowStartAbs + windowTokens.length;
       const rec = gen.records[a];
-      html += `${space}<span class="n${rec && rec.chosen ? ' chosen' : ''}" data-a="${a}">${esc(glyph(sampledTok))}</span>`;
+      html += `${space}<span class="n${rec && rec.chosen ? ' chosen' : ''}${sampledTok.startsWith('##') ? ' piece' : ''}" data-a="${a}">${esc(glyph(sampledTok))}</span>`;
     }
     strip.innerHTML = html;
     syncInspector();
@@ -220,6 +224,21 @@ async function init() {
       v = big ? n / 1e6 : n / 1e3;
     return `1 in ${v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en')}${big ? 'M' : 'k'}`;
   };
+  // The whole word that token `a` helps spell, or null if it is a token itself.
+  function spelledWord(a) {
+    const isPiece = (i) =>
+      i < gen.length && tokenizer.idToToken(gen.ids[i]).startsWith('##');
+    let start = a;
+    while (start > 0 && isPiece(start)) start--;
+    let end = a + 1;
+    while (isPiece(end)) end++;
+    return end - start > 1
+      ? gen.ids
+          .slice(start, end)
+          .map((id) => glyph(tokenizer.idToToken(id)))
+          .join('')
+      : null;
+  }
   function showInspector(a, pinned) {
     const span = strip.querySelector(`[data-a="${a}"]`);
     if (!span) {
@@ -230,6 +249,10 @@ async function init() {
     inspecting = pinned;
     tip.classList.toggle('pinned', pinned);
     const word = esc(glyph(tokenizer.idToToken(gen.ids[a])));
+    const whole = spelledWord(a);
+    const split = whole
+      ? `<div class="tt-dim">one piece of “${esc(whole)}”, a word too rare to have its own token</div>`
+      : '';
     const rec = gen.records[a];
     let html;
     if (!rec) {
@@ -237,12 +260,12 @@ async function init() {
         a === 0
           ? 'the first token — nothing came before it to predict it from'
           : 'scrolled out of the model’s window'
-      }</div>`;
+      }</div>${split}`;
     } else {
       const b = bits(rec);
       const verdict =
         b < 2
-          ? 'expected'
+          ? 'unsurprising'
           : b < SURPRISE_LO
             ? 'plausible'
             : b < 10
@@ -250,7 +273,7 @@ async function init() {
               : 'very surprising';
       html =
         `<div class="tt-h"><b>${word}</b> · ${fmtP(rec.p)} · rank ${rec.rank} · ${b.toFixed(1)} bits</div>` +
-        `<div class="tt-dim">${verdict} to the model${rec.chosen ? ' · you chose it' : ''}${off.size ? ' · with knockouts' : ''}</div>` +
+        `<div class="tt-dim"><span class="${b < SURPRISE_LO ? '' : 'sur'}">${verdict}</span> to the model${rec.chosen ? ' · you chose it' : ''}${off.size ? ' · with knockouts' : ''}</div>${split}` +
         `<div class="tt-sub">it expected</div><div class="tt-alts">`;
       for (const o of rec.top) {
         const same = o.id === gen.ids[a];
@@ -430,7 +453,8 @@ async function init() {
     $('scrub').value = t;
     document.body.classList.toggle('pending', t < end);
     if (t === end) strip.scrollLeft = strip.scrollWidth;
-    const i = stage ?? Math.floor(t);
+    // the operation being computed: t runs from i - 1 to i while it happens
+    const i = stage ?? Math.ceil(t);
     if (i === lastStage) return;
     lastStage = i;
     const b = Math.floor((i - 1) / 2);
@@ -444,36 +468,34 @@ async function init() {
     $('scrub').setAttribute('aria-valuetext', name);
     const points = snapshot.activations.checkpoints;
     const leader = points[Math.min(i, end - 1)].top[0];
-    const word = tokenizer.idToToken(leader.id);
+    const word = showToken(tokenizer.idToToken(leader.id));
     const query = snapshot.windowTokens.at(-1);
     let message;
-    if (!i)
+    if (!i) {
+      const n = snapshot.windowTokens.length;
       message =
-        '“' +
-        query +
-        '” starts as 96 numbers for the token and its position. Click a block to zoom or hover over the river to trace a prediction.';
-    else if (i === end)
+        `The model sees ${n} token${n === 1 ? '' : 's'}: words, or pieces of rare ones. ` +
+        `Each becomes 96 numbers. We follow the last, “${query}”.` +
+        (gen.generatedCount === 1 ? ' Click a block to look inside.' : '');
+    } else if (i === end)
       message =
         (snapshot.candidates == null
           ? 'Held fixed'
-          : 'Selected from ' +
-            snapshot.candidates +
-            ' eligible token' +
-            (snapshot.candidates === 1 ? '' : 's')) +
-        ' · “' +
-        snapshot.token +
-        '” joins the input for the next prediction.';
+          : snapshot.candidates === 1
+            ? 'Only one likely token'
+            : `Drawn at random from ${snapshot.candidates} likely tokens`) +
+        ` · “${snapshot.token}” joins the text, and it all runs again.`;
     else {
       const before = points[i - 1].top[0];
       const fmt = (p) => (p < 0.0001 ? '<0.01%' : (p * 100).toFixed(2) + '%');
       message =
         (i % 2
-          ? 'Four heads mix information from the context.'
-          : '384 neurons update the vector for “' + query + '”.') +
+          ? readingMessage(b)
+          : `Works on “${query}” alone, with 384 neurons.`) +
         ' ' +
-        (i === end - 1 ? 'Final' : 'Preview') +
-        ' · “' +
-        tokenizer.idToToken(before.id) +
+        (i === end - 1 ? 'Final guess' : 'Guess so far') +
+        ': “' +
+        showToken(tokenizer.idToToken(before.id)) +
         '” ' +
         fmt(before.prob) +
         ' → ' +
@@ -484,6 +506,21 @@ async function init() {
     guide.update(i);
   }
 
+  // Which word block b's attention draws on most, averaged over its live heads.
+  function readingMessage(b) {
+    const live = snapshot.attention[b].filter(
+      (_, h) => !off.has(`a${b}`) && !off.has(`a${b}h${h}`),
+    );
+    if (!live.length) return 'Muted, so it ignores the text.';
+    const weights = snapshot.windowTokens.map(
+      (_, i) =>
+        live.reduce((sum, head) => sum + head[snapshot.lastPos][i], 0) /
+        live.length,
+    );
+    const i = weights.indexOf(Math.max(...weights));
+    return `Reads the text above, mostly “${snapshot.windowTokens[i]}”${i === snapshot.lastPos ? ' itself' : ''} (${(100 * weights[i]).toFixed(0)}%).`;
+  }
+
   function syncTransport() {
     const label = !userPaused ? 'Pause' : elapsed >= end ? 'Replay' : 'Play';
 
@@ -492,8 +529,10 @@ async function init() {
 
     showTokenCount();
   }
+  let ranOut = false; // stopped at the end of a step, not by the user
   function setPaused(v) {
     userPaused = v;
+    ranOut = false;
     prevTime = performance.now();
     syncTransport();
   }
@@ -505,6 +544,7 @@ async function init() {
     syncTransport();
   }
   function present(snap, finished = false) {
+    finished ||= matchMedia('(prefers-reduced-motion: reduce)').matches;
     hasStep = true;
     renderer.pushStep(snap);
     snapshot = snap;
@@ -513,11 +553,7 @@ async function init() {
     seek(finished ? end : 0);
     renderStrip();
     strip.scrollLeft = strip.scrollWidth;
-    setPaused(
-      !$('guide').hidden ||
-        finished ||
-        matchMedia('(prefers-reduced-motion: reduce)').matches,
-    );
+    setPaused(!$('guide').hidden || finished);
   }
   function replay() {
     seek(0);
@@ -529,13 +565,13 @@ async function init() {
   }
   $('play').onclick = toggle;
   $('replay').onclick = replay;
-  $('next').onclick = advanceOne;
+  $('next').onclick = () => advanceOne();
   $('scrub').oninput = (e) => {
     pause();
     seek(+e.target.value);
   };
   $('loop').onchange = (e) => {
-    if (e.target.checked && elapsed >= end) advanceOne();
+    if (e.target.checked && elapsed >= end) advanceOne(true);
   };
   window.addEventListener('keydown', (e) => {
     if (
@@ -582,7 +618,7 @@ async function init() {
         const text = promptEl.value.trim() || DEFAULT_PROMPT;
         promptEl.value = text;
         restart(text);
-        advanceOne();
+        advanceOne(true);
         editing = false;
         promptEl.blur();
         showTokenCount();
@@ -600,20 +636,23 @@ async function init() {
     });
   }
 
-  function advanceOne() {
+  // If the user paused, show the next step already finished instead of playing it.
+  function advanceOne(play = !userPaused || ranOut) {
     hideInspector();
     if (gen.generatedCount >= LOOP_AFTER) restart(prompt);
-    present(gen.step(sampling()));
+    present(gen.step(sampling()), !play);
   }
   function tick(now) {
     const dt =
       Math.max(0, Math.min(100, now - prevTime)) * parseFloat($('rate').value);
     prevTime = now;
     if (!isPaused() && !renderer.inspectingRiver) {
-      if (elapsed < end) {
+      if (elapsed === 0 && headEnd == null && hold < INPUT_MS) hold += dt;
+      else if (elapsed < end) {
+        hold = 0;
         elapsed = Math.min(
           headEnd ?? end,
-          elapsed + dt / (headEnd == null ? 950 : 8000),
+          elapsed + dt / (headEnd == null ? STEP_MS : 8000),
         );
         if (elapsed === headEnd) {
           headEnd = null;
@@ -622,8 +661,10 @@ async function init() {
         updatePlayback(elapsed);
       }
       if (elapsed >= end) {
-        if (!$('loop').checked) pause();
-        else if ((hold += dt) >= 1200) advanceOne();
+        if (!$('loop').checked) {
+          pause();
+          ranOut = true;
+        } else if ((hold += dt) >= 1200) advanceOne();
       }
     }
     requestAnimationFrame(tick);
@@ -636,7 +677,7 @@ async function init() {
   window.__setPrompt = (t) => {
     const text = String(t).trim() || DEFAULT_PROMPT;
     restart(text);
-    advanceOne();
+    advanceOne(true);
     if (promptEl) promptEl.value = text;
     showTokenCount();
   };

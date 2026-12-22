@@ -25,6 +25,7 @@
 import {makeBlockFlow} from './blockFlow.js';
 import {makeHeadTrace} from './headTrace.js';
 import {makeLandscape} from './overview.js';
+import {showToken} from './tokenizer.js';
 
 const NB = 16; // |weight| buckets per sign
 const EDGE_BUCKET_FLOOR = 8; // Skip the weaker half of each matrix. What remains
@@ -101,14 +102,10 @@ function divColor(v, scale) {
   const t = clamp(v / scale, -1, 1);
   return t >= 0 ? lerpRGB(C_ZERO, C_POS, t) : lerpRGB(C_ZERO, C_NEG, -t);
 }
-// token -> on-screen glyph: ◌ for <UNK>, "·x" for a "##x" continuation piece.
-const dispToken = (t) =>
-  !t ? '' : t.startsWith('##') ? '·' + t.slice(2) : t === '<UNK>' ? '◌' : t;
 
 export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   const ctx = canvas.getContext('2d');
 
-  // Top text strip + attention-arc overlay (DOM text, canvas arcs aligned to it).
   const ioEl = document.getElementById('io');
   // World DOM layer: children positioned in world coords, transformed in lockstep
   // with the canvas so they pan/zoom together. Built once layout is known below.
@@ -153,7 +150,24 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   const yAttn = -(SPINE_H / 2 + GAP + ATTN_H / 2);
   const yMlp = SPINE_H / 2 + GAP + MLP_H / 2;
   const slotX = (s) => s * CX;
-  const landscape = makeLandscape(ctx, vocab, 4 * CX, L * 2);
+  // Where the bottom of a word in the text at the top falls in the world. Words
+  // scrolled out of view count as just off the edge they went past.
+  const strip = document.getElementById('strip');
+  function underWord(el) {
+    const word = el.getBoundingClientRect(),
+      box = strip.getBoundingClientRect();
+    return toWorld(
+      clamp((word.left + word.right) / 2, box.left, box.right),
+      word.bottom,
+    );
+  }
+  const landscape = makeLandscape(ctx, vocab.map(showToken), 4 * CX, L * 2, {
+    words: () => [...strip.querySelectorAll('[data-w]')].map(underWord),
+    next: () => {
+      const el = strip.querySelector('.n');
+      return el && underWord(el);
+    },
+  });
   let onSeek, onPlayHead;
   const heads = new Uint8Array(L);
   const flow = makeBlockFlow({
@@ -397,7 +411,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   );
   let hoverNeuron = null; // { block, j, x, y } in world coords
 
-  const worldBounds = {x0: -690, x1: slotX(8 * L) + 1240, y0: -810, y1: 1620};
+  const worldBounds = {x0: -690, x1: slotX(8 * L) + 1240, y0: -810, y1: 1460};
 
   // ---- precompute one matrix's bucketed Path2D geometry ----
   function makeMatrix(src, dst, W, din, dout, block, name) {
@@ -625,7 +639,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
 
   // -------------------------------------------------------------- pointer ----
   // One pointer drags, two pinch-zoom (touch), and a press that doesn't move is
-  // a click: on a branch or a head's attention row it toggles that knockout.
+  // a click: it seeks the river or zooms toward what is under it.
   const pointers = new Map(); // pointerId -> {x, y} (canvas px)
   let press = null; // {x, y, moved} for the current single-pointer press
   let pinchPrev = null; // {d, cx, cy} for the current two-pointer gesture
@@ -704,7 +718,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     if (!pointers.has(e.pointerId)) return;
     if (isClick && press && !press.moved && pointers.size === 1) {
       const w = toWorld(press.x, press.y);
-      const hit = hitTarget(w);
       if (landscape.riverAt(w)) onSeek?.(landscape.nearest(w));
       else if (view.scale < 0.665 && Math.abs(w.y) < 810) {
         if (w.x < 0) {
@@ -723,7 +736,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
           } else gotoStage(op + 1);
           onSeek?.(op);
         }
-      } else if (hit && onToggle) onToggle(hit.key);
+      }
       if (e.pointerType === 'mouse')
         updateHover(press.x, press.y, e.clientX, e.clientY);
     }
@@ -734,25 +747,22 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     if (pointers.size === 0) press = null;
   }
   canvas.addEventListener('dblclick', (e) => {
-    // a double-click on a knockout target is two toggles, not a refit
     const w = toWorld(localXY(e).x, localXY(e).y);
-    if (!landscape.riverAt(w) && !hitTarget(w)) resetView(true);
+    if (!landscape.riverAt(w)) resetView(true);
   });
   canvas.addEventListener('pointerup', (e) => endPointer(e, true));
   canvas.addEventListener('pointercancel', (e) => endPointer(e, false));
   canvas.addEventListener('pointerleave', () => {
     hoverNeuron = null;
-    hoverTarget = null;
     landscape.track({x: -1});
     hideNeuronTip();
   });
 
   // ---- knockouts: switch a branch or a head off and watch what changes ----
-  // The host owns the set (it reruns the model); the renderer only draws it and
-  // reports clicks. Keys match model.forward: a{b}, m{b}, a{b}h{h}.
+  // The host owns the set (it reruns the model); the renderer only draws it.
+  // Toggles come from the block panels and the attribution rail. Keys match model.forward: a{b}, m{b}, a{b}h{h}.
   let offSet = new Set();
   let onToggle = null;
-  let hoverTarget = null;
   const koName = (key) => {
     const m = /^([am])(\d+)(?:h(\d+))?$/.exec(key);
     if (!m) return key;
@@ -760,23 +770,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       ? `b${m[2]} head ${m[3]}`
       : `b${m[2]} ${m[1] === 'a' ? 'attn' : 'MLP'}`;
   };
-  function hitTarget(w) {
-    for (const bx of blockBoxes) {
-      const a = bx.attn,
-        mm = bx.mlp;
-      if (w.x >= a.x0 && w.x <= a.x1) {
-        for (let h = 0; h < H; h++) {
-          const yc = attnRowY(h);
-          if (Math.abs(w.y - yc) <= attnRowStep / 2)
-            return {key: `a${bx.b}h${h}`};
-        }
-        if (Math.abs(w.y - a.yc) <= a.h / 2) return {key: `a${bx.b}`};
-      }
-      if (w.x >= mm.x0 && w.x <= mm.x1 && Math.abs(w.y - mm.yc) <= mm.h / 2)
-        return {key: `m${bx.b}`};
-    }
-    return null;
-  }
   function setKnockouts(set) {
     offSet = new Set(set);
     updateKoPanel();
@@ -811,7 +804,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     const wpt = toWorld(mx, my);
     landscape.track(wpt);
     if (view.scale < 0.665 || landscape.riverAt(wpt)) {
-      hoverNeuron = hoverTarget = null;
+      hoverNeuron = null;
       canvas.style.cursor = landscape.riverAt(wpt)
         ? 'crosshair'
         : Math.abs(wpt.y) < 810
@@ -820,25 +813,8 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       hideNeuronTip();
       return;
     }
-    const tgt = hitTarget(wpt);
-    hoverTarget = tgt ? tgt.key : null;
-    canvas.style.cursor = tgt ? 'pointer' : '';
-    const koLine = tgt
-      ? `<div class="nt-ko">click: ${offSet.has(tgt.key) ? 'switch' : 'knock'} <b>${koName(tgt.key)}</b> ${offSet.has(tgt.key) ? 'back on' : 'out'}</div>`
-      : '';
-    if (!neuronLabels) {
-      neuronTip =
-        neuronTip ||
-        Object.assign(document.createElement('div'), {id: 'neuronTip'});
-      if (!neuronTip.isConnected) document.body.appendChild(neuronTip);
-      if (!tgt) {
-        hideNeuronTip();
-        return;
-      }
-      neuronTip.innerHTML = koLine;
-      placeTip(clientX, clientY);
-      return;
-    }
+    canvas.style.cursor = '';
+    if (!neuronLabels) return;
     let hit = null,
       bestDx = CX * 0.42;
     for (const c of neuronCols) {
@@ -853,18 +829,13 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     hoverNeuron = hit;
     ensureTip();
     if (!hit) {
-      if (!tgt) {
-        hideNeuronTip();
-        return;
-      }
-      neuronTip.innerHTML = koLine;
-      placeTip(clientX, clientY);
+      hideNeuronTip();
       return;
     }
     const lay = neuronLabels.layers[hit.block];
     const n = lay && lay[hit.j];
     const triggers =
-      n && n.t && n.t.length ? n.t.map(dispToken).join('  ·  ') : null;
+      n && n.t && n.t.length ? n.t.map(showToken).join('  ·  ') : null;
     let html = `<div class="nt-h">block ${hit.block} · neuron ${hit.j}</div>`;
     if (triggers) {
       html += `<div class="nt-t">fires most on:&nbsp; ${escapeHtml(triggers)}</div>`;
@@ -873,7 +844,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     } else {
       html += `<div class="nt-dim">this unit rarely fires</div>`;
     }
-    neuronTip.innerHTML = html + koLine;
+    neuronTip.innerHTML = html;
     placeTip(clientX, clientY);
   }
   const escapeHtml = (s) =>
@@ -1354,7 +1325,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       ctx.lineTo(x1, y);
       ctx.stroke();
       ctx.fillStyle = rgba(C_GHOST, 0.7);
-      ctx.fillText(dispToken(ghostList[i].token), x0 - 10, y);
+      ctx.fillText(showToken(ghostList[i].token), x0 - 10, y);
     }
     ctx.textAlign = 'left';
     // value-pull fans: from each lane (at the V column) up to attn out, per block,
@@ -1471,55 +1442,47 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   const C_OFF = [232, 92, 80];
   function drawKnockouts(sc) {
     const pulse = 0.75 + 0.25 * Math.sin(nowT / 380);
-    for (const bx of blockBoxes) {
-      for (const kind of ['a', 'm']) {
-        const key = `${kind}${bx.b}`;
-        const r = kind === 'a' ? bx.attn : bx.mlp;
-        const off = offSet.has(key);
-        if (!off && hoverTarget !== key) continue;
+    for (const key of offSet) {
+      const [, kind, b, h] = /^([am])(\d+)(?:h(\d+))?$/.exec(key);
+      const {attn, mlp} = blockBoxes[b];
+      if (h == null) {
+        const r = kind === 'a' ? attn : mlp;
         roundRect(r.x0, r.yc - r.h / 2, r.x1 - r.x0, r.h, 26);
         ctx.lineWidth = 2.5 / sc;
-        if (off) {
-          ctx.fillStyle = 'rgba(8,6,5,0.62)';
-          ctx.fill();
-          ctx.setLineDash([14 / sc, 9 / sc]);
-          ctx.strokeStyle = rgba(C_OFF, 0.85 * pulse);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.font = `600 ${Math.max(44, 13 / sc)}px ui-monospace, Menlo, monospace`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillStyle = rgba(C_OFF, 0.95);
-          ctx.fillText('OFF', r.x0 + CX * 2, r.yc); // clear of the branch watermark
-        } else {
-          ctx.strokeStyle = 'rgba(255,236,190,0.55)';
-          ctx.stroke();
-        }
+        ctx.fillStyle = 'rgba(8,6,5,0.62)';
+        ctx.fill();
+        ctx.setLineDash([14 / sc, 9 / sc]);
+        ctx.strokeStyle = rgba(C_OFF, 0.85 * pulse);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = `600 ${Math.max(44, 13 / sc)}px ui-monospace, Menlo, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = rgba(C_OFF, 0.95);
+        ctx.fillText('OFF', r.x0 + CX * 2, r.yc); // clear of the branch watermark
+        continue;
       }
-      for (let h = 0; h < H; h++) {
-        const key = `a${bx.b}h${h}`;
-        const off = offSet.has(key);
-        if (!off && hoverTarget !== key) continue;
-        const yTop = attnRowY(h) - ATTN_ROW_H / 2,
-          w = bx.attn.x1 - bx.attn.x0;
-        ctx.lineWidth = 1.5 / sc;
-        if (off) {
-          ctx.fillStyle = 'rgba(8,6,5,0.7)';
-          ctx.fillRect(bx.attn.x0, yTop, w, ATTN_ROW_H);
-          ctx.strokeStyle = rgba(C_OFF, 0.9);
-          ctx.beginPath();
-          ctx.moveTo(bx.attn.x0, yTop + ATTN_ROW_H / 2);
-          ctx.lineTo(bx.attn.x1, yTop + ATTN_ROW_H / 2);
-          ctx.stroke();
-          ctx.font = `600 ${Math.max(12, 10 / sc)}px ui-monospace, Menlo, monospace`;
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillStyle = rgba(C_OFF, 0.95);
-          ctx.fillText('off', bx.attn.x1 + 8, yTop + ATTN_ROW_H / 2);
-        }
-        ctx.strokeStyle = off ? rgba(C_OFF, 0.9) : 'rgba(255,236,190,0.7)';
-        ctx.strokeRect(bx.attn.x0 - 2, yTop - 2, w + 4, ATTN_ROW_H + 4);
-      }
+      const y = attnRowY(+h),
+        w = attn.x1 - attn.x0;
+      ctx.lineWidth = 1.5 / sc;
+      ctx.fillStyle = 'rgba(8,6,5,0.7)';
+      ctx.fillRect(attn.x0, y - ATTN_ROW_H / 2, w, ATTN_ROW_H);
+      ctx.strokeStyle = rgba(C_OFF, 0.9);
+      ctx.beginPath();
+      ctx.moveTo(attn.x0, y);
+      ctx.lineTo(attn.x1, y);
+      ctx.stroke();
+      ctx.strokeRect(
+        attn.x0 - 2,
+        y - ATTN_ROW_H / 2 - 2,
+        w + 4,
+        ATTN_ROW_H + 4,
+      );
+      ctx.font = `600 ${Math.max(12, 10 / sc)}px ui-monospace, Menlo, monospace`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = rgba(C_OFF, 0.95);
+      ctx.fillText('off', attn.x1 + 8, y);
     }
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -1544,13 +1507,15 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   // an offscreen blur pass: cheaper, no ctx.filter dependency, and it reads as
   // light rather than as a soft copy of the dot. It swells as the wave arrives,
   // so the answer lights up when the computation actually reaches it.
+  // 0 until the last block finishes, so the answer is not given away early.
+  const outputShown = () =>
+    clamp((progress * (2 * L + 1) - 2 * L) * 10 + 1, 0, 1);
+  const tokenPicked = () => progress * (2 * L + 1) > 2 * L;
   function drawOutputBloom() {
     if (!topOutputs.length) return;
     const maxP = topOutputs[0].prob || 1;
-    const arrive =
-      waveFront === Infinity
-        ? 1
-        : clamp((waveFront - outX) / (CX * 1.2) + 0.5, 0, 1);
+    const arrive = outputShown(),
+      picked = tokenPicked();
     if (arrive <= 0.01) return;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -1558,10 +1523,11 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       const o = topOutputs[i],
         y = outYs[i];
       const t = clamp(o.prob / maxP, 0, 1);
-      if (t < 0.05 && !o.sampled) continue;
-      const r = lerp(3, 13, t) * (o.sampled ? 5.5 : 3.2);
-      const col = o.sampled ? [255, 226, 158] : C_POS;
-      const peak = (o.sampled ? 0.62 : 0.22) * (0.35 + 0.65 * t) * arrive;
+      if (t < 0.05 && !(o.sampled && picked)) continue;
+      const r = lerp(3, 13, t) * (o.sampled && picked ? 5.5 : 3.2);
+      const col = o.sampled && picked ? [255, 226, 158] : C_POS;
+      const peak =
+        (o.sampled && picked ? 0.62 : 0.22) * (0.35 + 0.65 * t) * arrive;
       const g = ctx.createRadialGradient(outX, y, 0, outX, y, r);
       g.addColorStop(0, rgba(col, peak));
       g.addColorStop(0.42, rgba(col, peak * 0.3));
@@ -1576,11 +1542,13 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
 
   function drawOutput(sc) {
     if (!topOutputs.length) return;
+    const arrive = outputShown(),
+      picked = tokenPicked();
     const maxP = topOutputs[0].prob || 1;
     for (let i = 0; i < topOutputs.length && i < N_OUT; i++) {
       const o = topOutputs[i],
         y = outYs[i];
-      const t = clamp(o.prob / maxP, 0, 1);
+      const t = arrive * clamp(o.prob / maxP, 0, 1);
       ctx.lineWidth = 1 / sc; // reset: the sampled node below thickens it
       ctx.strokeStyle = rgba(C_POS, (0.1 + 0.65 * t) * 0.8);
       ctx.beginPath();
@@ -1590,9 +1558,12 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       const r = lerp(3, 13, t);
       ctx.beginPath();
       ctx.arc(outX, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = rgba(o.sampled ? [255, 224, 150] : C_POS, 0.3 + 0.7 * t);
+      ctx.fillStyle = rgba(
+        o.sampled && picked ? [255, 224, 150] : C_POS,
+        0.3 + 0.7 * t,
+      );
       ctx.fill();
-      if (o.sampled) {
+      if (o.sampled && picked) {
         ctx.lineWidth = 2.4 / sc;
         ctx.strokeStyle = rgba([255, 244, 205], 1);
         ctx.stroke();
@@ -1896,7 +1867,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
           continue;
         }
         tokEl.style.display = '';
-        tokEl.textContent = dispToken(tok);
+        tokEl.textContent = showToken(tok);
         tokEl.style.left = `${x0 + (kb + 0.5) * cellW}px`;
       }
     }
@@ -1932,7 +1903,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       }
       el.style.display = '';
       el.classList.toggle('sampled', !!o.sampled);
-      el.textContent = `${dispToken(o.token)}  ${(o.prob * 100).toFixed(1)}%${o.rank > N_OUT ? ` · rank ${o.rank}` : ''}`;
+      el.textContent = `${showToken(o.token)}  ${(o.prob * 100).toFixed(1)}%${o.rank > N_OUT ? ` · rank ${o.rank}` : ''}`;
     }
   }
 
@@ -2062,7 +2033,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       // temperature 0.8 is often not the lens's top-1. Attributing what the
       // model actually said is the more useful question; naming it avoids the
       // two panels looking like they disagree.
-      attribCap.innerHTML = `logit contributions to <b>${escapeHtml(dispToken(token) || '?')}</b>`;
+      attribCap.innerHTML = `logit contributions to <b>${escapeHtml(token || '?')}</b>`;
     }
     // rank by magnitude — a large negative push is as interesting as a positive
     const ranked = attribData.parts
@@ -2153,7 +2124,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     const want = it.top[0];
     const nowP = it.now[want.id];
     const top = topOutputs[0];
-    const tok = (id) => `<b>${escapeHtml(dispToken(vocab[id]))}</b>`;
+    const tok = (id) => `<b>${escapeHtml(showToken(vocab[id]))}</b>`;
     const row = (label, id, p) =>
       `<div><span>${label}</span><em>${tok(id)}</em><i>${fmtPct(p)}</i></div>`;
     koCmp.innerHTML =
@@ -2186,7 +2157,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
         }
         rows[r].row.style.display = '';
         rows[r].row.classList.toggle('locked', o.id === finalId);
-        rows[r].tok.textContent = dispToken(vocab[o.id]);
+        rows[r].tok.textContent = showToken(vocab[o.id]);
         rows[r].pct.textContent = fmtPct(o.prob);
         rows[r].bar.style.width =
           `calc(${(clamp(o.prob / maxP, 0, 1) * 100).toFixed(1)}% - 6px)`;
