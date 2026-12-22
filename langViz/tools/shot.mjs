@@ -103,7 +103,10 @@ page.on('console', (m) => {
 });
 page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message));
 
-await page.goto(`http://localhost:${port}/`, {waitUntil: 'networkidle'});
+// a prompt in the URL keeps the tour from opening
+await page.goto(`http://localhost:${port}/?p=And+it+came+to`, {
+  waitUntil: 'networkidle',
+});
 
 // parity mode: `node tools/shot.mjs parity "Thus saith the LORD"` prints the
 // browser's top-10 next-token logits to compare against parity.py.

@@ -264,7 +264,7 @@ export function makeGuide({
         visual =
           '<div class="calc">Fixed token · ' + escape(s.token) + '</div>';
         note =
-          'This token was manually chosen or held fixed during a knockout. There was no random draw for this comparison.';
+          'There was no random draw here. This token was the top guess, your own pick, or held fixed during a knockout.';
       }
     }
     lesson.innerHTML =

@@ -321,6 +321,7 @@
 <body>
   <main id="journey">
     <header><strong>lang<span>Viz</span></strong><small>TINY GPT · KJV</small>
+      <button id="tourOpen">Tour</button>
       <button id="learn" aria-expanded="false">Show math</button>
       <button id="analysisPanel" aria-expanded="false">Attribution</button>
     </header>
@@ -332,6 +333,18 @@
       <button id="plus" aria-label="Zoom in">+</button>
     </nav>
     <footer>
+      <section id="tour" aria-labelledby="tourTitle" hidden>
+        <div id="tourHead"><h2 id="tourTitle"></h2><small id="tourCount"></small></div>
+        <p id="tourText" aria-live="polite"></p>
+        <div id="tourRow">
+          <div id="tourChoices"></div>
+          <div id="tourNav">
+            <button id="tourSkip">Skip tour</button>
+            <button id="tourBack">← Back</button>
+            <button id="tourNext"></button>
+          </div>
+        </div>
+      </section>
       <div id="riverReadout" hidden></div><div id="caption"><strong id="depth"></strong><span id="explain"></span></div>
       <input id="scrub" type="range" min="0" step="0.001" value="0" aria-label="Scrub through this token">
       <div id="controls">
@@ -349,6 +362,7 @@
       <label for="prompt">prompt</label>
       <input id="prompt" disabled type="text" spellcheck="false" autocomplete="off" />
       <span id="promptHint"></span>
+      <div id="examples"></div>
     </div>
     <div id="strip"></div>
     <span class="model-note" id="samplingNote"></span>

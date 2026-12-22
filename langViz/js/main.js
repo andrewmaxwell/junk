@@ -9,8 +9,19 @@ import {makeGenerator} from './generate.js';
 import {makeRenderer} from './renderer.js';
 
 import {makeGuide} from './guide.js';
+import {makeTour} from './tour.js';
 
 const DEFAULT_PROMPT = 'And it came to';
+// Offered while the prompt box has focus: a text, and why it is worth a look.
+const EXAMPLES = [
+  [DEFAULT_PROMPT, 'nearly certain of the next word'],
+  ['And Jesus', 'many words could follow'],
+  ['Thus saith the dog', 'one word surprises it'],
+  ['the king of Babylon, Nebuchadnezzar the king of', 'reuses what you said'],
+  ['And God said, Let there be', 'a famous verse it did not memorize'],
+  ['The programmer said unto the', 'spells out a word it never learned'],
+];
+const TOUR_SEEN = 'langViz.tourSeen';
 // Sampling. MIN_P replaces top-k: it keeps every token within MIN_P x the top
 // token's probability, so the candidate set narrows when the model is sure and
 // widens when it isn't. REP_PENALTY subtracts a flat logit from whole words
@@ -107,6 +118,7 @@ async function init() {
   const off = new Set((params.get('off') || '').split(',').filter(validKey));
   renderer.setKnockouts(off);
   function saveUrl() {
+    if (tour.active) return;
     const q = new URLSearchParams();
     if (prompt !== DEFAULT_PROMPT) q.set('p', prompt);
     if (off.size) q.set('off', [...off].sort().join(','));
@@ -217,6 +229,7 @@ async function init() {
   let tipAbs = -1; // absolute index shown, -1 = hidden
   // tiny probabilities read better as odds: "1 in 12k" rather than 0.008%
   const fmtP = (p) => {
+    if (p > 0.995) return `${Math.min(99.99, p * 100).toFixed(2)}%`;
     if (p >= 0.095) return `${(p * 100).toFixed(0)}%`;
     if (p >= 0.001) return `${(p * 100).toFixed(1)}%`;
     const n = 1 / p,
@@ -452,6 +465,7 @@ async function init() {
     renderer.seek(t, end - 1);
     $('scrub').value = t;
     document.body.classList.toggle('pending', t < end);
+    if (t === end) tour.arrived();
     if (t === end) strip.scrollLeft = strip.scrollWidth;
     // the operation being computed: t runs from i - 1 to i while it happens
     const i = stage ?? Math.ceil(t);
@@ -481,9 +495,11 @@ async function init() {
       message =
         (snapshot.candidates == null
           ? 'Held fixed'
-          : snapshot.candidates === 1
-            ? 'Only one likely token'
-            : `Drawn at random from ${snapshot.candidates} likely tokens`) +
+          : !snapshot.lottery
+            ? 'Its top guess'
+            : snapshot.candidates === 1
+              ? 'Only one likely token'
+              : `Drawn at random from ${snapshot.candidates} likely tokens`) +
         ` · “${snapshot.token}” joins the text, and it all runs again.`;
     else {
       const before = points[i - 1].top[0];
@@ -581,6 +597,8 @@ async function init() {
       e.target.matches('input:not(#scrub),select')
     )
       return;
+    if (tour.active && e.key === '.') return;
+    if (tour.active && e.key === 'Escape') return tour.close();
     if (e.key === 'Escape' || e.key === '0') {
       if (!$('guide').hidden) $('learn').click();
       else if (document.body.classList.contains('analysis'))
@@ -615,13 +633,8 @@ async function init() {
     promptEl.addEventListener('keydown', (e) => {
       e.stopPropagation(); // the stage rail listens for arrow keys on window
       if (e.key === 'Enter') {
-        const text = promptEl.value.trim() || DEFAULT_PROMPT;
-        promptEl.value = text;
-        restart(text);
-        advanceOne(true);
-        editing = false;
+        runPrompt(promptEl.value);
         promptEl.blur();
-        showTokenCount();
       } else if (e.key === 'Escape') {
         promptEl.value = prompt; // discard the edit
         editing = false;
@@ -629,11 +642,38 @@ async function init() {
         showTokenCount();
       }
     });
+    const examples = $('examples');
+    for (const [text, why] of EXAMPLES) {
+      const b = document.createElement('button');
+      b.append(
+        text,
+        Object.assign(document.createElement('span'), {textContent: why}),
+      );
+      b.onclick = () => {
+        runPrompt(text);
+        document.activeElement.blur();
+      };
+      examples.append(b);
+    }
+    // keep the box focused, and so the list open, until the click lands
+    examples.addEventListener('pointerdown', (e) => e.preventDefault());
+    examples.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') e.target.blur();
+    });
     promptEl.addEventListener('blur', () => {
       promptEl.value = prompt; // an uncommitted edit is not what is running
       editing = false;
       showTokenCount();
     });
+  }
+
+  function runPrompt(value) {
+    const text = value.trim() || DEFAULT_PROMPT;
+    if (promptEl) promptEl.value = text;
+    editing = false;
+    restart(text);
+    advanceOne(true);
   }
 
   // If the user paused, show the next step already finished instead of playing it.
@@ -661,7 +701,9 @@ async function init() {
         updatePlayback(elapsed);
       }
       if (elapsed >= end) {
-        if (!$('loop').checked) {
+        if (tour.repeats) {
+          if ((hold += dt) >= 1200) replay();
+        } else if (tour.active || !$('loop').checked) {
           pause();
           ranOut = true;
         } else if ((hold += dt) >= 1200) advanceOne();
@@ -669,18 +711,69 @@ async function init() {
     }
     requestAnimationFrame(tick);
   }
-  advanceOne();
+
+  // ---- tour ----
+  // Put the app in a state for a step of the tour: a text, with parts knocked
+  // out, stopped before the prediction ('start') or after it ('end'), playing
+  // it, or playing only the draw. It takes the top word unless `random`.
+  function runForTour(text, {at = 'end', off: keys = [], random = false} = {}) {
+    hideInspector();
+    renderer.resetView(true); // in case they zoomed in to look around
+    off.clear();
+    for (const key of keys) off.add(key);
+    renderer.setKnockouts(off);
+    restart(text);
+    if (promptEl) promptEl.value = text;
+    const top = {temperature: 0, repPenalty: 0};
+    const snap = gen.step({...sampling(), ...(random ? {} : top)});
+    present(snap, at === 'end');
+    if (at === 'start') {
+      seek(0);
+      pause();
+    } else if (at === 'draw' && !userPaused) seek(end - 1);
+    return snap;
+  }
+  const tour = makeTour({
+    run: runForTour,
+    chance: (p) => fmtP(p).replace(/k$/, ' thousand').replace(/M$/, ' million'),
+    idOf: (word) => tokenizer.stoi.get(word),
+    leave(finished) {
+      try {
+        localStorage.setItem(TOUR_SEEN, '1');
+      } catch {
+        // storage is blocked, so the tour will open again next time
+      }
+      if (finished && promptEl) {
+        saveUrl();
+        promptEl.focus();
+        promptEl.select();
+      } else {
+        off.clear();
+        renderer.setKnockouts(off);
+        runPrompt(DEFAULT_PROMPT);
+      }
+    },
+  });
+  $('tourOpen').onclick = () => {
+    if (!$('guide').hidden) $('learn').click();
+    if (document.body.classList.contains('analysis'))
+      $('analysisPanel').click();
+    tour.open();
+  };
+  // Greet a first visit with it, unless the link asks for something specific.
+  let greet = !location.search;
+  try {
+    greet &&= !localStorage.getItem(TOUR_SEEN);
+  } catch {
+    // storage is blocked: greet every time
+  }
+  if (greet) tour.open();
+  else advanceOne();
   requestAnimationFrame(tick);
 
   // dev handles: renderer for screenshot framing, parity vs parity.py
   window.__viz = renderer;
-  window.__setPrompt = (t) => {
-    const text = String(t).trim() || DEFAULT_PROMPT;
-    restart(text);
-    advanceOne(true);
-    if (promptEl) promptEl.value = text;
-    showTokenCount();
-  };
+  window.__setPrompt = (t) => runPrompt(String(t));
   window.__parityCheck = function (text = 'Thus saith the LORD') {
     const ids = tokenizer.encode(text);
     const {logits} = model.forward(ids);

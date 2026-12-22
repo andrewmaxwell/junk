@@ -8,5 +8,6 @@
 - The JS was never Prettier-formatted before the formatting-only commit; keep formatting changes in their own commits so feature diffs stay readable.
 - Playback time `t` runs from i-1 to i while operation i is computed, so the current operation is `Math.ceil(t)` everywhere (caption, block title, block panels). Nothing on the overview may show a result before `t` reaches it, except while a ribbon is hovered.
 - `present(snap, finished)` with `finished` lands at the end of the step, paused. Next token does that when the user paused.
+- The tour (`js/tour.js`) runs steps through `runForTour`, which takes the top word instead of sampling. Any URL query keeps it from opening, which `tools/shot.mjs` relies on; `recordPreviews.js` clicks Skip.
 - Clicks on the canvas only seek or zoom. They never knock anything out.
 - Keep it from becoming a firehose: each piece of information appears once. The logit lens lives only in the rail and attribution only in the rail panel plus branch tint (in-world duplicates were removed on purpose). Explanation goes where the question comes up (the knockout panel's sentence shows only after a click; the attribution footer invites knockouts), not in new always-on text.

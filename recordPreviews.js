@@ -22,6 +22,8 @@ const MIN_FRAMES = 30; // fewer changed frames than this is a jump or two, not m
 // before recording (ms), and act runs on the page after loading.
 const setup = {
   lambdagator: {warmup: 300, act: (page) => page.click('#watch')},
+  // past the tour that greets a first visit
+  langViz: {act: (page) => page.click('#tourSkip')},
   bz: {warmup: 8000}, // let the broken fronts curl up into spirals
   // stirred crescents swimming and leaving trails, without the hint and the info card
   reactionDiffusion: {

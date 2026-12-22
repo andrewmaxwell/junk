@@ -9,6 +9,19 @@ attention layer runs, curves drop from the words it reads into its four heads, a
 thick as the attention each word gets. The chosen token then flies up to join the
 text. Continuous playback starts automatically. Turn it off to pause after each selection. Edit the prompt and press Enter to try another context.
 
+## The tour
+
+A first visit opens with six short steps in place of the footer: guess the next
+word, reveal the context one word at a time, turn attention off, compare what the
+model learned with what the text tells it, draw several words from the same odds,
+and surprise it. **Skip tour** or Esc leaves, **Tour** brings it back, and a link
+with a prompt in it skips the greeting. The percentages come from the run on
+screen, but the wording around them was written for these weights, so replay it
+after a retrain. “352 times” is a count of the training text.
+
+Focusing the prompt box lists a few texts worth trying (`EXAMPLES` in
+`js/main.js`).
+
 ## Follow a token
 
 - Pause or replay the same sampled token. Drag the slider or use the left
@@ -347,6 +360,7 @@ js/generate.js    autoregressive loop, sliding 64-token window, temperature/top-
 js/renderer.js    the visualization: canvas net + DOM world-layer (labels, output, attn), pan/zoom
 js/overview.js    overview: branches, attention curves from the text, prediction river
 js/guide.js       optional calculation inspector
+js/tour.js        first-visit tour: the steps and their card
 js/main.js        generation loop + builds the text strip + window.__viz / __parityCheck
 tools/shot.mjs    self-contained headless screenshot / parity / perf harness
 tools/*.test.mjs  node --test: sampling (mock model) + knockout/prediction invariants (real weights)
