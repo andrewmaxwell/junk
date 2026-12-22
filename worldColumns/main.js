@@ -439,8 +439,14 @@ function pan(dt) {
 // Moves the view, keeping the point the camera looks at over the map.
 function slide(step) {
   const to = controls.target.clone().add(step);
-  to.x = THREE.MathUtils.clamp(to.x, -WORLD / 2, WORLD / 2);
-  to.z = THREE.MathUtils.clamp(to.z, (-ny * CELL) / 2, (ny * CELL) / 2);
+  // Turning about a spot can leave it off the map; it just can't go farther.
+  for (const [axis, half] of [
+    ['x', WORLD / 2],
+    ['z', (ny * CELL) / 2],
+  ]) {
+    const edge = Math.max(half, Math.abs(controls.target[axis]));
+    to[axis] = THREE.MathUtils.clamp(to[axis], -edge, edge);
+  }
   step.subVectors(to, controls.target);
   controls.target.add(step);
   camera.position.add(step);
@@ -779,12 +785,14 @@ function viewRegion(camera) {
   }
   const span = Math.max(...xs) - Math.min(...xs);
   const margin = span * 0.15 + heightOf(1) * 2;
-  return [
+  const seen = [
     Math.max(Math.min(...xs) - margin, whole[0]),
     Math.max(Math.min(...zs) - margin, whole[1]),
     Math.min(Math.max(...xs) + margin, whole[2]),
     Math.min(Math.max(...zs) + margin, whole[3]),
   ];
+  // Turned to face nothing but open sea: keep the whole map ready.
+  return seen[0] < seen[2] && seen[1] < seen[3] ? seen : whole;
 }
 
 // --- level of detail -------------------------------------------------------
@@ -864,10 +872,10 @@ function plan(map, view, pixels) {
   const [x0, z0, x1, z1] = view.region;
   const fine = Math.max(1, Math.round(blockAt(near)));
   let block = fine * Math.max(1, Math.round(blockAt(split) / fine));
-  const span = (lo, hi, size, n) => [
-    Math.max(0, Math.floor(lo / size)),
-    Math.min(Math.floor(n / (size / cell)), Math.ceil(hi / size)),
-  ];
+  const span = (lo, hi, size, n) => {
+    const end = Math.min(Math.floor(n / (size / cell)), Math.ceil(hi / size));
+    return [Math.max(0, Math.min(Math.floor(lo / size), end - 1)), end];
+  };
   let gx, gy;
   for (;;) {
     const size = block * cell;
@@ -1454,6 +1462,49 @@ function grabbed({x, y}) {
 controls._pan = () =>
   slide(grabbed(controls._panStart).sub(grabbed(controls._panEnd)));
 
+// OrbitControls turns about the middle of the view. Here the camera swings
+// around the spot where the gesture began, which stays put on screen.
+let pivot = null;
+controls.addEventListener('start', () => (pivot = null));
+function findPivot() {
+  camera.updateMatrixWorld();
+  const {x, y} = controls._rotateStart;
+  const hit = grid && pick(x, y);
+  // Not the sky, nor open sea far off toward the horizon.
+  const near =
+    hit &&
+    (Math.max(Math.abs(hit.x), Math.abs(hit.z)) < WORLD ||
+      hit.distanceTo(camera.position) < controls.getDistance() * 2);
+  return near ? hit : controls.target.clone();
+}
+const UP = new THREE.Vector3(0, 1, 0);
+const LOWEST = 0.09; // radians the camera stays above the pivot
+function swing(turn, tip) {
+  pivot ??= findPivot();
+  const {position} = camera;
+  const ahead = controls.target.clone().sub(position).normalize();
+  const flat = ahead.clone().setY(0).normalize();
+  const right = new THREE.Vector3().crossVectors(flat, UP);
+  const arm = position.clone().sub(pivot);
+  // Tip no further than straight down, the lowest view, or the pivot's level.
+  const polar = Math.acos(-ahead.y);
+  const above = Math.atan2(arm.y, -arm.dot(flat));
+  const most = Math.min(controls.maxPolarAngle - polar, above - LOWEST);
+  tip = THREE.MathUtils.clamp(
+    tip,
+    Math.min(0.01 - polar, 0),
+    Math.max(most, 0),
+  );
+  for (const v of [arm, ahead])
+    v.applyAxisAngle(right, tip).applyAxisAngle(UP, turn);
+  position.copy(pivot).add(arm);
+  // Look at a point as far off as the pivot, so zooming keeps its pace.
+  controls.target.copy(position).addScaledVector(ahead, -arm.dot(ahead));
+  camera.lookAt(controls.target);
+}
+controls._rotateLeft = (angle) => swing(-angle, 0);
+controls._rotateUp = (angle) => swing(0, -angle);
+
 // Twisting two fingers turns the map with them, on top of dragging them.
 let twist = null;
 controls.addEventListener('start', () => (twist = null));
@@ -1466,6 +1517,9 @@ controls._handleTouchMoveRotate = (e) => {
   const by = twist === null ? 0 : angle - twist;
   controls._rotateLeft(-(by - Math.PI * Math.round(by / Math.PI)));
   twist = angle;
+  // The pinch in the same move aims with the camera as it was before turning.
+  camera.updateMatrixWorld();
+  controls._updateZoomParameters(controls._rotateEnd.x, controls._rotateEnd.y);
 };
 
 // Two fingers on a trackpad arrive as scrolling, like a mouse wheel. Those
@@ -1487,7 +1541,10 @@ function isSwipe(e) {
 renderer.domElement.addEventListener(
   'wheel',
   (e) => {
-    if (e.timeStamp - lastWheel > 200) swipe = false;
+    if (e.timeStamp - lastWheel > 200) {
+      swipe = false;
+      pivot = null;
+    }
     lastWheel = e.timeStamp;
     if (e.ctrlKey || e.metaKey) swipe = false;
     else swipe ||= isSwipe(e);
@@ -1497,7 +1554,10 @@ renderer.domElement.addEventListener(
     hover = null;
     readout.hidden = true;
     const perPixel = (2 * Math.PI) / innerHeight;
+    const about = pivot; // the whole swipe turns about where it began
     controls.dispatchEvent({type: 'start'});
+    pivot = about;
+    controls._rotateStart.set(e.clientX, e.clientY);
     controls._rotateLeft(-e.deltaX * perPixel);
     controls._rotateUp(-e.deltaY * perPixel);
     controls.update();
