@@ -60,6 +60,7 @@ uniform float uStars; // brightness of the stars, 0 for none
 // and the height at which the air is thin by a factor of e.
 uniform float uHaze;
 uniform float uHazeHeight;
+uniform float uHazeGlow; // how strongly it catches the glow of columns
 uniform float uHazeStart; // world distance from the camera where it begins
 // The ground is a sea, colored by its depth from a texture laid over the
 // world from uSeaMin across uSeaSize: r is depth (0 to 1, on a square-root
@@ -279,7 +280,6 @@ vec3 stars(vec3 d) {
     * exp(-r * r) * (0.05 + pow(magnitude, 9.0)) * uStars;
 }
 
-const float GLOW_IN_HAZE = 0.7;
 // How much light gets through the haze over a distance t (in world units;
 // INF for all the way out) from height y toward d. The air thins with
 // height, so looking down passes little of it and looking across a lot.
@@ -331,7 +331,7 @@ vec3 hazeAlong(vec3 o, vec3 d, float near, float far, float u) {
       glow += glowUnder(uDetailPower, uDetailPowerLevels, toDetail(p).xz, uCell / uDetailScale);
     sum += glow * exp(-p.y * uCell / uHazeHeight);
   }
-  return c + vec3(1.0, 0.5, 0.2) * sum / 4.0 * uGlow * GLOW_IN_HAZE;
+  return c + vec3(1.0, 0.5, 0.2) * sum / 4.0 * uGlow * uHazeGlow;
 }
 
 vec3 seaColor(vec3 p) {
@@ -1178,6 +1178,7 @@ export function createPathTracer(renderer) {
       uStars: {value: 0},
       uHaze: {value: 0},
       uHazeHeight: {value: 1},
+      uHazeGlow: {value: 0},
       uHazeStart: {value: 0},
       uSea: {value: flatSea},
       uSeaMin: {value: new THREE.Vector2()},

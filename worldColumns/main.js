@@ -49,6 +49,10 @@ const MONTHS =
     ' ',
   );
 const monthName = (period) => MONTHS[Number(period) - 1];
+// The year a month falls in: they run from one November to the next October.
+const monthYear = (period) =>
+  +meta.start.slice(0, 4) + (period < meta.start.slice(5, 7) ? 1 : 0);
+const miles = (depth) => `${Math.round((depth * 3) / 1.609)} mi`;
 function formatDate(iso) {
   const [y, m, d] = iso.split('-').map(Number);
   return `${MONTHS[m - 1].slice(0, 3)} ${d}, ${y}`;
@@ -89,13 +93,14 @@ const MAPS = {
     // shrinks a city to a stub among its dark neighbours, and the brightest
     // cell makes every block with a lit village tall.
     power: 2,
-    peak: true, // city labels quote the brightest cell nearby
+    peak: 3, // city labels quote the brightest cell nearby
     night: true,
     ranges: {low: [0, 100, 1], high: [100, 10]},
     settings: {low: 3, gamma: 1.5, height: 1.8},
   },
   windows: {
     button: 'Open windows',
+    monthly: true,
     kicker: (period) =>
       period === 'all'
         ? 'A YEAR OF OPEN-WINDOW WEATHER AROUND THE WORLD'
@@ -167,7 +172,7 @@ const MAPS = {
     colorCurve: 1.1,
     ranges: {low: [0, 500, 5], high: [50, 50]},
     power: 2, // zoomed out, root mean square, as for night lights
-    peak: true, // city labels quote the densest cell nearby
+    peak: 3, // city labels quote the densest cell nearby
     light: {
       sun: '#ffdfc0',
       haze: 0.5,
@@ -203,13 +208,20 @@ const MAPS = {
   },
   rain: {
     button: 'Rain',
-    kicker: () =>
-      `RAIN AND SNOW, ${formatDate(meta.start)} – ${formatDate(meta.end)}`.toUpperCase(),
-    subtitle: () =>
-      "Everything that fell in the open-window map's year, snow counted as its water",
+    monthly: true,
+    kicker: (period) =>
+      (period === 'all'
+        ? `Rain and snow, ${formatDate(meta.start)} – ${formatDate(meta.end)}`
+        : `Rain and snow in ${monthName(period)} ${monthYear(period)}`
+      ).toUpperCase(),
+    subtitle: (period) =>
+      period === 'all'
+        ? 'Everything that fell in a year, snow counted as its water'
+        : 'Everything that fell in the month, snow counted as its water',
     legend: 'HEIGHT · INCHES OF RAIN AND SNOW',
     unit: 'mm',
-    format: (mm) => `${round2.format(mm / 25.4)} in`,
+    format: (mm) =>
+      mm > 0 && mm < 2.54 ? '< 0.1 in' : `${round2.format(mm / 25.4)} in`,
     readout: ' of rain and snow', // after the value, on hover
     // No place averages more than about 12 m a year (Mawsynram, India).
     // ERA5-Land passes that only on steep slopes it gets wrong, up to 25 m in
@@ -240,6 +252,8 @@ const MAPS = {
       ...{haze: 0.9, shallow: '#bccbce', deep: '#5d7683'},
     },
     settings: {low: 0, gamma: 0.65, height: 3},
+    // A month's columns have their own scale, the same for all twelve.
+    monthSettings: {low: 0, high: 1500, gamma: 0.8, height: 4},
   },
   household: {
     button: 'Household size',
@@ -292,6 +306,77 @@ const MAPS = {
     },
     settings: {low: 100, high: 800, gamma: 1, height: 0.8},
   },
+  quakes: {
+    button: 'Earthquakes',
+    kicker: () => {
+      const {first, last} = layers.layers.quakes;
+      return `HALF A CENTURY OF EARTHQUAKES, ${first} – ${last}`;
+    },
+    subtitle: () =>
+      'Every earthquake of magnitude 4.5 or more, in 6-mile squares, colored by how deep it was',
+    legend: 'HEIGHT · EARTHQUAKES',
+    colorLegend: 'COLOR · DEPTH OF THE EARTHQUAKES',
+    heightNote: () =>
+      `Height: up to ${params.high} earthquakes in a 6-mile square, log scale`,
+    unit: 'earthquakes',
+    format: String,
+    readout: (n) => (n === 1 ? ' earthquake' : ' earthquakes'),
+    // Colors go by the blue channel: the median depth, in units of 3 km.
+    colorFormat: miles,
+    detail: (depth, n) => `${n > 1 ? 'typically ' : ''}${miles(depth)} down`,
+    colors: {low: 0, high: 214.5}, // to 400 miles
+    colorCurve: 1.6,
+    ticks: [10.73, 26.82], // 20 and 50 miles
+    empty: {0: 'None this strong in 50 years'},
+    blankColor: '#07060e',
+    source: [
+      'Earthquakes: US Geological Survey, ANSS Comprehensive Catalog (ComCat).',
+      'Sea floor: ETOPO 2022 (NOAA). In Equal Earth projection.',
+    ],
+    ramp: ['#ffd27a', '#ff8a2b', '#f0365a', '#9a3cf0', '#3f7bff'],
+    log: true,
+    sparse: true, // shows each block's busiest cell, at sea too
+    peak: 4, // labels stand on the busiest cell within about 25 miles
+    labelValues: false, // a region's name beside one square's count misleads
+    night: true,
+    // Fainter columns than the city lights, over a sea floor bright enough to
+    // show the ridges and trenches they follow.
+    light: {
+      ...{
+        glow: 4.5,
+        hazeGlow: 0.15,
+        bloom: 0.03,
+        skyIntensity: 0.6,
+        sunIntensity: 0.5,
+      },
+      ...{relief: 1, shallow: '#4d6288', deep: '#26355e', haze: 1},
+    },
+    places: {
+      Tonga: [-20.5, -174],
+      Japan: [38.2, 142.6],
+      Sumatra: [3.3, 96],
+      Chile: [-36, -73],
+      'Mid-Atlantic Ridge': [0.9, -28],
+      'Hindu Kush': [36.5, 70.8],
+      Vanuatu: [-17.5, 168],
+      'Aleutian Islands': [51.5, -175],
+      Kamchatka: [53, 160],
+      Mexico: [16, -98],
+      Taiwan: [24, 122],
+      Nepal: [27.8, 86],
+      'Banda Sea': [-7, 129],
+      'South Sandwich Islands': [-56.5, -26],
+      Iceland: [64.6, -17.5],
+      Türkiye: [37.6, 37],
+      'New Zealand': [-37.5, 178],
+      Italy: [42.7, 13.2],
+      Peru: [-15.5, -74.5],
+      California: [35.8, -117.6],
+      'Carlsberg Ridge': [4, 62.5],
+    },
+    ranges: {low: [0, 50, 1], high: [5, 5]},
+    settings: {low: 0, gamma: 1.3, height: 3},
+  },
 };
 // Each map's top is its highest value, so no column is cut off flat (unless
 // the map sets a lower `top`, past which its data isn't to be believed); the
@@ -299,9 +384,14 @@ const MAPS = {
 for (const [key, map] of Object.entries(MAPS)) {
   map.max = key === 'windows' ? 100 : layers.layers[key].max;
   map.settings.high ??= map.top ?? map.max;
+  map.monthMax = layers.layers[key]?.monthMax ?? map.max;
   const [min, step] = map.ranges.high;
   map.ranges.high = [min, map.max, step];
 }
+// A map's settings, and its highest value, for the year or for a month.
+const settingsOf = (map, period) =>
+  period === 'all' ? map.settings : (map.monthSettings ?? map.settings);
+const maxOf = (map, period) => (period === 'all' ? map.max : map.monthMax);
 for (const map of Object.values(MAPS)) {
   map.rampColors = map.ramp.map((hex) => new THREE.Color(hex));
 }
@@ -311,14 +401,15 @@ const startMap = MAPS[query.get('map')] ? query.get('map') : DEFAULT_MAP;
 // The month a link asked for (?month=7), or the whole year.
 function linkedMonth() {
   const month = (query.get('month') || '').padStart(2, '0');
-  return startMap === 'windows' && meta.periods.includes(month) ? month : 'all';
+  return MAPS[startMap].monthly && meta.periods.includes(month) ? month : 'all';
 }
+const startPeriod = linkedMonth();
 const params = {
   map: startMap,
-  period: linkedMonth(),
+  period: startPeriod,
   labels: true,
   fit: false, // floor and top at the view's 5th and 99.5th percentiles
-  ...MAPS[startMap].settings, // low, high, gamma (>1 keeps the merely-okay low), height
+  ...settingsOf(MAPS[startMap], startPeriod), // low, high, gamma (>1 keeps the merely-okay low), height
   bounces: 3,
   maxSamples: 2048,
   denoise: true,
@@ -690,6 +781,7 @@ const DAY = {
   glint: 0.04, // of the sun on the sea, as a share of what's real
   base: '#f0e3cd',
   glow: 0,
+  hazeGlow: 0, // how much of the glow the haze catches
   glowAlbedo: '#a4aac4',
   bloom: 0,
   ink: '#2b2723',
@@ -721,11 +813,12 @@ const NIGHT = {
   glint: 0.2,
   base: '#000000', // sides glow from the top down
   glow: 10,
+  hazeGlow: 0.7,
   bloom: 0.05, // a soft halo around the brightest light
   ink: '#e9e4d8',
   halo: '#020313',
 };
-const lightOf = (map) => (map.night ? NIGHT : {...DAY, ...map.light});
+const lightOf = (map) => ({...(map.night ? NIGHT : DAY), ...map.light});
 // The settings panel's own, which start as the map's.
 const LIGHT_SETTINGS = [
   'sunElevation',
@@ -808,7 +901,8 @@ function light() {
   air();
   // The glow comes on last and goes off first: it grows with the square of a
   // column's color, so the pale colors of a day map would blaze.
-  u.uGlow.value = NIGHT.glow * night ** 4;
+  u.uGlow.value = lit.glow * night ** 3;
+  u.uHazeGlow.value = lit.hazeGlow;
   u.uGlowMix.value = night ** 3;
   u.uWaterF0.value = lit.waterF0;
   u.uWaterRough.value = lit.waterRough;
@@ -874,8 +968,12 @@ function fileOf(key, period) {
       height: ny,
       noData: meta.encoding.noData,
     };
-  const {width, height, sources} = layers.layers[key];
-  return {name: key, width, height, sources: !!sources};
+  const {width, height, sources, tintUnit} = layers.layers[key];
+  const month = MAPS[key].monthly && period !== 'all';
+  return {
+    name: month ? `${key}-${period}` : key,
+    ...{width, height, sources: !!sources, tinted: !!tintUnit},
+  };
 }
 
 // How the current map's numbers become columns.
@@ -883,13 +981,13 @@ const BLANK = new THREE.Color('#d9d4cc');
 function columnSpec() {
   const map = current();
   const {low, high, gamma, height, fit} = params;
-  const {log, power, colors, colorCurve, centered, night: glows} = map;
+  const {log, power, sparse, colors, colorCurve, centered} = map;
   return {
     ...{low, high, gamma, height, fit},
-    ...{log, power, colors, colorCurve, centered, glows},
+    ...{log, power, sparse, colors, colorCurve, centered, glows: map.night},
     blank: map.empty ? Math.max(...Object.keys(map.empty).map(Number)) + 1 : 0,
     ramp: map.rampColors.map((c) => c.toArray()),
-    blankColor: BLANK.toArray(),
+    blankColor: (map.blankColor ? color(map.blankColor) : BLANK).toArray(),
   };
 }
 const heightOf = (t) => columnHeight(t, params);
@@ -1154,21 +1252,21 @@ async function build(why = 'scene', ms = 400, going = null) {
   // A tour stop's own places come first.
   const pins = touring?.stop.pins ?? {};
   const exact = !!touring?.stop.exact; // quoting its pins' own cells
-  const all = {...pins, ...PLACES};
-  const names = [...new Set([...Object.keys(pins), ...Object.keys(PLACES)])];
+  const all = {...(map.places ?? PLACES), ...pins};
+  const names = [...new Set([...Object.keys(pins), ...Object.keys(all)])];
   let built;
   try {
     built = await ask('build', {
       file,
       // A map averaged by households needs how many people each cell holds:
       // the population map, on the same grid.
-      weights: map.weighted && fileOf('population'),
+      weights: map.weighted && fileOf('population', 'all'),
       spec: columnSpec(),
       ...{cell, main, detail},
       places: names.map((name) => {
         const [x, y] = toGrid(...all[name]).map((v) => Math.floor(v * scale));
         // 3 cells are about 15 km.
-        return {x, y, peak: map.peak && !(exact && pins[name]) ? 3 : 0};
+        return {x, y, peak: exact && pins[name] ? 0 : (map.peak ?? 0)};
       }),
       reach: 3 * scale,
     });
@@ -1378,7 +1476,7 @@ function saveMap() {
   const {map, period} = params;
   if (map === DEFAULT_MAP) url.searchParams.delete('map');
   else url.searchParams.set('map', map);
-  if (map === 'windows' && period !== 'all')
+  if (MAPS[map].monthly && period !== 'all')
     url.searchParams.set('month', Number(period));
   else url.searchParams.delete('month');
   history.replaceState(null, '', url);
@@ -1495,8 +1593,12 @@ async function showReadout() {
   const map = current();
   readout.replaceChildren(place, document.createElement('br'));
   const b = document.createElement('b');
-  b.textContent = emptyText(value) ?? map.format(value) + map.readout;
-  if (map.top && value > map.top) b.textContent += map.doubt;
+  b.textContent =
+    emptyText(value) ??
+    map.format(value) +
+      (typeof map.readout === 'string' ? map.readout : map.readout(value));
+  if (map.top && params.period === 'all' && value > map.top)
+    b.textContent += map.doubt;
   readout.append(b);
   // Where it stands among the households in view.
   if (map.weighted && !emptyText(value) && below !== null) {
@@ -1507,9 +1609,11 @@ async function showReadout() {
         : `smaller than ${Math.round((1 - below) * 100)}% of the homes in view`;
     readout.append(document.createElement('br'), rank);
   }
-  if (source) {
+  if (map.detail ? !emptyText(value) : source) {
     const note = document.createElement('small');
-    note.textContent = layers.layers[grid.key].sources[source];
+    note.textContent = map.detail
+      ? map.detail(source, value)
+      : layers.layers[grid.key].sources[source];
     readout.append(document.createElement('br'), note);
   }
   // Beside the pointer, kept on screen: to the left of it near the right
@@ -1908,6 +2012,7 @@ function drawOverlay(c, w, h) {
   // The bar runs from floor to top as the columns' heights do, colored as
   // the columns are (their color leans toward the top of the ramp).
   const range = colorRange ?? params;
+  const format = (colorRange && map.colorFormat) || map.format;
   const shape = (v) => shapeOf(v, range, map.log);
   const gradient = c.createLinearGradient(lx, 0, lx + lw, 0);
   for (let i = 0; i <= 32; i++) {
@@ -1926,7 +2031,7 @@ function drawOverlay(c, w, h) {
     const t = shape(v);
     if (t <= 0.15 || t >= 0.85) continue;
     c.fillRect(lx + t * lw - 0.5 * u, ly + lh, u, 3 * u);
-    halo(c, u, map.format(v), lx + t * lw, ly + lh + 15 * u);
+    halo(c, u, format(v), lx + t * lw, ly + lh + 15 * u);
   }
   const [less, more] = ticks.length ? ['≤ ', '+'] : ['', ' or more'];
   c.textAlign = 'left';
@@ -1935,9 +2040,9 @@ function drawOverlay(c, w, h) {
     u,
     range.low > 0
       ? ticks.length
-        ? less + map.format(range.low)
-        : `${map.format(range.low)} or less`
-      : map.format(range.low),
+        ? less + format(range.low)
+        : `${format(range.low)} or less`
+      : format(range.low),
     lx,
     ly + lh + 15 * u,
   );
@@ -1945,7 +2050,7 @@ function drawOverlay(c, w, h) {
   halo(
     c,
     u,
-    `${map.format(range.high)}${range.high < map.max ? more : ''}`,
+    `${format(range.high)}${colorRange || range.high < maxOf(map, params.period) ? more : ''}`,
     lx + lw,
     ly + lh + 15 * u,
   );
@@ -1997,7 +2102,9 @@ function drawOverlay(c, w, h) {
     // Leaders on the left run straight out over the water (when north is
     // up); the rest rise. A label that would run off the screen tries the
     // other side, and is left out if it doesn't fit there either.
-    const text = `${name}  ${value === NO_VALUE || emptyText(value) ? '–' : map.format(value)}`;
+    const shown =
+      value === NO_VALUE || emptyText(value) ? '–' : map.format(value);
+    const text = map.labelValues === false ? name : `${name}  ${shown}`;
     const tw = c.measureText(text).width;
     const layout = (side) => {
       const top = side < 0 ? y : y - 30 * u;
@@ -2113,7 +2220,7 @@ function drawCompass() {
   if (tiltButton.textContent !== text) tiltButton.textContent = text;
 }
 
-// The open-window map's months, under the tabs: a play button that runs
+// The open-window and rain maps' months, under the tabs: a play button that runs
 // through them, the whole year, and each month (also the space bar, and the
 // comma and period keys to step).
 const months = document.createElement('nav');
@@ -2155,11 +2262,21 @@ function setPlaying(on) {
   // Fetch every month up front, so none is waited for on the way.
   if (on)
     for (const period of meta.periods)
-      ask('preload', {file: fileOf('windows', period)}).catch(console.error);
+      ask('preload', {file: fileOf(params.map, period)}).catch(console.error);
+}
+// The panel's changes stay with the map they were made on.
+function keepSettings() {
+  const {low, high, gamma, height, fit} = params;
+  Object.assign(settingsOf(current(), params.period), {
+    ...{low, high, gamma, height, fit},
+  });
 }
 function setPeriod(period) {
   if (period === params.period) return;
+  keepSettings();
   params.period = period;
+  Object.assign(params, settingsOf(current(), period));
+  fitControllers();
   hover = null;
   readout.hidden = true;
   saveMap();
@@ -2281,7 +2398,7 @@ function showActive() {
     b.classList.toggle('active', key === params.map);
   for (const [period, b] of monthButtons)
     b.classList.toggle('active', period === params.period);
-  months.hidden = params.map !== 'windows';
+  months.hidden = !current().monthly;
 }
 
 function switchMap(key) {
@@ -2293,11 +2410,10 @@ function switchMap(key) {
 }
 // Makes a map (and month) the current one, for a build to show.
 function chooseMap(key, period = params.period) {
-  const {low, high, gamma, height, fit} = params;
-  Object.assign(current().settings, {low, high, gamma, height, fit});
+  keepSettings();
   params.map = key;
   params.period = period;
-  Object.assign(params, {fit: false}, current().settings);
+  Object.assign(params, {fit: false}, settingsOf(current(), period));
   resetLight();
   fitMid = colorRange = null; // the last map's, until this one is built
   saveMap();
@@ -2312,7 +2428,7 @@ addEventListener('keydown', (e) => {
   const keys = Object.keys(MAPS);
   if (e.key >= '1' && e.key <= String(keys.length)) switchMap(keys[e.key - 1]);
   if (e.key === 'Escape') resetView(1.2);
-  if (params.map === 'windows') {
+  if (current().monthly) {
     if (e.key === ' ') {
       e.preventDefault();
       setPlaying(!playing);
@@ -2360,12 +2476,14 @@ shape.add(params, 'gamma', 0.2, 5, 0.1).listen().onFinishChange(rebuild);
 shape.add(params, 'height', 0.25, 20, 0.25).listen().onFinishChange(rebuild);
 // The floor and top sliders in the current map's units.
 function fitControllers() {
-  const {ranges, unit} = current();
+  const {ranges, unit, monthly} = current();
   for (const [c, key, name] of [
     [lowController, 'low', 'floor'],
     [highController, 'high', 'top'],
   ]) {
-    const [min, max, step] = ranges[key];
+    const [min, top, step] = ranges[key];
+    const max =
+      monthly && key === 'high' ? maxOf(current(), params.period) : top;
     c.min(min).max(max).step(step).name(`${name} (${unit})`).updateDisplay();
   }
   lightFolder.controllers.forEach((c) => c.updateDisplay());
@@ -2417,7 +2535,9 @@ function save() {
   const a = document.createElement('a');
   a.href = renderer.domElement.toDataURL('image/png');
   const name =
-    params.map === 'windows' ? `windows-open-${params.period}` : params.map;
+    params.map === 'windows'
+      ? `windows-open-${params.period}`
+      : fileOf(params.map, params.period).name;
   a.download = `${name}.png`;
   a.click();
 }

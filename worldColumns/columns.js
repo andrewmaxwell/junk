@@ -23,20 +23,29 @@ export const heightOf = (t, {height, gamma}) => 0.03 + height * t ** gamma;
 // their values: a city cell then counts for its hundred times the homes of
 // a farm cell. `mass` is how much each block counts for when ranking them:
 // its households, or for other maps its cells.
+//
+// A `sparse` map counts things that most cells have none of, at sea as well as
+// on land. A block shows its busiest cell, so a line of quakes one cell wide
+// is as tall from afar as from close up, and stands wherever it has any. Its
+// `tint` is the mean of `tints` (which sets its color) over what it counts.
 export function blocks(
   {values, width},
   {block: size, x: gx0, y: gy0, w, h},
-  {power = 1, blank = 0},
+  {power = 1, blank = 0, sparse},
   weights,
+  tints,
 ) {
   const out = new Float32Array(w * h).fill(NaN);
   const mass = new Float32Array(w * h);
+  const tint = sparse && new Float32Array(w * h);
   for (let by = 0; by < h; by++) {
     for (let bx = 0; bx < w; bx++) {
       let sum = 0;
       let homes = 0;
       let n = 0;
       let land = 0;
+      let most = 0;
+      let tinted = 0;
       const x0 = (gx0 + bx) * size;
       const y0 = (gy0 + by) * size;
       for (let y = y0; y < y0 + size; y++) {
@@ -47,15 +56,25 @@ export function blocks(
           land++;
           if (v < blank) continue;
           n++;
-          if (weights) {
+          if (sparse) {
+            sum += v;
+            tinted += v * tints[i];
+            most = Math.max(most, v);
+          } else if (weights) {
             const people = Math.max(weights[i], 1); // valued cells are lived in
             sum += people;
             homes += people / v;
           } else sum += power === 1 ? v : v ** power;
         }
       }
-      if (land * 2 < size * size) continue;
       const k = by * w + bx;
+      if (most) {
+        out[k] = most;
+        mass[k] = sum;
+        tint[k] = tinted / sum;
+        continue;
+      }
+      if (land * 2 < size * size) continue;
       if (n * 2 <= land) out[k] = -1;
       else {
         out[k] = weights ? sum / homes : (sum / n) ** (1 / power);
@@ -63,12 +82,13 @@ export function blocks(
       }
     }
   }
-  return {values: out, mass};
+  return {values: out, mass, tint};
 }
 
 // Each column's color (linear) and height (in its own cells, `size` wide),
-// as the tracer takes them, with the tallest height.
-export function columnData(values, size, spec, colorRange) {
+// as the tracer takes them, with the tallest height. The color stands for the
+// value, or for `tint` if there is one.
+export function columnData(values, size, spec, colorRange, tint) {
   const {ramp, log, blankColor} = spec;
   const curve = spec.colorCurve ?? spec.gamma * 0.6;
   const data = new Float32Array(values.length * 4);
@@ -83,7 +103,9 @@ export function columnData(values, size, spec, colorRange) {
       height = heightOf(0, spec);
     } else {
       const t = shapeOf(v, spec, log);
-      const c = (colorRange ? shapeOf(v, colorRange, log) : t) ** curve;
+      const c =
+        (colorRange ? shapeOf(tint ? tint[i] : v, colorRange, log) : t) **
+        curve;
       const x = c * (ramp.length - 1);
       const j = Math.min(Math.floor(x), ramp.length - 2);
       for (let k = 0; k < 3; k++)

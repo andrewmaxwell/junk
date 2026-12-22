@@ -18,7 +18,8 @@ since they don't depend on ERA5-Land's 9 km weather:
               city of at least 50,000 people in 2015, the definition of
               Weiss et al. 2018.
   rain        ERA5-Land monthly means, 0.1°, Nov 2025 to Oct 2026: total
-              rain and snow in mm, on the open-window map's own grid.
+              rain and snow in mm, on the open-window map's own grid; and
+              each month's as rain-01 to rain-12, rounded to about 3%.
   household   CORESIDENCE (Galeano et al. 2024) and UN DESA Household Size
               and Composition 2026: people per household times 100, by
               region (census tract in the US, from the ACS 2020-2024), where
@@ -231,8 +232,8 @@ def travel(grid):
     return mean_of(grid, image, lat, lon, lambda v: v != 65535)
 
 
-def rain():
-    """mm over the year, on ERA5-Land's 0.1° grid."""
+def rain_months():
+    """{month: mm}, each on ERA5-Land's 0.1° grid."""
     import eccodes
     if not glob.glob(os.path.join(SOURCES, 'era5land_precip_*.grib')):
         import cdsapi
@@ -243,7 +244,7 @@ def rain():
                 'year': [year], 'month': months, 'time': ['00:00'],
                 'data_format': 'grib', 'download_format': 'unarchived',
             }, os.path.join(SOURCES, f'era5land_precip_{year}.grib'))
-    total = np.zeros(NI * NJ)
+    months = {}
     for path in sorted(glob.glob(os.path.join(SOURCES, 'era5land_precip_*.grib'))):
         with open(path, 'rb') as f:
             while (gid := eccodes.codes_grib_new_from_file(f)) is not None:
@@ -251,8 +252,15 @@ def rain():
                 values = eccodes.codes_get_values(gid)
                 eccodes.codes_release(gid)
                 days = calendar.monthrange(when // 10000, when // 100 % 100)[1]
-                total += np.where(values == MISSING, 0, values) * days * 1000  # m/day -> mm
-    return total.reshape(NJ, NI)
+                mm = np.where(values == MISSING, 0, values) * days * 1000  # m/day -> mm
+                months[when // 100 % 100] = mm.reshape(NJ, NI)
+    return months
+
+
+def coarse(mm, share=0.03, start=20):
+    """Rounded to about `share` of its size (finer than eyes can tell, and about
+    half the file), or to whole mm near 0."""
+    return start * np.expm1(np.round(np.log1p(mm / start) / share) * share)
 
 
 def un_household_sizes():
@@ -758,12 +766,28 @@ def write(name, values, land, width, unit, note, step=1, blue=None):
     return {'width': width, 'height': int(v.shape[0]), 'unit': unit, 'note': note, 'max': int(shown.max())}
 
 
+def save_info(info, path):
+    with open(path, 'w') as f:
+        json.dump(info, f, indent=2)
+
+
 def main():
     wanted = sys.argv[1:] or ['elevation', 'population', 'lights', 'travel', 'rain', 'household']
     info_path = os.path.join(DATA_DIR, 'layers.json')
     info = {'encoding': {'noData': NO_DATA, 'bytes': 'R high, G low'}, 'layers': {}}
     if os.path.exists(info_path):
         info['layers'] = json.load(open(info_path))['layers']
+
+    if 'rain' in wanted:
+        row, col, on_land, _, _ = equal_earth(era5_land())
+        months = rain_months()
+        assert sorted(months) == list(range(1, 13))
+        info['layers']['rain'] = write('rain', sum(months.values())[row, col], on_land, NI, 'mm', '')
+        info['layers']['rain']['monthMax'] = max(
+            write(f'rain-{m:02d}', coarse(months[m])[row, col], on_land, NI, 'mm', '')['max'] for m in months)
+        save_info(info, info_path)
+        if wanted == ['rain']:
+            return
 
     grid = Grid(FINE)
     print('elevation and the land mask')
@@ -790,11 +814,7 @@ def main():
         info['layers']['household'] = write('household', values, land, FINE, 'people ×100',
                                             'people per household times 100; blue: index into sources', 1, source)
         info['layers']['household']['sources'] = labels
-    if 'rain' in wanted:
-        row, col, on_land, _, _ = equal_earth(era5_land())
-        info['layers']['rain'] = write('rain', rain()[row, col], on_land, NI, 'mm', '')
-    with open(info_path, 'w') as f:
-        json.dump(info, f, indent=2)
+    save_info(info, info_path)
 
 
 if __name__ == '__main__':

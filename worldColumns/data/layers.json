@@ -37,7 +37,8 @@
       "height": 1582,
       "unit": "mm",
       "note": "",
-      "max": 24839
+      "max": 24839,
+      "monthMax": 4150
     },
     "household": {
       "width": 7200,
@@ -184,6 +185,17 @@
         "2021 census, by dissemination area",
         "2011 census districts, scaled to the 2019\u201321 DHS"
       ]
+    },
+    "quakes": {
+      "width": 3600,
+      "height": 1582,
+      "unit": "earthquakes",
+      "note": "magnitude 4.5+, 1976-2025; blue: median depth, in units of 3 km",
+      "max": 155,
+      "first": 1976,
+      "last": 2025,
+      "magnitude": 4.5,
+      "tintUnit": 3
     }
   }
 }

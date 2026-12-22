@@ -210,12 +210,33 @@ export const TOURS = {
   ],
   rain: [
     {
+      text: 'Watch the monsoon come and go. Mumbai was almost dry in April; in July it got more than five feet of rain.',
+      at: [20, 84],
+      distance: 19,
+      tilt: 52,
+      bearing: 0,
+      period: '04',
+      play: true,
+      pins: {Mumbai: [19.08, 72.88]},
+    },
+    {
+      text: 'Africa’s rain follows the sun north and south. Kano, Nigeria, had none from November through April, then its whole year’s worth.',
+      at: [2, 18],
+      distance: 30,
+      tilt: 48,
+      bearing: 0,
+      period: '01',
+      play: true,
+      pins: {Kano: [12, 8.52]},
+    },
+    {
       // Weather stations: 7,328 mm, quoted by the Guardian.
       text: 'Quibdó, Colombia, is one of the rainiest cities anywhere: about 24 feet in an average year.',
       at: [5.5, -75.5],
       distance: 15,
       tilt: 60,
       bearing: 0,
+      period: 'all',
       pins: {Quibdó: [5.69, -76.66]},
     },
     {
@@ -224,6 +245,7 @@ export const TOURS = {
       distance: 16,
       tilt: 58,
       bearing: 180,
+      period: 'all',
       pins: {Aswan: [24.09, 32.9], 'Addis Ababa': [9.03, 38.74]},
     },
     {
@@ -232,6 +254,7 @@ export const TOURS = {
       distance: 9,
       tilt: 60,
       bearing: 20,
+      period: 'all',
       pins: {
         'Milford Sound': [-44.67, 167.93],
         Alexandra: [-45.25, 169.38],
@@ -244,6 +267,7 @@ export const TOURS = {
       distance: 12,
       tilt: 58,
       bearing: 0,
+      period: 'all',
       pins: {Mawsynram: [25.3, 91.58]},
     },
   ],
@@ -279,6 +303,55 @@ export const TOURS = {
       tilt: 52,
       bearing: 0,
       pins: {Patna: [25.6, 85.14], Beijing: [39.9, 116.4]},
+    },
+  ],
+  // Counts are from the catalog in build/quakes.py, magnitude 4.5 and up.
+  quakes: [
+    {
+      text: 'Fifty years of earthquakes draw the edges of the plates. Three in four struck under the sea, and most of the world had none.',
+    },
+    {
+      text: 'Down the middle of the Atlantic, the sea floor is pulling apart. The crust is thin and hot there, so its quakes are shallow, and few: about 3% of the total.',
+      at: [2, -28],
+      distance: 24,
+      tilt: 56,
+      bearing: 0,
+      pins: {'Mid-Atlantic Ridge': [0.9, -28]},
+    },
+    {
+      // Median depths between 16 and 26°S: 75-71°W, and 67-65°W.
+      text: 'The Pacific floor slides down under South America, and the colors follow it: typically 20 miles deep off Chile’s coast, over 120 beneath the eastern Andes.',
+      at: [-21, -68],
+      distance: 14,
+      tilt: 58,
+      bearing: 10,
+      pins: {Chile: [-21, -70.2]},
+    },
+    {
+      // The Bucaramanga nest.
+      text: 'The busiest square on the map is under Bucaramanga, Colombia. About 100 miles down, one small pocket of rock had 155 of these earthquakes.',
+      at: [8, -73],
+      distance: 13,
+      tilt: 58,
+      bearing: 0,
+      pins: {Bucaramanga: [6.81, -73]},
+    },
+    {
+      // 35-41°N, 140-146°E: 38 in 2010, 3,164 in 2011.
+      text: 'Off northeast Japan, more than 3,000 struck in 2011, nearly all after the great earthquake of March 11. The year before had 38.',
+      at: [38, 141.5],
+      distance: 11,
+      tilt: 58,
+      bearing: 330,
+      pins: {Tōhoku: [38.2, 142.6]},
+    },
+    {
+      text: 'This lone spike is Mount St. Helens. Nearly all of its quakes came in the two months before it erupted on May 18, 1980.',
+      at: [46.4, -121.5],
+      distance: 9,
+      tilt: 60,
+      bearing: 0,
+      pins: {'Mount St. Helens': [46.2, -122.18]},
     },
   ],
 };

@@ -16,7 +16,8 @@ import {
 // The open-window maps keep their value in R (`noData` off land); the others
 // are 16-bit, high byte in R and low in G (65535 off land). Either way a map
 // decodes to one number per cell, NO_VALUE off land. One with `sources`
-// keeps, in blue, which census or survey each cell's figure comes from.
+// keeps, in blue, which census or survey each cell's figure comes from; one
+// that's `tinted`, the number that sets its color.
 // Each file is decoded once; the cache holds the promise, so two requests at
 // once share one download.
 const decoded = new Map();
@@ -28,7 +29,7 @@ function load(file) {
   }
   return decoded.get(file.name);
 }
-async function decode({name, width, height, noData, sources}) {
+async function decode({name, width, height, noData, sources, tinted}) {
   const response = await fetch(new URL(`data/${name}.png`, import.meta.url));
   if (!response.ok) throw new Error(`${name}.png: ${response.status}`);
   const bitmap = await createImageBitmap(await response.blob(), {
@@ -41,7 +42,7 @@ async function decode({name, width, height, noData, sources}) {
   c.drawImage(bitmap, 0, 0);
   const rgba = c.getImageData(0, 0, width, height).data;
   const values = new Uint16Array(width * height);
-  const source = sources ? new Uint8Array(width * height) : null;
+  const source = sources || tinted ? new Uint8Array(width * height) : null;
   for (let i = 0; i < values.length; i++) {
     const r = rgba[i * 4];
     if (noData === undefined) values[i] = (r << 8) | rgba[i * 4 + 1];
@@ -56,7 +57,7 @@ let inView = null; // the last build's blocks by value, for maps that rank them
 async function build({file, weights, spec, cell, main, detail, places, reach}) {
   const map = await load(file);
   const people = weights && (await load(weights)).values;
-  const columns = blocks(map, main, spec, people);
+  const columns = blocks(map, main, spec, people, map.source);
   inView = spec.fit || people ? ranked(columns) : null;
 
   // Fitted, the floor and top are the view's 5th and 99.5th percentiles,
@@ -83,11 +84,11 @@ async function build({file, weights, spec, cell, main, detail, places, reach}) {
     }
   }
 
-  const finish = (values, size, w, h) => {
-    const made = columnData(values, size, spec, colorRange);
+  const finish = ({values, tint}, size, w, h) => {
+    const made = columnData(values, size, spec, colorRange, tint);
     return {...made, width: w, height: h};
   };
-  const built = finish(columns.values, main.block * cell, main.w, main.h);
+  const built = finish(columns, main.block * cell, main.w, main.h);
   let fine = null;
   if (detail) {
     // The main grid's cells under the detail grid stand empty.
@@ -101,8 +102,8 @@ async function build({file, weights, spec, cell, main, detail, places, reach}) {
       w: detail.w * detail.scale,
       h: detail.h * detail.scale,
     };
-    const {values} = blocks(map, window, spec, people);
-    fine = finish(values, detail.block * cell, window.w, window.h);
+    const inside = blocks(map, window, spec, people, map.source);
+    fine = finish(inside, detail.block * cell, window.w, window.h);
   }
   if (spec.glows) {
     for (const g of [built, fine])
