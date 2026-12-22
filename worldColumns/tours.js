@@ -6,7 +6,7 @@
 // the usual cities, even behind columns. `exact` quotes their own cells
 // rather than the highest nearby. A stop can also show another map (`map`), a
 // month or year (`period`), or play on from it (`play`), the earthquakes' years
-// as far as one (`until`).
+// as far as one (`until`). {a|b} in the text is a in US units, b in metric.
 //
 // Numbers come from the maps' own data unless a comment gives a source.
 export const TOURS = {
@@ -62,7 +62,7 @@ export const TOURS = {
     },
     {
       map: 'population',
-      text: 'The same place, counting people instead. Only about 220 per square mile live under the brightest light on Earth.',
+      text: 'The same place, counting people instead. Only about {220 per square mile|85 per square kilometer} live under the brightest light on Earth.',
       at: [9.5, -64],
       distance: 11,
       tilt: 60,
@@ -73,7 +73,7 @@ export const TOURS = {
   ],
   windows: [
     {
-      text: 'Nairobi could have its windows open 92% of the year, day and night. It’s near the equator, but a mile up.',
+      text: 'Nairobi could have its windows open 92% of the year, day and night. It’s near the equator, but {a mile|1,700 meters} up.',
       at: [-1, 37],
       distance: 18,
       tilt: 58,
@@ -111,7 +111,7 @@ export const TOURS = {
   ],
   elevation: [
     {
-      text: 'The Himalaya climb from the plains of the Ganges to the top of the world in about 100 miles. Everest is the tallest column on the map.',
+      text: 'The Himalaya climb from the plains of the Ganges to the top of the world in about {100 miles|160 km}. Everest is the tallest column on the map.',
       at: [27.6, 86.5],
       distance: 15,
       tilt: 68,
@@ -119,7 +119,7 @@ export const TOURS = {
       pins: {Everest: [28.0, 86.93]},
     },
     {
-      text: 'Behind them, the land doesn’t come back down. Lhasa, on the floor of its valley, is about 12,000 feet up.',
+      text: 'Behind them, the land doesn’t come back down. Lhasa, on the floor of its valley, is about {12,000 feet|3,650 meters} up.',
       at: [31.5, 88],
       distance: 14,
       tilt: 62,
@@ -127,7 +127,7 @@ export const TOURS = {
       pins: {Lhasa: [29.65, 91.1]},
     },
     {
-      text: 'The Andes are the longest mountain range on land, about 4,300 miles, and hardly ever wider than a few hundred.',
+      text: 'The Andes are the longest mountain range on land, about {4,300 miles|7,000 km}, and hardly ever wider than a few hundred.',
       at: [-19, -68],
       distance: 20,
       tilt: 62,
@@ -136,7 +136,7 @@ export const TOURS = {
     },
     {
       // NSF: over 3 km thick near Summit.
-      text: 'Greenland’s smooth dome isn’t rock. It’s ice, nearly two miles thick at its middle.',
+      text: 'Greenland’s smooth dome isn’t rock. It’s ice, {nearly two miles|over three kilometers} thick at its middle.',
       at: [70, -41],
       distance: 15,
       tilt: 58,
@@ -148,7 +148,7 @@ export const TOURS = {
       text: 'Half of everyone alive lives on less than 1% of the land you see here.',
     },
     {
-      text: 'The Ganges plain and its delta are the biggest crowd on Earth. Dhaka’s densest square miles hold over a quarter of a million people each.',
+      text: 'The Ganges plain and its delta are the biggest crowd on Earth. Dhaka’s densest {square miles hold over a quarter of a million|square kilometers hold over 95,000} people each.',
       at: [24, 86],
       distance: 14,
       tilt: 60,
@@ -172,7 +172,7 @@ export const TOURS = {
       pins: {Kinshasa: [-4.4, 15.3]},
     },
     {
-      text: 'Most land looks like this. On two-thirds of it, fewer than three people live on each square mile.',
+      text: 'Most land looks like this. On two-thirds of it, {fewer than three people live on each square mile|only about one person, or no one, lives on each square kilometer}.',
       at: [-26, 134],
       distance: 17,
       tilt: 55,
@@ -211,7 +211,7 @@ export const TOURS = {
   ],
   rain: [
     {
-      text: 'Watch the monsoon come and go. Mumbai gets almost no rain from December through April, then more than three feet in July alone.',
+      text: 'Watch the monsoon come and go. Mumbai gets almost no rain from December through April, then more than {three feet|90 cm} in July alone.',
       at: [20, 84],
       distance: 19,
       tilt: 52,
@@ -232,7 +232,7 @@ export const TOURS = {
     },
     {
       // Its airport's gauge, 1981-2010: 7,762 mm (GHCN-Monthly, El Caraño).
-      text: 'Quibdó, Colombia, is one of the rainiest cities anywhere: about 25 feet in an average year.',
+      text: 'Quibdó, Colombia, is one of the rainiest cities anywhere: about {25 feet|7.6 meters} in an average year.',
       at: [5.5, -75.5],
       distance: 15,
       tilt: 60,
@@ -241,7 +241,7 @@ export const TOURS = {
       pins: {Quibdó: [5.69, -76.66]},
     },
     {
-      text: 'Aswan gets less than a tenth of an inch in an average year. Its river is rain that fell far to the south, much of it on Ethiopia’s highlands.',
+      text: 'Aswan gets less than {a tenth of an inch|3 mm} in an average year. Its river is rain that fell far to the south, much of it on Ethiopia’s highlands.',
       at: [17, 35],
       distance: 16,
       tilt: 58,
@@ -250,7 +250,7 @@ export const TOURS = {
       pins: {Aswan: [24.09, 32.9], 'Addis Ababa': [9.03, 38.74]},
     },
     {
-      text: 'New Zealand’s mountains wring out the west wind. Milford Sound gets more than ten times the rain of Alexandra, 80 miles away.',
+      text: 'New Zealand’s mountains wring out the west wind. Milford Sound gets more than ten times the rain of Alexandra, {80 miles|130 km} away.',
       at: [-44.6, 169.3],
       distance: 9,
       tilt: 60,
@@ -263,7 +263,7 @@ export const TOURS = {
     },
     {
       // Mawsynram's official average: 11.9 m.
-      text: 'Mawsynram, India, holds the record: about 39 feet of rain a year. Its cliffs are the first high ground the wet wind meets off the Bay of Bengal, and nearly all of it falls from April through October.',
+      text: 'Mawsynram, India, holds the record: about {39 feet|12 meters} of rain a year. Its cliffs are the first high ground the wet wind meets off the Bay of Bengal, and nearly all of it falls from April through October.',
       at: [26, 91.5],
       distance: 12,
       tilt: 58,
@@ -323,7 +323,7 @@ export const TOURS = {
     },
     {
       // Median depths between 16 and 26°S: 75-71°W, and 67-65°W.
-      text: 'The Pacific floor slides down under South America, and the colors follow it: typically 20 miles deep off Chile’s coast, over 120 beneath the eastern Andes.',
+      text: 'The Pacific floor slides down under South America, and the colors follow it: typically {20 miles|30 km} deep off Chile’s coast, over {120|190} beneath the eastern Andes.',
       at: [-21, -68],
       distance: 14,
       tilt: 58,
@@ -333,7 +333,7 @@ export const TOURS = {
     },
     {
       // The Bucaramanga nest.
-      text: 'The busiest square on the map is under Bucaramanga, Colombia. About 100 miles down, one small pocket of rock had 155 of these earthquakes.',
+      text: 'The busiest square on the map is under Bucaramanga, Colombia. About {100 miles|160 km} down, one small pocket of rock had 155 of these earthquakes.',
       at: [8, -73],
       distance: 13,
       tilt: 58,
@@ -345,7 +345,7 @@ export const TOURS = {
       // USGS: the rupture was about 1,300 km long.
       // 0-15°N, 90-99°E: 72 in 2003, 607 in 2004 (520 from December 26),
       // 2,327 in 2005.
-      text: 'On December 26, 2004, a fault about 800 miles long broke off Sumatra, raising the deadliest tsunami on record. Watch the aftershocks fill it in: 72 quakes in 2003, more than 2,300 in 2005.',
+      text: 'On December 26, 2004, a fault about {800 miles|1,300 km} long broke off Sumatra, raising the deadliest tsunami on record. Watch the aftershocks fill it in: 72 quakes in 2003, more than 2,300 in 2005.',
       at: [7, 95],
       distance: 17,
       tilt: 50,

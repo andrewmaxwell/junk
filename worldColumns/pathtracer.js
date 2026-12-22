@@ -1008,11 +1008,21 @@ void main() {
   vec3 Pp = uCamPos + rayThrough(gl_FragCoord.xy) * ap.x;
   vec3 Ap = unpackColor(ap.w);
   float lp = lum(cp.rgb);
-  float sigmaL = 4.0 * sqrt(max(cp.a, 0.0)) + 1e-5;
   // Neighbors more than about a pixel's footprint off this pixel's plane are
   // another surface.
   float reach = ap.x * uPixelAngle;
   ivec2 size = textureSize(uIn, 0);
+  // How noisy it is, by its neighbors on the same face too: alone, a pixel no
+  // sun has reached yet in a few samples looks sure to be dark.
+  float variance = 0.0;
+  float faces = 0.0;
+  for (int k = 0; k < 9; k++) {
+    ivec2 q = clamp(p + ivec2(k % 3, k / 3) - 1, ivec2(0), size - 1);
+    if (abs(texelFetch(uAux, q, 0).y - ap.y) > 0.5) continue;
+    variance += texelFetch(uIn, q, 0).a;
+    faces += 1.0;
+  }
+  float sigmaL = 4.0 * sqrt(max(variance / faces, 0.0)) + 1e-5;
   vec3 sum = vec3(0.0);
   float sumVar = 0.0;
   float total = 0.0;
@@ -1315,6 +1325,7 @@ export function createPathTracer(renderer) {
   };
   const bloomLevels = [];
   let bloomKey = '';
+  let shownPicture = ''; // what the canvas holds (see show)
   function bloom(source, count, width, height) {
     const sizes = [];
     for (
@@ -1592,8 +1603,11 @@ export function createPathTracer(renderer) {
   }
   let screen = [1, 1];
   let row = 0; // first row of the next band of the sample being drawn
-  let rows = 64; // rows per band, adjusted to keep each band near budgetMs
-  let lastStep = 0;
+  let rows = 64; // rows per band, adjusted to what the GPU can do
+  const gl = renderer.getContext();
+  const BANDS = 2; // at most this many given to the GPU and not yet drawn
+  const bands = []; // a fence for each, passed once it's drawn
+  let waited = 0; // frames since it last had room for one
   let restarts = 0;
 
   // Draws rows [y0, y0 + count) of the next sample into pair p.
@@ -1643,10 +1657,6 @@ export function createPathTracer(renderer) {
   const tracer = {
     samples: 0, // complete full-resolution samples per pixel
     uniforms: u,
-    // Milliseconds of GPU work to aim for per step. 0 draws each whole sample
-    // in one go; a budget splits it into bands of rows over several steps, so
-    // a big screen never holds up the next frame (and camera input) for long.
-    budgetMs: 0,
     previewScale: 0.3, // preview resolution, as a fraction of the screen's
     previewBounces: 1,
     previewClamp: 0, // see uClamp
@@ -1755,30 +1765,29 @@ export function createPathTracer(renderer) {
       }
       tracer.reset();
     },
-    // Advances the full-resolution render: one whole sample per pixel, or one
-    // band of one when there's a budget.
+    // Advances the full-resolution render: one band of
+    // rows of the next sample.
     step(view) {
-      if (!tracer.budgetMs) {
-        draw(main, view, 0, main.height, u.uBounces.value);
-        swap(main);
-        tracer.samples = main.samples;
-        return;
-      }
       // Nothing on screen for this view yet: a quick preview first.
       if (main.samples === 0 && small.samples === 0) tracer.preview(view);
-      // Steps come once a frame, so the time since the last one shows how far
-      // behind the GPU is; resize the bands toward the budget.
-      const now = performance.now();
-      const dt = now - lastStep;
-      lastStep = now;
-      if (dt < 200) {
-        if (dt > tracer.budgetMs * 1.3)
-          rows = Math.max(8, Math.floor(rows * 0.7));
-        else if (dt < tracer.budgetMs)
-          rows = Math.min(main.height, Math.ceil(rows * 1.15));
+      // Always another band waiting, so the GPU never runs out of work, but no
+      // more than that, so it's never far from the next frame. They grow while
+      // the GPU keeps up, and shrink when it's behind.
+      while (
+        bands.length &&
+        gl.getSyncParameter(bands[0], gl.SYNC_STATUS) === gl.SIGNALED
+      )
+        gl.deleteSync(bands.shift());
+      if (bands.length >= BANDS) {
+        if (++waited > 1) rows = Math.max(8, Math.floor(rows * 0.9));
+        return;
       }
+      if (!waited) rows = Math.min(main.height, Math.ceil(rows * 1.1));
+      waited = 0;
       const count = Math.min(rows, main.height - row);
       draw(main, view, row, count, u.uBounces.value);
+      bands.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0));
+      gl.flush();
       row += count;
       if (row >= main.height) {
         row = 0;
@@ -1793,9 +1802,17 @@ export function createPathTracer(renderer) {
     },
     // Shows the full render, or the preview until the full one has a whole
     // sample, denoised if asked. Light brighter than white goes up to peak
-    // times it, which takes a canvas that can hold it (see hdr.js).
+    // times it, which takes a canvas that can hold it (see hdr.js). Draws
+    // only if that would change the picture, and says whether it did: between
+    // samples it doesn't, and the GPU's time is better spent on the next one.
     show(exposure, peak = 1) {
       const p = main.samples === 0 && small.samples > 0 ? small : main;
+      const picture = [
+        ...[p === main, p.samples, p.restart, p.width, p.height, ...screen],
+        ...[exposure, peak, tracer.peakFrom, tracer.bloom, tracer.denoise],
+      ].join();
+      if (picture === shownPicture) return false;
+      shownPicture = picture;
       let shown = p.read.texture;
       let count = Math.max(p.samples, 1);
       // Each pixel fades from the denoised image to its own samples as they
@@ -1847,6 +1864,11 @@ export function createPathTracer(renderer) {
       quad.material = display;
       renderer.setRenderTarget(null);
       renderer.render(scene, camera);
+      return true;
+    },
+    // The canvas was cleared, so the same picture has to be drawn again.
+    redraw() {
+      shownPicture = '';
     },
   };
   return tracer;

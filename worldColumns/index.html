@@ -25,6 +25,7 @@
   .maps, .months, .help { display: flex; flex-wrap: wrap; align-items: center; font: 300 13px Jost, sans-serif; color: var(--ink); text-shadow: 0 0 3px var(--halo), 0 0 6px var(--halo); }
   .maps { justify-content: flex-end; gap: 2px 4px; }
   .months { justify-content: flex-end; margin-top: 6px; font-size: 12px; }
+  body:not(.dark) :is(.maps, .months, .help) { font-weight: 400; } /* dark on light looks thinner */
   .months[hidden] { display: none; }
   .years .lil-gui { --width: 300px; --background-color: transparent; --text-color: var(--ink); --number-color: var(--ink); --widget-color: color-mix(in srgb, var(--ink) 16%, transparent); --hover-color: color-mix(in srgb, var(--ink) 24%, transparent); --focus-color: color-mix(in srgb, var(--ink) 24%, transparent); --font-family: Jost, sans-serif; --font-size: 13px; --name-width: 0; --slider-input-width: 46px; --slider-knob-width: 3px; }
   .years .lil-title, .years .lil-name { display: none; }

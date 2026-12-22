@@ -51,7 +51,23 @@ const MONTHS =
     ' ',
   );
 const monthName = (period) => MONTHS[Number(period) - 1];
-const miles = (depth) => `${Math.round((depth * 3) / 1.609)} mi`;
+// US units, or metric ones: a choice in Settings, kept for the next visit.
+let metric = false;
+try {
+  metric = localStorage.worldColumnsMetric === '1';
+} catch {
+  // storage is blocked
+}
+const units = (us, si) => (metric ? si : us);
+// An earthquake's depth, from units of 3 km.
+const depthText = (depth) => {
+  const km = depth * 3;
+  return units(
+    `${Math.round(km / 1.609)} mi`,
+    `${km < 100 ? Math.round(km) : Math.round(km / 10) * 10} km`,
+  );
+};
+const celsius = (f) => Math.round(((f - 32) * 5) / 9);
 function formatDate(iso) {
   const [y, m, d] = iso.split('-').map(Number);
   return `${MONTHS[m - 1].slice(0, 3)} ${d}, ${y}`;
@@ -110,7 +126,15 @@ const MAPS = {
         period === 'all'
           ? `${formatDate(meta.start)} – ${formatDate(meta.end)}`
           : monthName(period);
-      return `Share of all hours ${lowF}–${highF}°F (${nightLowF}°F at night), dew point under ${dewF}°F, under ${rainMm} mm of rain, wind under ${windMph} mph and no dust or smoke  ·  ${when}`;
+      const [low, high, night, dew] = [lowF, highF, nightLowF, dewF].map((f) =>
+        units(f, celsius(f)),
+      );
+      const degree = units('°F', '°C');
+      const wind = units(
+        `${windMph} mph`,
+        `${Math.round(windMph * 1.609)} km/h`,
+      );
+      return `Share of all hours ${low}–${high}${degree} (${night}${degree} at night), dew point under ${dew}${degree}, under ${rainMm} mm of rain, wind under ${wind} and no dust or smoke  ·  ${when}`;
     },
     legend: 'HEIGHT · HOURS WITH THE WINDOWS OPEN',
     unit: '% open',
@@ -141,7 +165,10 @@ const MAPS = {
     legend: 'HEIGHT · ELEVATION',
     unit: 'm',
     format: (m) =>
-      `${(Math.round((m * 3.28084) / 10) * 10).toLocaleString('en-US')} ft`,
+      units(
+        `${(Math.round((m * 3.28084) / 10) * 10).toLocaleString('en-US')} ft`,
+        `${Math.round(m).toLocaleString('en-US')} m`,
+      ),
     readout: '', // after the value, on hover
     source: [
       'Elevation: ETOPO 2022 (NOAA), 60″ grid, highest point per 5 km cell.',
@@ -155,13 +182,17 @@ const MAPS = {
   },
   population: {
     button: 'Population',
-    kicker: () => 'PEOPLE PER SQUARE MILE IN 2025',
+    kicker: () => `PEOPLE PER SQUARE ${units('MILE', 'KILOMETER')} IN 2025`,
     subtitle: () => 'Everyone on Earth, counted on a 1 km grid',
-    legend: 'HEIGHT · PEOPLE PER SQUARE MILE, LOG SCALE',
+    get legend() {
+      return `HEIGHT · PEOPLE PER SQUARE ${units('MILE', 'KM')}, LOG SCALE`;
+    },
     unit: 'people per ½ km²', // halved to fit 16 bits; the densest is 108,000/km²
-    format: (v) => compact.format(v * 2 * 2.58999), // per square mile
-    readout: ' people per sq mi', // after the value, on hover
-    cardUnit: ' per sq mi',
+    format: (v) => compact.format(v * 2 * units(2.58999, 1)),
+    readout: () => ` people per sq ${units('mi', 'km')}`, // after the value, on hover
+    get cardUnit() {
+      return ` per sq ${units('mi', 'km')}`;
+    },
     source: [
       'Population: GHS-POP R2023A (EU Joint Research Centre), 2025 estimate, 30″ grid.',
       'In Equal Earth projection.',
@@ -219,10 +250,15 @@ const MAPS = {
       period === 'all'
         ? 'Everything that falls in a year, snow counted as its water'
         : 'Everything that falls in the month, snow counted as its water',
-    legend: 'HEIGHT · INCHES OF RAIN AND SNOW',
+    get legend() {
+      return `HEIGHT · ${units('INCHES', 'MILLIMETERS')} OF RAIN AND SNOW`;
+    },
     unit: 'mm',
     format: (mm) =>
-      mm > 0 && mm < 2.54 ? '< 0.1 in' : `${round2.format(mm / 25.4)} in`,
+      units(
+        mm > 0 && mm < 2.54 ? '< 0.1 in' : `${round2.format(mm / 25.4)} in`,
+        `${round2.format(mm)} mm`,
+      ),
     readout: ' of rain and snow', // after the value, on hover
     cardUnit: '/yr',
     // Few if any places average more than about 12 m a year (Mawsynram, India).
@@ -238,6 +274,7 @@ const MAPS = {
     ramp: ['#e8eef4', '#a9c6e0', '#5b93c7', '#2a5f9e', '#0f2f63'],
     ranges: {low: [0, 1000, 10], high: [500, 50]},
     light: {
+      base: '#d9d2c4',
       // Overcast: soft light, thicker air and a slate sea.
       ...{
         sunElevation: 30,
@@ -320,20 +357,23 @@ const MAPS = {
         : `EARTHQUAKES ${+period === first ? 'IN' : `FROM ${first} THROUGH`} ${period}`;
     },
     subtitle: () =>
-      'Every earthquake of magnitude 4.5 or more, in 6-mile squares, colored by how deep it was',
+      `Every earthquake of magnitude 4.5 or more, in ${units('6-mile', '10 km')} squares, colored by how deep it was`,
     legend: 'HEIGHT · EARTHQUAKES',
     colorLegend: 'COLOR · DEPTH OF THE EARTHQUAKES',
     heightNote: () =>
-      `Height: up to ${params.high} earthquakes in a 6-mile square, log scale`,
+      `Height: up to ${params.high} earthquakes in a ${units('6-mile', '10 km')} square, log scale`,
     unit: 'earthquakes',
     format: String,
     readout: (n) => (n === 1 ? ' earthquake' : ' earthquakes'),
     // Colors go by the blue channel: the median depth, in units of 3 km.
-    colorFormat: miles,
-    detail: (depth, n) => `${n > 1 ? 'typically ' : ''}${miles(depth)} down`,
+    colorFormat: depthText,
+    detail: (depth, n) =>
+      `${n > 1 ? 'typically ' : ''}${depthText(depth)} down`,
     colors: {low: 0, high: 214.5}, // to 400 miles
     colorCurve: 1.6,
-    ticks: [10.73, 26.82], // 20 and 50 miles
+    get ticks() {
+      return units([10.73, 26.82], [10, 26.67]); // 20 and 50 miles, or 30 and 80 km
+    },
     empty: {0: 'None this strong in 50 years'},
     blankColor: '#07060e',
     source: [
@@ -546,7 +586,6 @@ controls.addEventListener('end', () => ((dragging = false), refine()));
 // never more than a few milliseconds from the next frame.
 const PREVIEW_SCALE = 0.3;
 const PREVIEW_CLAMP = 1.5; // no fireflies from the glow while moving
-tracer.budgetMs = 20;
 tracer.previewScale = PREVIEW_SCALE;
 tracer.previewClamp = PREVIEW_CLAMP;
 tracer.denoise = params.denoise;
@@ -807,7 +846,7 @@ const DAY = {
   waterF0: 0.03,
   waterRough: 0.1,
   glint: 0.04, // of the sun on the sea, as a share of what's real
-  base: '#f0e3cd',
+  base: '#b8a588', // dark enough that the low sun doesn't bleach the sides
   glow: 0,
   glowAlbedo: '#a4aac4',
   bloom: 0,
@@ -899,7 +938,7 @@ const exposure = () => lit.exposure;
 
 function light() {
   const {night} = lit;
-  document.body.classList.toggle('dark', lit.ink === NIGHT.ink);
+  document.body.classList.toggle('dark', isDark());
   document.documentElement.style.setProperty('--ink', lit.ink);
   document.documentElement.style.setProperty('--halo', lit.halo);
   const u = tracer.uniforms;
@@ -1968,14 +2007,21 @@ function wrap(c, text, maxWidth) {
   return [...lines, line];
 }
 
-// Text with a soft outline in the ground's color, so it stays readable over
-// columns when zoomed in.
+const isDark = () => lit.ink === NIGHT.ink;
+// Type over the map: dark on light looks thinner than light on dark, so by day
+// it's a step heavier.
+const type = (weight, size) =>
+  `${weight + (isDark() ? 0 : 100)} ${size}px ${FONT}`;
+// Text with an outline, so it stays readable over columns: the ground's color
+// at night, and by day a paler one, which land and sea both stand apart from.
 function halo(c, u, text, x, y) {
   c.save();
-  c.lineWidth = 5 * u;
-  c.strokeStyle = lit.halo;
+  c.lineWidth = 4 * u;
+  c.strokeStyle = isDark()
+    ? lit.halo
+    : `color-mix(in srgb, ${lit.halo} 30%, white)`;
   c.lineJoin = 'round';
-  c.globalAlpha *= 0.85;
+  c.globalAlpha *= 0.9;
   c.strokeText(text, x, y);
   c.restore();
   c.fillText(text, x, y);
@@ -2010,7 +2056,7 @@ function drawOverlay(c, w, h) {
   const full = !moved && !places.place && !(narrow && inYear());
   let captionBottom = 0;
   if (full) {
-    c.font = `400 ${9.5 * u}px ${FONT}`;
+    c.font = type(400, 9.5 * u);
     c.letterSpacing = `${2.4 * u}px`;
     const width = narrow ? w - 2 * pad - 4 * u : 470 * u;
     let y = top + 12 * u;
@@ -2019,22 +2065,22 @@ function drawOverlay(c, w, h) {
       y += 14 * u;
     }
     c.letterSpacing = '0px';
-    c.font = `300 ${11.5 * u}px ${FONT}`;
-    c.globalAlpha = 0.75;
+    c.font = type(300, 11.5 * u);
+    c.globalAlpha = 0.85;
     y += 3 * u;
     for (const line of wrap(c, map.subtitle(params.period), width)) {
       halo(c, u, line, pad + 2 * u, y);
       y += 15 * u;
     }
     if (narrow) {
-      c.font = `300 ${10 * u}px ${FONT}`;
-      c.globalAlpha = 0.6;
+      c.font = type(300, 10 * u);
+      c.globalAlpha = 0.8;
       y += 3 * u;
       for (const line of wrap(c, map.source.join(' '), width)) {
         halo(c, u, line, pad + 2 * u, y);
         y += 13 * u;
       }
-      c.font = `400 ${10 * u}px ${FONT}`;
+      c.font = type(400, 10 * u);
       c.globalAlpha = 0.85;
       y += 4 * u;
       halo(c, u, TOUCH_HINT, pad + 2 * u, y);
@@ -2048,12 +2094,21 @@ function drawOverlay(c, w, h) {
   if (inYear() && !(places.place && !narrow)) {
     const count = layers.layers.quakes.counts[params.period - FIRST_YEAR];
     let y = (full ? captionBottom : top) + 42 * u;
-    c.font = `200 ${46 * u}px ${FONT}`;
+    c.font = type(200, 46 * u);
     halo(c, u, params.period, pad + u, y);
-    c.font = `300 ${11.5 * u}px ${FONT}`;
-    c.globalAlpha = 0.75;
+    c.font = type(300, 11.5 * u);
+    c.globalAlpha = 0.85;
     y += 17 * u;
     halo(c, u, `${count.toLocaleString()} earthquakes`, pad + 2 * u, y);
+    c.font = type(300, 10 * u);
+    y += 14 * u;
+    halo(
+      c,
+      u,
+      'Later years also caught more of the small ones',
+      pad + 2 * u,
+      y,
+    );
     c.globalAlpha = 1;
     captionBottom = y + 6 * u;
   }
@@ -2088,7 +2143,7 @@ function drawOverlay(c, w, h) {
   c.fillStyle = gradient;
   c.fillRect(lx, ly, lw, lh);
   c.fillStyle = lit.ink;
-  c.font = `300 ${11 * u}px ${FONT}`;
+  c.font = type(300, 11 * u);
   // In-between values, for maps that name some, under a small tick each;
   // the ends then say "≤" and "+" to leave them room.
   const ticks = fitMid === null ? (map.ticks ?? []) : [fitMid];
@@ -2121,14 +2176,14 @@ function drawOverlay(c, w, h) {
     ly + lh + 15 * u,
   );
   c.textAlign = 'left';
-  c.font = `400 ${10 * u}px ${FONT}`;
+  c.font = type(400, 10 * u);
   c.letterSpacing = `${2 * u}px`;
   halo(c, u, colorRange ? map.colorLegend : map.legend, lx, ly - 9 * u);
   if (colorRange) {
     // The heights, which keep the map's own scale.
     c.letterSpacing = '0px';
-    c.font = `300 ${10 * u}px ${FONT}`;
-    c.globalAlpha = 0.75;
+    c.font = type(300, 10 * u);
+    c.globalAlpha = 0.85;
     halo(c, u, map.heightNote(), lx, ly - 25 * u);
     c.globalAlpha = 1;
   }
@@ -2137,8 +2192,8 @@ function drawOverlay(c, w, h) {
   // Source, bottom right, at the home view.
   if (full && !narrow) {
     c.textAlign = 'right';
-    c.globalAlpha = 0.6;
-    c.font = `300 ${10 * u}px ${FONT}`;
+    c.globalAlpha = 0.8;
+    c.font = type(300, 10 * u);
     halo(c, u, map.source[0], w - pad, h - pad - 13 * u);
     halo(c, u, map.source[1], w - pad, h - pad);
     c.globalAlpha = 1;
@@ -2158,7 +2213,7 @@ function drawOverlay(c, w, h) {
     [bar.left, bar.top, bar.right, bar.bottom].map((v) => v * dpr),
     [rail.left, rail.top, rail.right, rail.bottom].map((v) => v * dpr),
   ];
-  c.font = `300 ${12 * u}px ${FONT}`;
+  c.font = type(300, 12 * u);
   for (const label of labels) {
     const {name} = label;
     if (label.covered && label.shown < 0.05) continue;
@@ -2212,12 +2267,8 @@ function drawOverlay(c, w, h) {
     c.beginPath();
     c.arc(x, y, 2.2 * u, 0, Math.PI * 2);
     c.fill();
-    c.lineWidth = 4 * u;
-    c.strokeStyle = lit.halo;
-    c.lineJoin = 'round';
     c.textAlign = side < 0 ? 'right' : 'left';
-    c.strokeText(text, tx, top + 4 * u);
-    c.fillText(text, tx, top + 4 * u);
+    halo(c, u, text, tx, top + 4 * u);
     c.textAlign = 'left';
   }
   c.globalAlpha = 1;
@@ -2231,7 +2282,7 @@ const places = createPlaces({
   rows: Object.entries(MAPS).map(([key, map]) => [
     ...[key, map.button],
     key === 'quakes'
-      ? (n) => `${n} within 60 mi`
+      ? (n) => `${n} within ${units('60 mi', '97 km')}`
       : (v) => map.format(v) + (map.cardUnit ?? map.readout),
   ]),
   onMap: (key) => switchMap(key),
@@ -2559,6 +2610,13 @@ function endTour() {
   card.hidden = true;
   document.body.classList.remove('touring');
 }
+// The stop's words, in the units chosen.
+function sayStop() {
+  cardText.textContent = touring.stop.text.replace(
+    /{(.*?)\|(.*?)}/g,
+    (_, us, si) => units(us, si),
+  );
+}
 function tourStep(step) {
   const {stops, map, period: startPeriod} = touring;
   const i = touring.i + step;
@@ -2573,7 +2631,7 @@ function tourStep(step) {
   }
   const stop = stops[i];
   Object.assign(touring, {i, stop});
-  cardText.textContent = stop.text;
+  sayStop();
   cardCount.textContent = `${i + 1} of ${stops.length}`;
   backButton.disabled = i === 0;
   nextButton.textContent = i === stops.length - 1 ? 'Done' : 'Next →';
@@ -2691,6 +2749,19 @@ const gui = new GUI({title: 'Settings'});
 const rebuild = () => build();
 const manual = () => ((params.fit = false), rebuild());
 gui.add(params, 'labels');
+gui
+  .add({metric}, 'metric')
+  .name('metric units')
+  .onChange((on) => {
+    metric = on;
+    try {
+      localStorage.worldColumnsMetric = on ? '1' : '';
+    } catch {
+      // storage is blocked
+    }
+    if (places.place) showPlace(places.place);
+    if (touring) sayStop();
+  });
 gui.add(tracer, 'samples').listen().disable();
 const shape = gui.addFolder('Columns').close();
 shape.add(params, 'fit').name('fit to view').listen().onChange(rebuild);
@@ -2742,7 +2813,10 @@ const peakController = lightFolder
   .add(params, 'peak', 1, 16, 0.5)
   .name('HDR peak (× white)')
   .show(false);
-const hdr = createHdr(renderer.getContext(), (on) => peakController.show(on));
+const hdr = createHdr(renderer.getContext(), (on) => {
+  peakController.show(on);
+  tracer.redraw();
+});
 const quality = gui.addFolder('Quality').close();
 quality.add(params, 'maxSamples', 16, 16384, 1).name('max samples');
 quality
@@ -2780,6 +2854,7 @@ function resize() {
   [overlay.width, overlay.height] = [size.x, size.y];
   tracer.resize(size.x, size.y);
   hdr.resize();
+  tracer.redraw();
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 }
@@ -2901,8 +2976,7 @@ renderer.setAnimationLoop(() => {
     keepUp(dt);
     tracer.preview(camera);
   } else if (tracer.samples < params.maxSamples) tracer.step(camera);
-  tracer.show(exposure(), hdr.on ? params.peak : 1);
-  hdr.show();
+  if (tracer.show(exposure(), hdr.on ? params.peak : 1)) hdr.show();
   drawOverlay(ctx, overlay.width, overlay.height);
   drawCompass();
 });
