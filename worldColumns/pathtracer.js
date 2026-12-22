@@ -794,6 +794,8 @@ uniform float uBloomStrength;
 uniform vec2 uScreen;
 uniform vec2 uNoiseRange; // all raw at or under x, all denoised at or over y
 uniform float uExposure;
+uniform float uPeak; // the brightest shown, in times white: over 1 only in HDR
+uniform float uPeakFrom; // where light starts to go past what aces shows
 uniform vec2 uScale; // accumulation pixels per screen pixel
 uniform float uCount; // samples summed in uAccum
 out vec4 fragColor;
@@ -804,6 +806,14 @@ vec3 aces(vec3 x) {
 }
 vec3 toSrgb(vec3 c) {
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+
+// How many times brighter HDR shows a color than aces alone does. Light up to
+// uPeakFrom stays as it is; past that it climbs toward uPeak, halfway there at
+// three times uPeakFrom.
+float brighter(vec3 x) {
+  float over = max(max(x.r, max(x.g, x.b)) - uPeakFrom, 0.0);
+  return 1.0 + (uPeak - 1.0) * over / (over + 2.0 * uPeakFrom);
 }
 
 // The accumulated sample at a screen pixel, bilinear when the accumulation
@@ -859,7 +869,8 @@ void main() {
   if (uBloomStrength > 0.0) {
     a += texture(uBloom, gl_FragCoord.xy / uScreen).rgb * uBloomStrength;
   }
-  vec3 c = toSrgb(aces(a * uExposure));
+  a *= uExposure;
+  vec3 c = toSrgb(aces(a) * brighter(a));
   // A touch of noise so the smooth ground doesn't band.
   float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   fragColor = vec4(c + dither / 255.0, 1.0);
@@ -1275,6 +1286,8 @@ export function createPathTracer(renderer) {
     uniforms: {
       uAccum: {value: null},
       uExposure: {value: 1},
+      uPeak: {value: 1},
+      uPeakFrom: {value: 1},
       uScale: {value: new THREE.Vector2(1, 1)},
       uCount: {value: 1},
       uWorth: {value: null},
@@ -1722,6 +1735,8 @@ export function createPathTracer(renderer) {
     // exposure) spreads into a glow around it; 0 for none.
     bloom: 0,
     bloomThreshold: 1,
+    // Exposed light over this goes past white in HDR (see show's peak).
+    peakFrom: 2,
     reset() {
       tracer.samples = 0;
       main.samples = 0;
@@ -1853,8 +1868,9 @@ export function createPathTracer(renderer) {
       swap(small);
     },
     // Shows the full render, or the preview until the full one has a whole
-    // sample, denoised if asked.
-    show(exposure) {
+    // sample, denoised if asked. Light brighter than white goes up to peak
+    // times it, which takes a canvas that can hold it (see hdr.js).
+    show(exposure, peak = 1) {
       const p = main.samples === 0 && small.samples > 0 ? small : main;
       let shown = p.read.texture;
       let count = Math.max(p.samples, 1);
@@ -1897,6 +1913,8 @@ export function createPathTracer(renderer) {
       du.uScreen.value.set(screen[0], screen[1]);
       display.uniforms.uAccum.value = shown;
       display.uniforms.uExposure.value = exposure;
+      display.uniforms.uPeak.value = peak;
+      display.uniforms.uPeakFrom.value = tracer.peakFrom;
       display.uniforms.uCount.value = count;
       display.uniforms.uScale.value.set(
         p.width / screen[0],

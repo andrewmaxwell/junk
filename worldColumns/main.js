@@ -17,6 +17,7 @@
 //
 // Rendering pauses while the window isn't focused, since it keeps the GPU
 // busy; ?noPause turns that off. ?map=<name> opens another map.
+import {createHdr} from './hdr.js';
 import {createPlaces} from './places.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -353,6 +354,7 @@ const MAPS = {
         glow: 4.5,
         hazeGlow: 0.15,
         bloom: 0.03,
+        peakFrom: 1.5, // mostly a year's new ones, as they flare
         skyIntensity: 0.6,
         sunIntensity: 0.5,
       },
@@ -431,6 +433,7 @@ const params = {
   maxSamples: 2048,
   denoise: true,
   pixelRatio: Math.min(devicePixelRatio, 2),
+  peak: 4, // about what a MacBook's screen can do at full brightness
 };
 const current = () => MAPS[params.map];
 
@@ -814,6 +817,7 @@ const DAY = {
   hazeGlow: 0, // how much of the glow the haze catches
   glowAlbedo: '#a4aac4',
   bloom: 0,
+  peakFrom: 2, // where light goes past white on an HDR screen: glints only
   ink: '#2b2723',
   halo: '#cddbe2',
 };
@@ -845,6 +849,7 @@ const NIGHT = {
   glow: 10,
   hazeGlow: 0.7,
   bloom: 0.05, // a soft halo around the brightest light
+  peakFrom: 0.35, // the cities, but not the land they light
   ink: '#e9e4d8',
   halo: '#020313',
 };
@@ -938,6 +943,7 @@ function light() {
   u.uWaterRough.value = lit.waterRough;
   u.uGlint.value = lit.glint;
   tracer.bloom = lit.bloom;
+  tracer.peakFrom = lit.peakFrom;
   u.uBounces.value = params.bounces;
   // At night, previews skip bounces: aiming at the glow already lights
   // everything, and bounces cost half the time and sparkle.
@@ -2749,6 +2755,12 @@ lightFolder
   .onChange(setLighting);
 lightFolder.add(params, 'bounces', 0, 6, 1).onChange(setLighting);
 lightFolder.add(params, 'exposure', 0.2, 3, 0.05).onChange(setLighting);
+// Only on an HDR screen; 1 looks as it does on any other.
+const peakController = lightFolder
+  .add(params, 'peak', 1, 16, 0.5)
+  .name('HDR peak (× white)')
+  .show(false);
+const hdr = createHdr(renderer.getContext(), (on) => peakController.show(on));
 const quality = gui.addFolder('Quality').close();
 quality.add(params, 'maxSamples', 16, 16384, 1).name('max samples');
 quality
@@ -2785,6 +2797,7 @@ function resize() {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   [overlay.width, overlay.height] = [size.x, size.y];
   tracer.resize(size.x, size.y);
+  hdr.resize();
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 }
@@ -2907,7 +2920,8 @@ renderer.setAnimationLoop(() => {
     keepUp(dt);
     tracer.preview(camera);
   } else if (tracer.samples < params.maxSamples) tracer.step(camera);
-  tracer.show(exposure());
+  tracer.show(exposure(), hdr.on ? params.peak : 1);
+  hdr.show();
   drawOverlay(ctx, overlay.width, overlay.height);
   drawCompass();
 });
