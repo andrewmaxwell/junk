@@ -152,7 +152,7 @@ const MAPS = {
     button: 'Population',
     kicker: () => 'PEOPLE PER SQUARE MILE IN 2025',
     subtitle: () => 'Everyone on Earth, counted on a 1 km grid',
-    legend: 'HEIGHT · PEOPLE PER SQUARE MILE',
+    legend: 'HEIGHT · PEOPLE PER SQUARE MILE, LOG SCALE',
     unit: 'people per ½ km²', // halved to fit 16 bits; the densest is 108,000/km²
     format: (v) => compact.format(v * 2 * 2.58999), // per square mile
     readout: ' people per sq mi', // after the value, on hover
@@ -160,17 +160,22 @@ const MAPS = {
       'Population: GHS-POP R2023A (EU Joint Research Centre), 2025 estimate, 30″ grid.',
       'In Equal Earth projection.',
     ],
-    ramp: ['#e9e2ec', '#c3b0d8', '#8f73c2', '#5a3a9c', '#2a1260'],
+    // On a straight scale all but the biggest cities were flat and pale. The
+    // log scale shows where anyone lives at all, and leaves the rest bare.
+    ramp: ['#e8dcc4', '#efa765', '#d9506a', '#7d2a8a', '#26104f'],
+    log: true,
+    colorCurve: 1.1,
     ranges: {low: [0, 500, 5], high: [50, 50]},
     power: 2, // zoomed out, root mean square, as for night lights
     peak: true, // city labels quote the densest cell nearby
     light: {
       sun: '#ffdfc0',
+      haze: 0.5,
       shallow: '#c3d3dc',
       deep: '#58758f',
       halo: '#b4c4d4',
     },
-    settings: {low: 0, gamma: 0.65, height: 2.5},
+    settings: {low: 2, gamma: 3.2, height: 2.4},
   },
   travel: {
     button: 'Travel time',
@@ -232,7 +237,7 @@ const MAPS = {
         horizon: '#dde2e6',
         sunGlowAmount: 0.3,
       },
-      ...{haze: 0.011, shallow: '#bccbce', deep: '#5d7683'},
+      ...{haze: 0.9, shallow: '#bccbce', deep: '#5d7683'},
     },
     settings: {low: 0, gamma: 0.65, height: 3},
   },
@@ -405,12 +410,14 @@ const controls = new OrbitControls(camera, renderer.domElement);
 // No damping: its glide after a drag keeps nudging the camera, and every
 // nudge restarts the render.
 controls.maxPolarAngle = Math.PI * 0.47;
-controls.zoomToCursor = true;
-// Dragging slides the map; two fingers, or the right button, turn it.
+// As in Google Maps: dragging slides the map, and turns it with ctrl, shift or
+// cmd held (OrbitControls' own rule) or with the right button. Scrolling and
+// two fingers are under gestures, below.
+controls.enableZoom = false;
 controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
 controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
 controls.touches.ONE = THREE.TOUCH.PAN;
-controls.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
+controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
 // Only a real drag, pinch or scroll leaves the home view: a tap or click
 // that doesn't move the camera keeps the caption.
 let dragging = false;
@@ -451,8 +458,9 @@ function keepUp(dt) {
 }
 
 // WASD or the arrow keys slide the view across the map, faster when it's
-// farther away.
+// farther away; with shift, the arrows turn and tilt it.
 const held = new Set();
+let turning = false; // shift is down with them
 const PAN_KEYS = {
   w: [0, 1],
   arrowup: [0, 1],
@@ -470,6 +478,13 @@ function pan(dt) {
   for (const key of held) {
     right += PAN_KEYS[key][0];
     ahead += PAN_KEYS[key][1];
+  }
+  if (turning) {
+    pivot = controls.target.clone();
+    swing(right * dt, ahead * dt * 0.6);
+    controls.update();
+    moving();
+    return;
   }
   const forward = controls.target.clone().sub(camera.position).setY(0);
   if (forward.lengthSq() < 1e-9) forward.set(0, 0, -1);
@@ -556,6 +571,7 @@ function homeTall(aspect) {
 // turns around the point it looks at, and rises on the way when that point
 // goes far, like a plane. `then` runs on arrival.
 let flight = null;
+let zoom = null; // see zoomBy
 let trip = 0; // counts flights, so one still being prepared can be called off
 const poseOf = ({target, position}) => {
   const offset = position.clone().sub(target);
@@ -597,7 +613,9 @@ function fly(now) {
   flight.start ??= now;
   const {from, to, rise, view, ms, then} = flight;
   const k = ms ? Math.min((now - flight.start) / ms, 1) : 1;
-  const e = k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2; // ease in-out
+  // Away briskly, since a slow start looks like nothing happened, then a
+  // long settle.
+  const e = k * k * (6 - 8 * k + 3 * k * k);
   const at =
     k === 1
       ? view
@@ -622,15 +640,16 @@ function fly(now) {
 // Whoever takes the controls stops the flight where it is.
 function stopFlight() {
   trip++;
+  zoom = null;
   flight = null;
   document.body.classList.remove('intro');
 }
-// Flies somewhere, first building columns for the whole way there.
-async function travel(view, seconds, then = null) {
+// Flies somewhere at once, building columns for the whole way there meanwhile:
+// they grow in as the flight gets going.
+function travel(view, seconds, then = null) {
   stopFlight();
-  const mine = trip;
-  const ready = await build('scene', Math.max(seconds * 700, 400), view);
-  if (ready && mine === trip) moveTo(view, STILL ? 0 : seconds, then);
+  moveTo(view, STILL ? 0 : seconds, then);
+  build('scene', Math.max(seconds * 700, 400), view);
 }
 function resetView(seconds = 0) {
   endTour();
@@ -660,7 +679,8 @@ const DAY = {
   sunGlow: '#ffb375', // the sky's color toward the sun
   sunGlowAmount: 0.8,
   stars: 0,
-  haze: 0.006,
+  // How thick, per distance from the camera to where it looks (see air).
+  haze: 0.65,
   hazeHeight: 5,
   shallow: '#c4ded8',
   deep: '#4f83a0',
@@ -691,7 +711,7 @@ const NIGHT = {
   horizon: '#1b2850',
   sunGlowAmount: 0,
   stars: 5,
-  haze: 0.008,
+  haze: 2.4,
   // The land is an ordinary pale surface: it's dark because little light
   // reaches it, so the cities' glow lights it up as it would.
   shallow: '#42557a',
@@ -785,8 +805,7 @@ function light() {
   u.uDeep.value = lit.deep;
   u.uRelief.value = lit.relief;
   u.uStars.value = lit.stars * night ** 4;
-  u.uHaze.value = lit.haze;
-  u.uHazeHeight.value = lit.hazeHeight;
+  air();
   // The glow comes on last and goes off first: it grows with the square of a
   // column's color, so the pale colors of a day map would blaze.
   u.uGlow.value = NIGHT.glow * night ** 4;
@@ -799,6 +818,14 @@ function light() {
   // At night, previews skip bounces: aiming at the glow already lights
   // everything, and bounces cost half the time and sparkle.
   if (!GLIDE) tracer.previewBounces = night > 0.5 ? 0 : 1;
+}
+// The air fits the view: from up close it's thick enough to show distance over
+// the few hundred miles in sight, and it thins as the camera backs away.
+function air() {
+  const reach = controls.getDistance();
+  tracer.uniforms.uHaze.value = lit.haze / reach;
+  tracer.uniforms.uHazeHeight.value = Math.min(lit.hazeHeight, reach * 0.35);
+  tracer.uniforms.uHazeStart.value = reach * 0.8;
 }
 function setLighting() {
   lit = lightNow();
@@ -1151,7 +1178,6 @@ async function build(why = 'scene', ms = 400, going = null) {
     return false;
   }
   if (ticket !== building) return false; // a newer build started meanwhile
-  changing = false;
   ({fitMid, colorRange} = built);
   if (params.fit) {
     [params.low, params.high] = [built.low, built.high];
@@ -1171,15 +1197,20 @@ async function build(why = 'scene', ms = 400, going = null) {
     scale: detail.scale,
     size: detail.block * cell,
   };
+  const scene = await tracer.prepare({
+    ...{main: built.main, detail: fine, cell: size, origin},
+  });
+  if (ticket !== building) {
+    scene.dispose();
+    return false;
+  }
+  changing = false;
   const morphs = why === 'scene' && !STILL;
   // Labels start from where they are now.
   const before = new Map(labels.map((l) => [l.name, labelNow(l)]));
   const seen = new Map(labels.map((l) => [l.name, l.shown]));
   const sameMap = grid?.key === key;
-  tracer.setColumns(
-    {main: built.main, detail: fine, cell: size, origin},
-    morphs,
-  );
+  tracer.setColumns(scene, morphs);
   const {data} = built.main;
   grid = {key, file, cell, main, detail, size, origin, data, fine};
 
@@ -1210,6 +1241,10 @@ async function build(why = 'scene', ms = 400, going = null) {
   else if (morph || !sameMap) {
     morph = null;
     setLighting();
+  }
+  if (!morph && viewWaits) {
+    viewWaits = false;
+    refine();
   }
   return true;
 }
@@ -1572,9 +1607,11 @@ controls._pan = () =>
 // around the spot where the gesture began, which stays put on screen.
 let pivot = null;
 controls.addEventListener('start', () => (pivot = null));
-function findPivot() {
+const findPivot = () =>
+  spotAt(controls._rotateStart.x, controls._rotateStart.y);
+// The spot on the map under a point on screen.
+function spotAt(x, y) {
   camera.updateMatrixWorld();
-  const {x, y} = controls._rotateStart;
   const hit = grid && pick(x, y);
   // Not the sky, nor open sea far off toward the horizon.
   const near =
@@ -1611,69 +1648,79 @@ function swing(turn, tip) {
 controls._rotateLeft = (angle) => swing(-angle, 0);
 controls._rotateUp = (angle) => swing(0, -angle);
 
-// Twisting two fingers turns the map with them, on top of dragging them.
-let twist = null;
-controls.addEventListener('start', () => (twist = null));
-const turnByTouch = controls._handleTouchMoveRotate.bind(controls);
-controls._handleTouchMoveRotate = (e) => {
-  turnByTouch(e);
-  const other = controls._getSecondPointerPosition(e);
-  const angle = Math.atan2(e.pageY - other.y, e.pageX - other.x);
-  // Either finger may be the one that moved, so half turns don't count.
-  const by = twist === null ? 0 : angle - twist;
-  controls._rotateLeft(-(by - Math.PI * Math.round(by / Math.PI)));
-  twist = angle;
-  // The pinch in the same move aims with the camera as it was before turning.
-  camera.updateMatrixWorld();
-  controls._updateZoomParameters(controls._rotateEnd.x, controls._rotateEnd.y);
+// Zooming keeps the spot under the pointer where it is. Each step is eased
+// over a few frames, so a mouse wheel's notches run together. `amount` is the
+// log of how much closer to get.
+const NEAREST = 3;
+function zoomBy(amount, x, y, rate = 20) {
+  if (!grid) return;
+  const same = zoom && Math.hypot(x - zoom.x, y - zoom.y) < 3;
+  const left = same ? zoom.left : 0;
+  if (!same) {
+    stopFlight();
+    zoom = {x, y, at: spotAt(x, y)};
+  }
+  zoom.left = left + amount;
+  zoom.rate = rate;
+  setMoved(true);
+}
+const zoomCenter = (amount) =>
+  zoomBy(amount, innerWidth / 2, innerHeight / 2, 8);
+function zoomStep(dt) {
+  if (!zoom) return;
+  let step = zoom.left * (1 - Math.exp(-dt * zoom.rate));
+  if (STILL || Math.abs(zoom.left) < 0.004) step = zoom.left;
+  zoomAbout(zoom.at, step);
+  zoom.left -= step;
+  if (zoom.left) return;
+  zoom = null;
+  refine();
+}
+function zoomAbout(at, amount) {
+  const {position} = camera;
+  const ahead = controls.target.clone().sub(position).normalize();
+  const farthest = homeDistance() * 1.25;
+  const scale = THREE.MathUtils.clamp(
+    Math.exp(-amount),
+    Math.min(NEAREST / position.distanceTo(at), 1),
+    Math.max(farthest / controls.getDistance(), 1),
+  );
+  position.sub(at).multiplyScalar(scale).add(at);
+  // Look at the ground ahead, and keep that on the map.
+  const {target} = controls;
+  target.copy(position).addScaledVector(ahead, -position.y / ahead.y);
+  const on = target.clone();
+  on.x = THREE.MathUtils.clamp(on.x, -WORLD / 2, WORLD / 2);
+  on.z = THREE.MathUtils.clamp(on.z, (-ny * CELL) / 2, (ny * CELL) / 2);
+  position.add(on).sub(target);
+  target.copy(on);
+  controls.update();
+  moving();
+}
+const homeDistance = () => {
+  const {target, position} = home();
+  return position.distanceTo(target);
 };
 
-// Two fingers on a trackpad arrive as scrolling, like a mouse wheel. Those
-// turn the map; a wheel, or a pinch (which arrives with ctrl held), zooms.
-// Nothing says which it is, but a wheel only goes up and down, and in
-// fractions, lines or notches of 120. A swipe is judged as a whole.
-let swipe = false;
-let lastWheel = -Infinity;
-function isSwipe(e) {
-  if (e.deltaMode || e.ctrlKey || e.metaKey || e.shiftKey) return false;
-  const {deltaX, deltaY, wheelDeltaY} = e;
-  return (
-    deltaX !== 0 ||
-    (Number.isInteger(deltaY) &&
-      wheelDeltaY === -3 * deltaY &&
-      wheelDeltaY % 120 !== 0)
-  );
-}
+// A trackpad pinch arrives as a wheel with ctrl held. The rates are Google
+// Maps', measured by sending it wheel events: a pinch of 100 zooms 4 times, a
+// scroll of 100 zooms 1.4 times, and one big notch of a mouse wheel 1.24.
 renderer.domElement.addEventListener(
   'wheel',
   (e) => {
-    if (e.timeStamp - lastWheel > 200) {
-      swipe = false;
-      pivot = null;
-    }
-    lastWheel = e.timeStamp;
-    if (e.ctrlKey || e.metaKey) swipe = false;
-    else swipe ||= isSwipe(e);
-    if (!swipe) return; // OrbitControls zooms
     e.preventDefault();
     e.stopImmediatePropagation();
     hover = null;
     readout.hidden = true;
-    const perPixel = (2 * Math.PI) / innerHeight;
-    const about = pivot; // the whole swipe turns about where it began
-    controls.dispatchEvent({type: 'start'});
-    pivot = about;
-    controls._rotateStart.set(e.clientX, e.clientY);
-    controls._rotateLeft(-e.deltaX * perPixel);
-    controls._rotateUp(-e.deltaY * perPixel);
-    controls.update();
-    controls.dispatchEvent({type: 'end'});
+    const by = -e.deltaY * (e.deltaMode ? 16 : 1);
+    const amount = e.ctrlKey
+      ? by * 0.0139
+      : THREE.MathUtils.clamp(by, -62, 62) * 0.0035;
+    if (amount) zoomBy(amount, e.clientX, e.clientY);
   },
   {capture: true, passive: false},
 );
-
-// Safari on a Mac reports a trackpad pinch its own way: pass it on as the
-// ctrl + wheel that other browsers send.
+// Safari on a Mac reports a pinch its own way.
 if (!navigator.maxTouchPoints) {
   let scale = 1;
   renderer.domElement.addEventListener('gesturestart', (e) => {
@@ -1682,26 +1729,75 @@ if (!navigator.maxTouchPoints) {
   });
   renderer.domElement.addEventListener('gesturechange', (e) => {
     e.preventDefault();
-    const {clientX, clientY} = e;
-    const deltaY = -195 * Math.log(e.scale / scale); // OrbitControls' rate
-    scale = e.scale;
-    renderer.domElement.dispatchEvent(
-      new WheelEvent('wheel', {deltaY, clientX, clientY, ctrlKey: true}),
-    );
+    zoomBy(1.39 * Math.log(e.scale / scale), e.clientX, e.clientY);
+    ({scale} = e);
   });
 }
-
-// Double-click: glide there and halve the distance to it, keeping the angle.
-renderer.domElement.addEventListener('dblclick', (e) => {
-  const hit = grid && pick(e.clientX, e.clientY);
-  if (!hit) return;
-  const offset = camera.position.clone().sub(controls.target);
-  const distance = Math.max(offset.length() * 0.5, 3);
-  const position = hit.clone().add(offset.setLength(distance));
-  stopFlight();
-  moveTo({target: hit, position}, 0.7);
-  setMoved(true);
+// A double click (or tap) zooms in on that spot; with the right button, out.
+renderer.domElement.addEventListener('dblclick', (e) =>
+  zoomBy(Math.LN2, e.clientX, e.clientY, 8),
+);
+renderer.domElement.addEventListener('auxclick', (e) => {
+  if (e.button === 2 && e.detail === 2)
+    zoomBy(-Math.LN2, e.clientX, e.clientY, 8);
 });
+
+// Two fingers on a touch screen hold the map: spreading them zooms, moving
+// them slides it and twisting turns it. Side by side and moving up or down
+// together, they tilt it instead.
+let hands = null; // {first, last (the fingers), mode, turned}
+const TWIST = 0.2; // radians of twist before it counts
+function fingers() {
+  const [a, b] = controls._pointers.map((id) => controls._pointerPositions[id]);
+  return {
+    ...{a: a.clone(), b: b.clone()},
+    middle: a.clone().add(b).multiplyScalar(0.5),
+    apart: Math.max(a.distanceTo(b), 1),
+    angle: Math.atan2(b.y - a.y, b.x - a.x),
+  };
+}
+controls._handleTouchStartDollyPan = () => {
+  const first = fingers();
+  hands = {first, last: first, mode: null, turned: 0};
+};
+controls._handleTouchMoveDollyPan = () => {
+  const {first, last} = hands;
+  const now = fingers();
+  if (!hands.mode) {
+    // Wait until both have moved, or one alone a good way.
+    const da = now.a.clone().sub(first.a);
+    const db = now.b.clone().sub(first.b);
+    const [less, more] = [da.length(), db.length()].sort((x, y) => x - y);
+    if (less < 4 && more < 16) return;
+    const upright = (d) => Math.abs(d.y) > Math.abs(d.x);
+    const together = da.y * db.y > 0 && upright(da) && upright(db);
+    const beside = !upright(first.b.clone().sub(first.a));
+    hands.mode = together && beside ? 'tilt' : 'hold';
+    hands.last = now;
+    return;
+  }
+  hands.last = now;
+  if (hands.mode === 'tilt') {
+    pivot = controls.target.clone();
+    swing(0, (-Math.PI * (now.middle.y - last.middle.y)) / innerHeight);
+    return;
+  }
+  zoomAbout(
+    spotAt(last.middle.x, last.middle.y),
+    Math.log(now.apart / last.apart),
+  );
+  const twist = Math.atan2(
+    Math.sin(now.angle - last.angle),
+    Math.cos(now.angle - last.angle),
+  );
+  hands.turned += twist;
+  if (hands.turning || Math.abs(hands.turned) > TWIST) {
+    hands.turning = true;
+    pivot = spotAt(last.middle.x, last.middle.y);
+    swing(twist, 0);
+  }
+  slide(grabbed(last.middle).sub(grabbed(now.middle)));
+};
 
 // --- overlay ---------------------------------------------------------------
 
@@ -1736,8 +1832,7 @@ function halo(c, u, text, x, y) {
 // query), the page is laid out for a phone: the caption goes under the tabs
 // with the sources, and the legend sits above the buttons at the bottom.
 const isPhone = () => innerWidth <= 600 || innerHeight <= 500;
-const TOUCH_HINT =
-  'Drag to move · two fingers to turn and zoom · tap a column for its value';
+const TOUCH_HINT = 'Drag to move · pinch to zoom · two fingers turn and tilt';
 const projected = new THREE.Vector3();
 const legendTint = new THREE.Color();
 function drawOverlay(c, w, h) {
@@ -1883,10 +1978,12 @@ function drawOverlay(c, w, h) {
   if (!params.labels || map.labels === false || grid?.key !== params.map)
     return;
   // City labels: a dot on the column's top and a fine leader to the name,
-  // skipping any whose name would overlap one already drawn.
+  // skipping any whose name would overlap one already drawn or a button.
   const bar = tabs.getBoundingClientRect();
+  const rail = compass.getBoundingClientRect();
   const taken = [
     [bar.left, bar.top, bar.right, bar.bottom].map((v) => v * dpr),
+    [rail.left, rail.top, rail.right, rail.bottom].map((v) => v * dpr),
   ];
   c.font = `300 ${12 * u}px ${FONT}`;
   for (const label of labels) {
@@ -1919,12 +2016,15 @@ function drawOverlay(c, w, h) {
       box[2] <= w &&
       box[1] >= captionBottom &&
       box[3] <= Math.min(ly - 20 * u, cardTop * dpr - 6 * u);
-    const fit = [layout(preferred), layout(-preferred)].find(onScreen);
+    const isFree = ({box}) =>
+      !taken.some(
+        (b) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3],
+      );
+    const fit = [layout(preferred), layout(-preferred)].find(
+      (l) => onScreen(l) && isFree(l),
+    );
     if (!fit) continue;
     const {side, top, tx, box} = fit;
-    const hits = (b) =>
-      box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3];
-    if (taken.some(hits)) continue;
     taken.push(box);
     c.globalAlpha = label.shown;
     c.strokeStyle = lit.ink;
@@ -1967,7 +2067,7 @@ const help = document.createElement('div');
 help.className = 'help';
 const hint = document.createElement('span');
 hint.textContent =
-  'Drag to move · two fingers or right-drag to turn · pinch or wheel to zoom · double-click to fly in';
+  'Drag to move · scroll or pinch to zoom · hold ctrl and drag to turn and tilt';
 const resetButton = document.createElement('button');
 resetButton.textContent = 'Reset view';
 resetButton.onclick = () => (resetView(1.2), resetButton.blur());
@@ -1975,6 +2075,43 @@ const tourButton = document.createElement('button');
 tourButton.textContent = '▶ Tour';
 tourButton.onclick = () => (startTour(), tourButton.blur());
 help.append(tourButton, hint, resetButton);
+
+// As on Google Maps, at the right: a compass whose needle keeps to north (click
+// to face it), a switch between straight down and tilted, and zoom.
+const compass = document.createElement('div');
+compass.className = 'compass';
+const compassButton = (html, label, onclick) => {
+  const b = document.createElement('button');
+  b.innerHTML = html;
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.onclick = () => (onclick(), b.blur());
+  compass.append(b);
+  return b;
+};
+const lookFrom = (change) => {
+  stopFlight();
+  setMoved(true);
+  moveTo(viewFrom({...poseOf(viewHere()), ...change}), STILL ? 0 : 0.6);
+};
+const isFlat = () => controls.getPolarAngle() < 0.1;
+compassButton(
+  '<svg viewBox="0 0 20 20" width="20" height="20"><path d="M10 1 13 10H7z" fill="#e2513f"/><path d="M10 19 7 10h6z" fill="currentColor" opacity=".55"/></svg>',
+  'Face north',
+  () => lookFrom({bearing: 0}),
+);
+const needle = compass.querySelector('svg');
+const tiltButton = compassButton('', 'Tilt the map or look straight down', () =>
+  lookFrom({tilt: isFlat() ? 0.95 : 0.02}),
+);
+compassButton('+', 'Zoom in', () => zoomCenter(Math.LN2)).className = 'zoom';
+compassButton('−', 'Zoom out', () => zoomCenter(-Math.LN2)).className = 'zoom';
+document.body.append(compass);
+function drawCompass() {
+  needle.style.transform = `rotate(${controls.getAzimuthalAngle()}rad)`;
+  const text = isFlat() ? '3D' : '2D';
+  if (tiltButton.textContent !== text) tiltButton.textContent = text;
+}
 
 // The open-window map's months, under the tabs: a play button that runs
 // through them, the whole year, and each month (also the space bar, and the
@@ -2190,11 +2327,14 @@ addEventListener('keydown', (e) => {
     tourStep(e.key === 'ArrowRight' ? 1 : -1);
     return;
   }
+  if (e.key === '+' || e.key === '=') zoomCenter(Math.LN2);
+  if (e.key === '-' || e.key === '_') zoomCenter(-Math.LN2);
   const key = e.key.toLowerCase();
   if (PAN_KEYS[key]) {
     e.preventDefault();
     stopFlight();
     held.add(key);
+    turning = e.shiftKey;
     setMoved(true);
   }
 });
@@ -2391,10 +2531,12 @@ renderer.setAnimationLoop(() => {
   fadeLabels(now, dt);
   lastFrame = now;
   fly(now);
+  zoomStep(dt);
   playStep(now);
   morphStep(now);
   if (glide) glideStep(now);
   controls.update();
+  air();
   if (glide) for (let i = 0; i < glide.samples; i++) tracer.preview(camera);
   else if (morph || now - lastMove < 200) {
     keepUp(dt);
@@ -2402,4 +2544,5 @@ renderer.setAnimationLoop(() => {
   } else if (tracer.samples < params.maxSamples) tracer.step(camera);
   tracer.show(exposure());
   drawOverlay(ctx, overlay.width, overlay.height);
+  drawCompass();
 });

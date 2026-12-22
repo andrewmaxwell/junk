@@ -40,8 +40,13 @@
   .help [hidden] { display: none; }
   .help { gap: 12px; }
   /* Zoomed in, columns pass behind the tabs. */
-  .moved .maps, .moved .months { background: color-mix(in srgb, var(--halo) 60%, transparent); backdrop-filter: blur(8px); border-radius: 10px; }
+  .moved .maps, .moved .months { background: color-mix(in srgb, var(--halo) 70%, transparent); border-radius: 10px; }
   .touring .help, .intro .help { display: none; }
+  .compass { position: fixed; right: calc(18px + env(safe-area-inset-right)); bottom: calc(116px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; border-radius: 10px; color: var(--ink); background: color-mix(in srgb, var(--halo) 80%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); }
+  .compass button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; font: 400 13px Jost, sans-serif; color: inherit; background: none; border: none; cursor: pointer; opacity: 0.8; }
+  .compass button:hover { opacity: 1; }
+  .compass .zoom { font-size: 22px; font-weight: 300; border-top: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
+  .intro .compass, body.glide .compass { display: none; }
   .tour { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box; width: min(470px, calc(100vw - 24px)); padding: 14px 18px 10px; border-radius: 12px; font: 300 16px/1.45 Jost, sans-serif; color: var(--ink); background: color-mix(in srgb, var(--halo) 86%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
   .tour[hidden] { display: none; }
   .tour p { margin: 0 0 8px; }
@@ -65,7 +70,9 @@
     .maps button { padding: 12px 10px; white-space: nowrap; flex: none; }
     .help span { display: none; } /* the caption says how to move instead */
     .help { left: calc(10px + env(safe-area-inset-left)); transform: none; bottom: calc(10px + env(safe-area-inset-bottom)); }
-    .touring .lil-gui { display: none; }
+    .touring .lil-gui, .touring .compass, .compass .zoom { display: none; }
+    .compass { bottom: calc(64px + env(safe-area-inset-bottom)); right: calc(10px + env(safe-area-inset-right)); }
+    .compass button { width: 42px; height: 42px; }
     .help { gap: 6px; }
     .help button { padding: 9px 12px; font-size: 14px; }
     .lil-gui.autoPlace { right: calc(10px + env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom)); --width: 210px; --widget-height: 30px; }

@@ -60,6 +60,7 @@ uniform float uStars; // brightness of the stars, 0 for none
 // and the height at which the air is thin by a factor of e.
 uniform float uHaze;
 uniform float uHazeHeight;
+uniform float uHazeStart; // world distance from the camera where it begins
 // The ground is a sea, colored by its depth from a texture laid over the
 // world from uSeaMin across uSeaSize: r is depth (0 to 1, on a square-root
 // scale) and g the sea floor's relief, lit (0.5 for flat), showing by uRelief.
@@ -278,6 +279,7 @@ vec3 stars(vec3 d) {
     * exp(-r * r) * (0.05 + pow(magnitude, 9.0)) * uStars;
 }
 
+const float GLOW_IN_HAZE = 0.7;
 // How much light gets through the haze over a distance t (in world units;
 // INF for all the way out) from height y toward d. The air thins with
 // height, so looking down passes little of it and looking across a lot.
@@ -295,6 +297,41 @@ float clearAir(float y, vec3 d, float t) {
 // far-off sea and sky meet without a line.
 vec3 hazeColor(vec3 d) {
   return sky(normalize(vec3(d.x, 0.0, d.z)));
+}
+
+// The light of the cities under a spot (in the main grid's cells), for the
+// haze over them: how bright the columns around it are on average, read from
+// the power pyramid where its cells are about a world unit wide.
+float glowUnder(sampler2D power, int levels, vec2 p, float cell) {
+  int level = clamp(int(log2(1.4 / cell) + 0.5), 0, levels - 1);
+  ivec2 size = textureSize(power, level);
+  vec2 q = p / exp2(float(level)) - 0.5;
+  ivec2 i = ivec2(floor(q));
+  vec2 f = smoothstep(0.0, 1.0, q - floor(q));
+  float sum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    ivec2 o = ivec2(k & 1, k >> 1);
+    ivec2 c = i + o;
+    if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, size))) continue;
+    float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+    sum += w * texelFetch(power, c, level).r;
+  }
+  return sum / exp2(2.0 * float(level));
+}
+// The haze's color between two points along a view ray: the sky's, and the
+// glow of the cities below, at a few spots on the way that each sample shifts.
+vec3 hazeAlong(vec3 o, vec3 d, float near, float far, float u) {
+  vec3 c = hazeColor(d);
+  if (uGlow <= 0.0) return c;
+  float sum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec3 p = o + d * mix(near, far, (float(k) + u) / 4.0);
+    float glow = glowUnder(uPower, uPowerLevels, p.xz, uCell);
+    if (uDetailGrid.x > 0)
+      glow += glowUnder(uDetailPower, uDetailPowerLevels, toDetail(p).xz, uCell / uDetailScale);
+    sum += glow * exp(-p.y * uCell / uHazeHeight);
+  }
+  return c + vec3(1.0, 0.5, 0.2) * sum / 4.0 * uGlow * GLOW_IN_HAZE;
 }
 
 vec3 seaColor(vec3 p) {
@@ -571,9 +608,16 @@ void main() {
     ivec3 c;
     float t = trace(o, d, n, c);
     if (bounce == 0 || mirrored) {
-      float clear = clearAir(o.y * uCell, d, t >= INF ? INF : t * uCell);
-      radiance += throughput * (1.0 - clear) * hazeColor(d);
-      throughput *= clear;
+      // It begins some way off, so what's near the camera stays crisp.
+      float near = bounce == 0 ? uHazeStart / uCell : 0.0;
+      if (t > near) {
+        vec3 from = o + d * near;
+        float clear = clearAir(from.y * uCell, d, t >= INF ? INF : (t - near) * uCell);
+        float far = min(t, near * 5.0);
+        vec3 haze = bounce == 0 ? hazeAlong(o, d, near, far, rand()) : hazeColor(d);
+        radiance += throughput * (1.0 - clear) * haze;
+        throughput *= clear;
+      }
     }
     if (t >= INF) {
       radiance += throughput * sky(d);
@@ -782,15 +826,25 @@ void main() {
     vec3 raw = accum(uRaw, gl_FragCoord.xy).rgb / uRawCount;
     float lum = dot(raw, vec3(0.2126, 0.7152, 0.0722));
     float variance = accum(uNoise, gl_FragCoord.xy).a;
-    float strict = 1.0;
+    // A pixel that hasn't met a rare light yet looks both dark and sure of
+    // itself, so it's no surer than its neighbors, leaving out the noisiest
+    // (as in anotherRaytracer's shaders/denoise.js).
+    float most = 0.0;
+    float total = 0.0;
+    for (int k = 0; k < 9; k++) {
+      if (k == 4) continue;
+      vec2 at = gl_FragCoord.xy + vec2(k % 3 - 1, k / 3 - 1) / uScale;
+      float v = accum(uNoise, clamp(at, vec2(0.5), uScreen - 0.5)).a;
+      most = max(most, v);
+      total += v;
+    }
+    variance = max(variance, (total - most) / 7.0);
     // The open sea has no fine detail to blur, and shows grain the most, so
-    // there it waits until the samples (and its neighbors') are cleaner still.
+    // there it waits until the samples are cleaner still.
+    float strict = 1.0;
     if (accum(uGuideOut, gl_FragCoord.xy).a > 0.5) {
       strict = 5.0;
-      for (int k = 0; k < 4; k++) {
-        vec2 o = vec2(k & 1, k >> 1) * 4.0 - 2.0;
-        variance = max(variance, accum(uNoise, clamp(gl_FragCoord.xy + o / uScale, vec2(0.5), uScreen - 0.5)).a);
-      }
+      variance = max(variance, most);
     }
     float noise = strict * sqrt(max(variance, 0.0)) / max(lum, 1e-3);
     a = mix(a, raw, clamp((uNoiseRange.y - noise) / (uNoiseRange.y - uNoiseRange.x), 0.0, 1.0));
@@ -1124,6 +1178,7 @@ export function createPathTracer(renderer) {
       uStars: {value: 0},
       uHaze: {value: 0},
       uHazeHeight: {value: 1},
+      uHazeStart: {value: 0},
       uSea: {value: flatSea},
       uSeaMin: {value: new THREE.Vector2()},
       uSeaSize: {value: new THREE.Vector2(1, 1)},
@@ -1645,8 +1700,19 @@ export function createPathTracer(renderer) {
     // should be empty, with x, y and scale: scale of its cells to each of the
     // main grid's, from the main grid's cell (x, y).
     // With morph, the scene stays as it was until morph() moves it along.
-    setColumns(next, morph = false) {
-      const to = upload(next);
+    // Copies columns to the GPU a texture a frame, so a big map arriving
+    // mid-flight doesn't hold it up; setColumns takes the result.
+    async prepare(next) {
+      const scene = upload(next);
+      for (const g of [scene.main, scene.detail]) {
+        for (const texture of g ? [g.columns, g.power] : []) {
+          await new Promise(requestAnimationFrame);
+          renderer.initTexture(texture);
+        }
+      }
+      return scene;
+    },
+    setColumns(to, morph = false) {
       // Caught mid-morph, what's on screen is what the next one starts from.
       if (blend) {
         blend.from?.dispose();
