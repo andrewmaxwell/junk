@@ -18,131 +18,6 @@
     cursor: grab; touch-action: none;
   }
   #viz:active { cursor: grabbing; }
-  /* ---- logit-lens rail: the model's running next-token guess at every depth ----
-     Screen space, always readable, never needs zooming. It lives on the RIGHT
-     because the per-stage camera framings are height-limited (the network is tall
-     and narrow per block), so horizontal room is the space actually going spare. */
-  #lensRail {
-    position: fixed; right: 13px; top: 50%; transform: translateY(-50%);
-    z-index: 4; width: 202px; pointer-events: none; box-sizing: content-box;
-    display: flex; flex-direction: column; gap: 4px;
-    font: 11px ui-monospace, Menlo, monospace;
-    padding: 7px 8px 6px; border-radius: 10px;
-    background: rgba(9,8,6,0.965); border: 1px solid rgba(150,135,105,0.26);
-    box-shadow: 0 6px 26px rgba(0,0,0,0.5);
-    opacity: 0; transition: opacity 0.6s ease;
-  }
-  #lensRail.on { opacity: 1; }
-  #lensRail .lr-cap {
-    color: rgba(168,158,138,0.8); font-size: 9.5px; letter-spacing: 0.08em;
-    text-transform: uppercase; text-align: center; padding-bottom: 1px;
-  }
-  #lensRail .lr-foot {
-    color: rgba(190,178,156,0.75); font-size: 10px; text-align: center;
-    padding-top: 2px; min-height: 13px;
-  }
-  #lensRail .lr-foot b { color: rgba(255,224,150,0.95); font-weight: 600; }
-  #lensRail .lr-cell {
-    position: relative; padding: 3px 0 4px; border-radius: 6px;
-    background: rgba(10,9,7,0.8); border: 1px solid rgba(150,135,105,0.22);
-    border-left: 3px solid rgba(150,135,105,0.22);
-    transition: border-color 0.25s ease, background 0.25s ease;
-  }
-  /* the wave sweeping the network lights each depth in turn */
-  #lensRail .lr-cell.lit { background: rgba(20,17,12,0.92); border-color: rgba(200,178,130,0.5); }
-  /* the depth from which the lens top guess keeps matching the final top guess */
-  #lensRail .lr-cell.decided { border-left-color: rgba(255,200,90,0.95); }
-  #lensRail .lr-h {
-    font-size: 9px; color: rgba(186,176,156,0.72); padding: 0 7px 2px;
-    display: flex; justify-content: space-between;
-  }
-  #lensRail .lr-h .lr-tag { color: rgba(255,200,90,0.9); }
-  #lensRail .lr-row {
-    position: relative; display: flex; justify-content: space-between;
-    font-size: 12.5px; line-height: 1.3; padding: 0 7px;
-    color: rgba(214,200,172,0.85);
-  }
-  #lensRail .lr-bar {
-    position: absolute; left: 3px; top: 0; bottom: 0; z-index: 0;
-    background: rgba(245,150,34,0.22); border-radius: 2px;
-  }
-  #lensRail .lr-tok, #lensRail .lr-pct { position: relative; z-index: 1; }
-  #lensRail .lr-tok { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #lensRail .lr-pct { padding-left: 6px; }
-  #lensRail .lr-row.locked { color: rgba(255,242,205,1); font-weight: 600; }
-  #lensRail .lr-row.locked .lr-bar { background: rgba(255,214,130,0.3); }
-  /* ---- attribution panel: which part of the model moved the produced token ----
-     Shares the right rail with the lens; they answer "what did it guess" and
-     "what made it guess that" and are read together. */
-  #lensRail .lr-div { height: 1px; background: rgba(150,135,105,0.22); margin: 5px 1px 4px; }
-  #lensRail .at-cap {
-    color: rgba(168,158,138,0.8); font-size: 9.5px; letter-spacing: 0.08em;
-    text-transform: uppercase; text-align: center; padding-bottom: 3px;
-  }
-  #lensRail .at-cap b { color: rgba(255,224,150,0.95); font-weight: 600; text-transform: none; }
-  #lensRail .at-row {
-    position: relative; display: flex; align-items: center; gap: 5px;
-    font-size: 11px; line-height: 1.45; color: rgba(206,194,170,0.9);
-  }
-  #lensRail .at-name { flex: 0 0 76px; white-space: nowrap; }
-  /* diverging track: bar grows right for a push toward the token, left for away */
-  #lensRail .at-track { position: relative; flex: 1 1 auto; height: 9px; background: rgba(70,64,52,0.5); border-radius: 2px; }
-  #lensRail .at-bar { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
-  #lensRail .at-tick { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: rgba(210,200,180,0.5); }
-  #lensRail .at-val { flex: 0 0 38px; text-align: right; font-variant-numeric: tabular-nums; }
-  #lensRail .at-foot { color: rgba(160,150,132,0.75); font-size: 9.5px; text-align: center; padding-top: 3px; }
-  /* attribution rows double as knockout buttons */
-  #lensRail .at-row.ko-able { pointer-events: auto; cursor: pointer; border-radius: 3px; }
-  #lensRail .at-row.ko-able:hover { background: rgba(232,92,80,0.14); }
-  /* ---- knockout panel: what is switched off, and what that changed ---- */
-  #lensRail .ko {
-    pointer-events: auto; padding: 5px 7px 6px; border-radius: 6px;
-    background: rgba(40,14,10,0.6); border: 1px solid rgba(232,92,80,0.45);
-  }
-  #lensRail .ko-h {
-    display: flex; justify-content: space-between; align-items: center;
-    color: rgba(240,140,120,0.95); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase;
-  }
-  #lensRail .ko button {
-    cursor: pointer; font: 10px ui-monospace, Menlo, monospace; border-radius: 4px;
-    background: rgba(0,0,0,0.35); color: rgba(230,214,190,0.9);
-    border: 1px solid rgba(232,92,80,0.4); padding: 2px 6px;
-  }
-  #lensRail .ko button:hover { background: rgba(232,92,80,0.25); }
-  #lensRail .ko-h button { text-transform: none; letter-spacing: 0; }
-  #lensRail .ko-why { color: rgba(206,190,170,0.85); font-size: 10px; line-height: 1.35; margin-top: 4px; }
-  #lensRail .ko-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0 4px; }
-  #lensRail .ko-cmp div { display: flex; gap: 6px; font-size: 11px; line-height: 1.5; color: rgba(214,200,172,0.9); }
-  #lensRail .ko-cmp span { flex: 0 0 82px; color: rgba(168,158,138,0.8); }
-  #lensRail .ko-cmp b { color: rgba(255,236,196,1); }
-  #lensRail .ko-cmp em { flex: 1 1 auto; font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #lensRail .ko-cmp i { font-style: normal; font-variant-numeric: tabular-nums; }
-  #neuronTip .nt-ko { color: rgba(240,150,130,0.95); margin-top: 3px; }
-  #neuronTip .nt-ko:first-child { margin-top: 0; }
-  #neuronTip .nt-ko b { color: rgba(255,220,200,1); }
-  /* short screens: two guesses per depth instead of three */
-  @media (max-height: 760px) { #lensRail .lr-row:nth-child(4) { display: none; } }
-  #lensRail { max-height: calc(100vh - 150px); overflow-y: auto; scrollbar-width: none; }
-  #lensRail .short { display: none; }
-  /* phones: the rail docks above the stage rail as one row of top guesses
-     (plus the knockout panel when something is off); fitRect measures it */
-  @media (max-width: 759px) {
-    #lensRail {
-      top: auto; bottom: calc(56px + env(safe-area-inset-bottom)); left: 8px; right: 8px;
-      transform: none; width: auto; max-height: none; flex-flow: row wrap; gap: 3px; padding: 5px;
-    }
-    #lensRail .lr-cap { flex: 1 0 100%; padding: 0; }
-    #lensRail .lr-cell { flex: 1 1 0; min-width: 0; padding: 2px 0 3px; }
-    #lensRail .lr-row:nth-child(n+3), #lensRail .lr-tag, #lensRail .lr-foot, #lensRail .lr-div,
-    #lensRail .at-cap, #lensRail .at-row, #lensRail .at-foot, #lensRail .long { display: none; }
-    #lensRail .short { display: inline; }
-    #lensRail .lr-h { padding: 0 4px 1px; }
-    #lensRail .lr-row { flex-direction: column; font-size: 11.5px; padding: 0 4px; line-height: 1.2; }
-    #lensRail .lr-pct { padding-left: 0; font-size: 10px; color: rgba(190,178,156,0.85); }
-    #lensRail .ko { flex: 1 0 100%; box-sizing: border-box; }
-    #lensRail .ko button { padding: 5px 9px; font-size: 11px; }
-    #lensRail .ko-chips { margin: 4px 0 2px; }
-  }
   /* neuron inspector tooltip: what an MLP/GELU unit fires on, on hover */
   #neuronTip {
     position: fixed; z-index: 5; pointer-events: none; max-width: 290px;
@@ -323,10 +198,11 @@
     <header><strong>lang<span>Viz</span></strong><small>TINY GPT · KJV</small>
       <button id="tourOpen">Tour</button>
       <button id="learn" aria-expanded="false">Show math</button>
-      <button id="analysisPanel" aria-expanded="false">Attribution</button>
+      <button id="whyOpen" aria-expanded="false">Why this word?</button>
     </header>
     <div id="context"></div>
     <aside id="guide" hidden><article id="lesson"></article></aside>
+    <aside id="why" aria-label="What led to this word" hidden></aside>
     <nav id="camera" aria-label="Zoom">
       <button id="minus" aria-label="Zoom out">−</button>
       <button id="home">Fit</button>
@@ -367,7 +243,6 @@
     <div id="strip"></div>
     <span class="model-note" id="samplingNote"></span>
   </div>
-  <aside id="lensRail" aria-label="logit lens by depth"></aside>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

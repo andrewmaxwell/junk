@@ -10,6 +10,7 @@ import {makeRenderer} from './renderer.js';
 
 import {makeGuide} from './guide.js';
 import {makeTour} from './tour.js';
+import {makeWhy} from './why.js';
 
 const DEFAULT_PROMPT = 'And it came to';
 // Offered while the prompt box has focus: a text, and why it is worth a look.
@@ -368,12 +369,13 @@ async function init() {
   }
 
   // ---- knockouts ----
-  // Clicking a branch, a head's attention row, an attribution row or a chip
+  // Clicking a branch, a head or a row of “Why this word?”
   // toggles it (null = restore everything). The current step is recomputed on
   // the same window with the same produced token, so the effect shows at once
   // even while paused; the whole window is re-scored so the surprise tint shows
   // how the knocked-out model reads the text.
-  renderer.onToggle = (key) => {
+  renderer.onToggle = toggleKnockout;
+  function toggleKnockout(key) {
     if (key == null) off.clear();
     else if (off.has(key)) off.delete(key);
     else off.add(key);
@@ -387,7 +389,7 @@ async function init() {
       gen.rescore(off);
       renderStrip();
     }, 30);
-  };
+  }
   let rescoreTimer = 0;
   renderStrip();
 
@@ -438,7 +440,30 @@ async function init() {
     seek,
     heads: renderer.heads,
     refreshHeads: renderer.refreshHeads,
+    onToggle: (open) => {
+      if (open) showWhy(false);
+      renderer.refit(true);
+    },
   });
+  const why = makeWhy({
+    root: $('why'),
+    vocab: loaded.config.vocab,
+    chance: fmtP,
+    toggle: (key) => toggleKnockout(key),
+  });
+  function showWhy(open) {
+    if ($('why').hidden !== open) return;
+    $('why').hidden = !open;
+    $('whyOpen').setAttribute('aria-expanded', open);
+    $('whyOpen').textContent = open ? 'Close ×' : 'Why this word?';
+    if (open) {
+      if (!$('guide').hidden) $('learn').click();
+      why.open();
+      pause();
+      seek(end); // the question is about a finished word
+    }
+    renderer.refit(true);
+  }
   let headEnd = null;
   renderer.onPlayHead = (start) => {
     seek(start, start + 1);
@@ -453,16 +478,12 @@ async function init() {
   $('home').onclick = () => renderer.resetView(true);
   $('plus').onclick = () => renderer.zoom(1.6);
   $('minus').onclick = () => renderer.zoom(1 / 1.6);
-  $('analysisPanel').onclick = () => {
-    pause();
-    if (!$('guide').hidden) $('learn').click();
-    const visible = document.body.classList.toggle('analysis');
-    $('analysisPanel').setAttribute('aria-expanded', visible);
-  };
+  $('whyOpen').onclick = () => showWhy($('why').hidden);
   let snapshot,
     lastStage = -1;
   function updatePlayback(t, stage = headEnd) {
     renderer.seek(t, end - 1);
+    why.seek(t);
     $('scrub').value = t;
     document.body.classList.toggle('pending', t < end);
     if (t === end) tour.arrived();
@@ -494,7 +515,7 @@ async function init() {
     } else if (i === end)
       message =
         (snapshot.candidates == null
-          ? 'Held fixed'
+          ? 'Kept the same to compare'
           : !snapshot.lottery
             ? 'Its top guess'
             : snapshot.candidates === 1
@@ -565,11 +586,12 @@ async function init() {
     renderer.pushStep(snap);
     snapshot = snap;
     guide.load(snap);
+    why.load(snap, off, end);
     lastStage = -1;
     seek(finished ? end : 0);
     renderStrip();
     strip.scrollLeft = strip.scrollWidth;
-    setPaused(!$('guide').hidden || finished);
+    setPaused(!$('guide').hidden || !$('why').hidden || finished);
   }
   function replay() {
     seek(0);
@@ -601,8 +623,7 @@ async function init() {
     if (tour.active && e.key === 'Escape') return tour.close();
     if (e.key === 'Escape' || e.key === '0') {
       if (!$('guide').hidden) $('learn').click();
-      else if (document.body.classList.contains('analysis'))
-        $('analysisPanel').click();
+      else if (!$('why').hidden) showWhy(false);
       else renderer.resetView(true);
       return;
     }
@@ -756,8 +777,7 @@ async function init() {
   });
   $('tourOpen').onclick = () => {
     if (!$('guide').hidden) $('learn').click();
-    if (document.body.classList.contains('analysis'))
-      $('analysisPanel').click();
+    showWhy(false);
     tour.open();
   };
   // Greet a first visit with it, unless the link asks for something specific.

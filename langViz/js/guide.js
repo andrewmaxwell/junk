@@ -53,6 +53,7 @@ export function makeGuide({
   seek,
   heads,
   refreshHeads,
+  onToggle,
 }) {
   const {d_model: D, head_dim: HD, n_layers: L, d_ff: F} = loaded.config;
   const weight = (name) => loaded.tensors.get(name);
@@ -78,11 +79,10 @@ export function makeGuide({
     $('learn').setAttribute('aria-expanded', !guide.hidden);
     $('learn').textContent = guide.hidden ? 'Show math' : 'Close math ×';
     if (!guide.hidden) {
-      document.body.classList.remove('analysis');
-      $('analysisPanel').setAttribute('aria-expanded', false);
       pause();
       render();
     }
+    onToggle(!guide.hidden);
   };
   guide.addEventListener('click', (e) => {
     const b = e.target.closest('button');

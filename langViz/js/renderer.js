@@ -405,7 +405,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   let attnData = null,
     attnTokens = [],
     attnLastPos = 0; // current step's attention
-  let lensData = null; // [stage][{id, prob}] logit-lens guess at each depth
   let attribData = null; // direct logit attribution for the token just produced
   let attribBy = []; // [block] -> { attn, mlp } contribution in logits
   let ghostList = []; // [{k, token}] the other tokens shown as parallel lanes
@@ -508,7 +507,10 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   const footer = document.querySelector('#journey footer');
   function fitRect(rect, pad = 1.04) {
     const top = ioEl.getBoundingClientRect().bottom + 8;
-    const vw = cssW;
+    // leave room for a panel open at the side
+    const side = document.querySelector('#journey > aside:not([hidden])');
+    const edge = side ? side.getBoundingClientRect().left : cssW;
+    const vw = edge > cssW * 0.4 ? edge : cssW;
     const vh = Math.max(1, footer.getBoundingClientRect().top - top - 10);
     const w = (rect.x1 - rect.x0) * pad,
       h = (rect.y1 - rect.y0) * pad;
@@ -768,19 +770,11 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
 
   // ---- knockouts: switch a branch or a head off and watch what changes ----
   // The host owns the set (it reruns the model); the renderer only draws it.
-  // Toggles come from the block panels and the attribution rail. Keys match model.forward: a{b}, m{b}, a{b}h{h}.
+  // Toggles come from the block panels and the “Why this word?” panel. Keys match model.forward: a{b}, m{b}, a{b}h{h}.
   let offSet = new Set();
   let onToggle = null;
-  const koName = (key) => {
-    const m = /^([am])(\d+)(?:h(\d+))?$/.exec(key);
-    if (!m) return key;
-    return m[3] != null
-      ? `b${m[2]} head ${m[3]}`
-      : `b${m[2]} ${m[1] === 'a' ? 'attn' : 'MLP'}`;
-  };
   function setKnockouts(set) {
     offSet = new Set(set);
-    updateKoPanel();
   }
 
   // ---- neuron inspector: hover an MLP/GELU node to see what it fires on ----
@@ -907,12 +901,8 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     attnData = snap.attention || null; // [layer][head][query][key]
     attnTokens = snap.windowTokens || [];
     attnLastPos = snap.lastPos || 0;
-    lensData = (snap.activations && snap.activations.lens) || null;
-    koIntact = snap.intact || null;
-    setAttribution(snap.attribution || null, snap.token);
-    updateKoPanel();
+    setAttribution(snap.attribution || null);
     computeGhosts();
-    updateLensDom();
     updateAttnDom();
     updateOutputDom();
 
@@ -936,11 +926,8 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     attnData = null;
     attnTokens = [];
     attnLastPos = 0;
-    lensData = null;
     attribData = null;
     attribBy = [];
-    koIntact = null;
-    if (railEl) railEl.classList.remove('on');
     ghostList = [];
     ghostBlockW = [];
     waveFront = Infinity;
@@ -1301,7 +1288,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   }
 
   // Attribution arrives as a flat list of parts; the canvas wants it per block.
-  function setAttribution(a, token) {
+  function setAttribution(a) {
     attribData = a;
     attribBy = [];
     if (!a) return;
@@ -1310,7 +1297,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       if (p.block >= 0 && attribBy[p.block])
         attribBy[p.block][p.kind] = p.value;
     }
-    updateAttribPanel(token);
   }
 
   // signed contribution -> color: warm = pushed TOWARD the produced token,
@@ -1919,265 +1905,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     }
   }
 
-  // 0.4% must not print as "0%" — at the embedding the top guess takes ~all the
-  // mass and the runners-up are tiny but real.
-  const fmtPct = (p) =>
-    p >= 0.095
-      ? `${(p * 100).toFixed(0)}%`
-      : p >= 0.001
-        ? `${(p * 100).toFixed(1)}%`
-        : '<0.1%';
-  // Refresh the lens rail from the latest lensData (once per generated token).
-  function updateLensDom() {
-    if (!lensData) return;
-    const finalTop = lensData[lensData.length - 1];
-    updateLensRail(finalTop && finalTop[0] ? finalTop[0].id : -1);
-  }
-
-  // ---- logit-lens rail (screen space, right edge) ----
-  // The model's running next-token guess at every depth, always legible, so
-  // "more layers = iterative refinement of the prediction" is visible without
-  // touching the view. (It used to be duplicated as chips in the network; the
-  // rail is always on screen, docked at the bottom on phones, so they went.)
-  const railEl = document.getElementById('lensRail');
-  const railCells = [];
-  function buildLensRail() {
-    if (!railEl || railCells.length) return;
-    buildKoPanel();
-    const cap = document.createElement('div');
-    cap.className = 'lr-cap';
-    cap.textContent = 'next-token guess by depth ↓';
-    railEl.appendChild(cap);
-    for (let i = 0; i <= L; i++) {
-      const cell = document.createElement('div');
-      cell.className = 'lr-cell';
-      const hdr = document.createElement('div');
-      hdr.className = 'lr-h';
-      const name = document.createElement('span');
-      // the phone layout squeezes five cells into one row and uses the short name
-      name.innerHTML =
-        i === 0
-          ? '<span class="long">embedding</span><span class="short">emb</span>'
-          : `<span class="long">after block ${i - 1}</span><span class="short">b${i - 1}</span>`;
-      const tag = document.createElement('span');
-      tag.className = 'lr-tag';
-      hdr.append(name, tag);
-      cell.appendChild(hdr);
-      const rows = [];
-      for (let r = 0; r < 3; r++) {
-        const row = document.createElement('div');
-        row.className = 'lr-row';
-        const bar = document.createElement('div');
-        bar.className = 'lr-bar';
-        const tok = document.createElement('span');
-        tok.className = 'lr-tok';
-        const pct = document.createElement('span');
-        pct.className = 'lr-pct';
-        row.append(bar, tok, pct);
-        cell.appendChild(row);
-        rows.push({row, bar, tok, pct});
-      }
-      railEl.appendChild(cell);
-      railCells.push({cell, tag, rows});
-    }
-    // the gold "matches onward" tag says where the guess settles; this is the
-    // one caveat worth a line
-    const note = document.createElement('div');
-    note.className = 'lr-foot';
-    note.textContent = 'earlier depths are probes, not confidence';
-    railEl.appendChild(note);
-    buildAttribPanel();
-  }
-
-  // ---- attribution panel (shares the right rail with the lens) ----
-  // The lens answers "what is it guessing"; this answers "what made it guess
-  // that". Ranked, so the winner is readable at
-  // a glance without hunting across four blocks.
-  const ATTRIB_ROWS = 5;
-  const attribRows = [];
-  let attribCap = null,
-    attribFoot = null;
-  function buildAttribPanel() {
-    if (!railEl || attribRows.length) return;
-    const div = document.createElement('div');
-    div.className = 'lr-div';
-    railEl.appendChild(div);
-    attribCap = document.createElement('div');
-    attribCap.className = 'at-cap';
-    railEl.appendChild(attribCap);
-    for (let i = 0; i < ATTRIB_ROWS; i++) {
-      const row = document.createElement('div');
-      row.className = 'at-row';
-      const name = document.createElement('span');
-      name.className = 'at-name';
-      const track = document.createElement('span');
-      track.className = 'at-track';
-      const bar = document.createElement('span');
-      bar.className = 'at-bar';
-      const tick = document.createElement('span');
-      tick.className = 'at-tick';
-      track.append(bar, tick);
-      const val = document.createElement('span');
-      val.className = 'at-val';
-      row.append(name, track, val);
-      railEl.appendChild(row);
-      const r = {row, name, bar, val, key: null};
-      row.addEventListener('click', () => {
-        if (r.key && onToggle) onToggle(r.key);
-      });
-      attribRows.push(r);
-    }
-    attribFoot = document.createElement('div');
-    attribFoot.className = 'at-foot';
-    railEl.appendChild(attribFoot);
-  }
-
-  function updateAttribPanel(token) {
-    if (!attribRows.length) return;
-    if (!attribData) {
-      for (const r of attribRows) r.row.style.display = 'none';
-      if (attribCap) attribCap.textContent = '';
-      if (attribFoot) attribFoot.textContent = '';
-      return;
-    }
-    if (attribCap) {
-      // Names the token explicitly, because it is the SAMPLED token — which at
-      // temperature 0.8 is often not the lens's top-1. Attributing what the
-      // model actually said is the more useful question; naming it avoids the
-      // two panels looking like they disagree.
-      attribCap.innerHTML = `logit contributions to <b>${escapeHtml(token || '?')}</b>`;
-    }
-    // rank by magnitude — a large negative push is as interesting as a positive
-    const ranked = attribData.parts
-      .slice()
-      .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
-    const maxAbs = Math.max(attribData.maxAbs, 1e-6);
-    for (let i = 0; i < attribRows.length; i++) {
-      const p = ranked[i],
-        r = attribRows[i];
-      if (!p) {
-        r.row.style.display = 'none';
-        continue;
-      }
-      r.row.style.display = '';
-      r.key =
-        p.kind === 'emb' ? null : `${p.kind === 'attn' ? 'a' : 'm'}${p.block}`;
-      r.row.classList.toggle('ko-able', !!r.key);
-      r.row.title = r.key ? `click to knock out ${koName(r.key)}` : '';
-      r.name.textContent = p.label.replace('block ', 'b');
-      const t = clamp(Math.abs(p.value) / maxAbs, 0, 1);
-      const half = t * 50; // percent of the track's half-width
-      r.bar.style.left = p.value >= 0 ? '50%' : `${50 - half}%`;
-      r.bar.style.width = `${half}%`;
-      r.bar.style.background = rgba(attribColor(p.value), 0.85);
-      r.val.textContent = `${p.value >= 0 ? '+' : '−'}${Math.abs(p.value).toFixed(1)}`;
-      r.val.style.color = rgba(attribColor(p.value), 0.95);
-    }
-    if (attribFoot) {
-      // The invitation to knock things out lives here, because this panel is
-      // what raises the question a knockout answers.
-      attribFoot.textContent = offSet.size
-        ? 'a knocked-out part shows what its average output adds'
-        : 'pushes toward the word, not proof it mattered · click a row to test it';
-    }
-  }
-
-  // ---- knockout panel (top of the rail, only while something is off) ----
-  // Attribution is correlational bookkeeping; a knockout is the experiment. So
-  // this sits beside it: what is off, what the intact model would say on this
-  // exact window, and what the knocked-out one says instead.
-  let koEl = null,
-    koChips = null,
-    koCmp = null,
-    koIntact = null;
-  function buildKoPanel() {
-    koEl = document.createElement('div');
-    koEl.className = 'ko';
-    const head = document.createElement('div');
-    head.className = 'ko-h';
-    const title = document.createElement('span');
-    title.textContent = 'knocked out';
-    const reset = document.createElement('button');
-    reset.type = 'button';
-    reset.textContent = 'restore all';
-    reset.addEventListener('click', () => onToggle && onToggle(null));
-    head.append(title, reset);
-    koChips = document.createElement('div');
-    koChips.className = 'ko-chips';
-    koCmp = document.createElement('div');
-    koCmp.className = 'ko-cmp';
-    // the one sentence of explanation, shown only once someone has clicked
-    const why = document.createElement('div');
-    why.className = 'ko-why';
-    why.textContent =
-      'These now give only their average output, whatever the text says. If the answer moves, the model needed them here.';
-    koEl.append(head, why, koChips, koCmp);
-    railEl.appendChild(koEl);
-  }
-  function updateKoPanel() {
-    if (!koEl) return;
-    koEl.style.display = offSet.size ? '' : 'none';
-    railEl.classList.toggle('has-ko', offSet.size > 0);
-    koChips.textContent = '';
-    for (const key of [...offSet].sort()) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'ko-chip';
-      b.textContent = `${koName(key)} ✕`;
-      b.title = 'switch it back on';
-      b.addEventListener('click', () => onToggle && onToggle(key));
-      koChips.appendChild(b);
-    }
-    const it = koIntact;
-    if (!offSet.size || !it || !topOutputs.length) {
-      koCmp.innerHTML = '';
-      return;
-    }
-    const want = it.top[0];
-    const nowP = it.now[want.id];
-    const top = topOutputs[0];
-    const tok = (id) => `<b>${escapeHtml(showToken(vocab[id]))}</b>`;
-    const row = (label, id, p) =>
-      `<div><span>${label}</span><em>${tok(id)}</em><i>${fmtPct(p)}</i></div>`;
-    koCmp.innerHTML =
-      row('intact model', want.id, want.prob) +
-      row('knocked out', want.id, nowP) +
-      (top.id !== want.id ? row('now says', top.id, top.prob) : '');
-  }
-
-  // Retrospective agreement of the lens top-1 with the final top-1.
-  // This does not establish causal commitment or make later blocks dispensable.
-  function updateLensRail(finalId) {
-    if (!railCells.length || !lensData) return;
-    let decidedAt = lensData.length - 1;
-    for (let i = lensData.length - 1; i >= 0; i--) {
-      const t = lensData[i];
-      if (!t || !t[0] || t[0].id !== finalId) break;
-      decidedAt = i;
-    }
-    for (let i = 0; i < railCells.length; i++) {
-      const top = lensData[i] || [];
-      const maxP = top[0] ? top[0].prob || 1 : 1;
-      const {cell, tag, rows} = railCells[i];
-      cell.classList.toggle('decided', i === decidedAt);
-      tag.textContent = i === decidedAt ? 'matches onward' : '';
-      for (let r = 0; r < rows.length; r++) {
-        const o = top[r];
-        if (!o) {
-          rows[r].row.style.display = 'none';
-          continue;
-        }
-        rows[r].row.style.display = '';
-        rows[r].row.classList.toggle('locked', o.id === finalId);
-        rows[r].tok.textContent = showToken(vocab[o.id]);
-        rows[r].pct.textContent = fmtPct(o.prob);
-        rows[r].bar.style.width =
-          `calc(${(clamp(o.prob / maxP, 0, 1) * 100).toFixed(1)}% - 6px)`;
-      }
-    }
-    railEl.classList.add('on');
-  }
-
   // Keep the world DOM layer's transform identical to the canvas's. Called
   // every frame (one transform + a few class/opacity sets).
   function syncWorld() {
@@ -2185,13 +1912,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     // Keep detailed labels on the same camera as the canvas.
     worldInner.classList.toggle('compact', view.scale < 0.55);
     worldInner.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})`;
-    // the rail is screen-space, but it still reads the same wave: each depth's
-    // cell lights as the sweep reaches that point in the network
-    for (let i = 0; i < railCells.length; i++) {
-      const lit =
-        lensData && (waveFront === Infinity || waveFront > slotX(i * 8));
-      railCells[i].cell.classList.toggle('lit', !!lit);
-    }
     for (let b = 0; b < attnEls.length; b++) {
       const {x0, x1, heads} = attnEls[b];
       const passed =
@@ -2234,27 +1954,26 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     }
     return target;
   }
-  function refit() {
+  function refit(animate = false) {
     const top = ioEl.getBoundingClientRect().bottom;
     const bottom = cssH - footer.getBoundingClientRect().top;
     const clip = 'inset(' + top + 'px 0 ' + bottom + 'px 0)';
     canvas.style.clipPath = clip;
     document.getElementById('world').style.clipPath = clip;
-    if (framedBlock != null) flyTo(blockView(framedBlock), false);
-    else if (stageIndex >= 0) flyTo(stageView(), false);
+    if (framedBlock != null) flyTo(blockView(framedBlock), animate);
+    else if (stageIndex >= 0) flyTo(stageView(), animate);
   }
   function start() {
     resize();
     refit();
-    buildLensRail();
     buildWorldLabels();
     buildDescriptions();
     buildAttnDom();
     buildOutputDom();
     if (!raf) raf = requestAnimationFrame(frame);
     if (window.ResizeObserver) {
-      new ResizeObserver(refit).observe(ioEl);
-      new ResizeObserver(refit).observe(footer);
+      new ResizeObserver(() => refit()).observe(ioEl);
+      new ResizeObserver(() => refit()).observe(footer);
       new ResizeObserver(() => {
         resize();
 
@@ -2306,7 +2025,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     },
     // knockouts: the host owns the set and reruns the model
     setKnockouts,
-    koName,
     set onToggle(fn) {
       onToggle = fn;
     },
