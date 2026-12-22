@@ -8,7 +8,7 @@
 // directly, from a disk of `sunRadius` degrees so shadows have real penumbras,
 // and bounce rays that escape pick up the sky dome. Shade is lit only by the
 // sky and by light bounced off the columns, which is what makes it blue.
-// The sea mirrors some of what stands in it, and haze dims what's far off.
+// The sea mirrors some of what stands in it.
 // Columns can also glow (uGlow), lighting each other and the ground.
 //
 // A sample's first choices (where in the pixel, where on the sun, which way
@@ -56,12 +56,6 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uSunGlow;
 uniform float uSunGlowAmount;
 uniform float uStars; // brightness of the stars, 0 for none
-// Haze: how much light a unit of world distance scatters away at the ground,
-// and the height at which the air is thin by a factor of e.
-uniform float uHaze;
-uniform float uHazeHeight;
-uniform float uHazeGlow; // how strongly it catches the glow of columns
-uniform float uHazeStart; // world distance from the camera where it begins
 // The ground is a sea, colored by its depth from a texture laid over the
 // world from uSeaMin across uSeaSize: r is depth (0 to 1, on a square-root
 // scale) and g the sea floor's relief, lit (0.5 for flat), showing by uRelief.
@@ -278,60 +272,6 @@ vec3 stars(vec3 d) {
   float r = distance(fract(a), at) / 0.05;
   return mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.88, 0.7), warmth)
     * exp(-r * r) * (0.05 + pow(magnitude, 9.0)) * uStars;
-}
-
-// How much light gets through the haze over a distance t (in world units;
-// INF for all the way out) from height y toward d. The air thins with
-// height, so looking down passes little of it and looking across a lot.
-float clearAir(float y, vec3 d, float t) {
-  if (uHaze <= 0.0) return 1.0;
-  float k = d.y / uHazeHeight;
-  float here = exp(-y / uHazeHeight);
-  float depth;
-  if (t >= INF) depth = here / max(k, 1e-5);
-  else if (abs(k * t) < 1e-3) depth = here * t;
-  else depth = (here - exp(-(y + d.y * t) / uHazeHeight)) / k;
-  return exp(-uHaze * depth);
-}
-// What the haze itself looks like toward d: the sky at the horizon there, so
-// far-off sea and sky meet without a line.
-vec3 hazeColor(vec3 d) {
-  return sky(normalize(vec3(d.x, 0.0, d.z)));
-}
-
-// The light of the cities under a spot (in the main grid's cells), for the
-// haze over them: how bright the columns around it are on average, read from
-// the power pyramid where its cells are about a world unit wide.
-float glowUnder(sampler2D power, int levels, vec2 p, float cell) {
-  int level = clamp(int(log2(1.4 / cell) + 0.5), 0, levels - 1);
-  ivec2 size = textureSize(power, level);
-  vec2 q = p / exp2(float(level)) - 0.5;
-  ivec2 i = ivec2(floor(q));
-  vec2 f = smoothstep(0.0, 1.0, q - floor(q));
-  float sum = 0.0;
-  for (int k = 0; k < 4; k++) {
-    ivec2 o = ivec2(k & 1, k >> 1);
-    ivec2 c = i + o;
-    if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, size))) continue;
-    float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
-    sum += w * texelFetch(power, c, level).r;
-  }
-  return sum / exp2(2.0 * float(level));
-}
-// The haze's color between two points along a view ray: the sky's, and the
-// glow of the cities below, at a few spots on the way that each sample shifts.
-vec3 hazeAlong(vec3 o, vec3 d, float near, float far, float u) {
-  vec3 c = hazeColor(d);
-  if (uGlow <= 0.0) return c;
-  float sum = 0.0;
-  for (int k = 0; k < 4; k++) {
-    vec3 p = o + d * mix(near, far, (float(k) + u) / 4.0);
-    float glow = glowUnder(uPower, uPowerLevels, p.xz, uCell);
-    if (uDetailGrid.x > 0)
-      glow += glowUnder(uDetailPower, uDetailPowerLevels, toDetail(p).xz, uCell / uDetailScale);
-    sum += glow * exp(-p.y * uCell / uHazeHeight);
-  }
-  return c + vec3(1.0, 0.5, 0.2) * sum / 4.0 * uGlow * uHazeGlow;
 }
 
 vec3 seaColor(vec3 p) {
@@ -607,18 +547,6 @@ void main() {
     vec3 n;
     ivec3 c;
     float t = trace(o, d, n, c);
-    if (bounce == 0 || mirrored) {
-      // It begins some way off, so what's near the camera stays crisp.
-      float near = bounce == 0 ? uHazeStart / uCell : 0.0;
-      if (t > near) {
-        vec3 from = o + d * near;
-        float clear = clearAir(from.y * uCell, d, t >= INF ? INF : (t - near) * uCell);
-        float far = min(t, near * 5.0);
-        vec3 haze = bounce == 0 ? hazeAlong(o, d, near, far, rand()) : hazeColor(d);
-        radiance += throughput * (1.0 - clear) * haze;
-        throughput *= clear;
-      }
-    }
     if (t >= INF) {
       radiance += throughput * sky(d);
       if (uStars > 0.0 && bounce == 0) radiance += throughput * stars(d);
@@ -1253,10 +1181,6 @@ export function createPathTracer(renderer) {
       uSunGlow: {value: new THREE.Vector3()},
       uSunGlowAmount: {value: 0},
       uStars: {value: 0},
-      uHaze: {value: 0},
-      uHazeHeight: {value: 1},
-      uHazeGlow: {value: 0},
-      uHazeStart: {value: 0},
       uSea: {value: flatSea},
       uSeaMin: {value: new THREE.Vector2()},
       uSeaSize: {value: new THREE.Vector2(1, 1)},

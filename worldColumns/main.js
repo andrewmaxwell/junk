@@ -176,7 +176,6 @@ const MAPS = {
     peak: 3, // city labels quote the densest cell nearby
     light: {
       sun: '#ffdfc0',
-      haze: 0.5,
       shallow: '#c3d3dc',
       deep: '#58758f',
       halo: '#b4c4d4',
@@ -252,7 +251,7 @@ const MAPS = {
         horizon: '#dde2e6',
         sunGlowAmount: 0.3,
       },
-      ...{haze: 0.9, shallow: '#bccbce', deep: '#5d7683'},
+      ...{shallow: '#bccbce', deep: '#5d7683'},
     },
     settings: {low: 0, gamma: 0.65, height: 3},
     // A month's columns have their own scale, the same for all twelve.
@@ -352,13 +351,12 @@ const MAPS = {
     light: {
       ...{
         glow: 4.5,
-        hazeGlow: 0.15,
         bloom: 0.03,
         peakFrom: 1.5, // mostly a year's new ones, as they flare
         skyIntensity: 0.6,
         sunIntensity: 0.5,
       },
-      ...{relief: 1, shallow: '#4d6288', deep: '#26355e', haze: 1},
+      ...{relief: 1, shallow: '#4d6288', deep: '#26355e'},
     },
     places: {
       Tonga: [-20.5, -174],
@@ -782,7 +780,7 @@ function resetView(seconds = 0) {
   else moveTo(home());
 }
 
-// The light a map stands in: the sun (or moon), the sky, the haze and the sea.
+// The light a map stands in: the sun (or moon), the sky and the sea.
 // DAY is a clear late afternoon; each map's `light` changes what suits it, and
 // NIGHT (the night lights map) is a faint moon under a deep blue sky, with
 // columns that glow by their own color, lighting what's around them. ink and
@@ -799,13 +797,10 @@ const DAY = {
   exposure: 0.95,
   sun: '#ffd09a',
   zenith: '#6d9be0',
-  horizon: '#e8e2dc',
+  horizon: '#c6dcf0',
   sunGlow: '#ffb375', // the sky's color toward the sun
   sunGlowAmount: 0.8,
   stars: 0,
-  // How thick, per distance from the camera to where it looks (see air).
-  haze: 0.65,
-  hazeHeight: 5,
   shallow: '#c4ded8',
   deep: '#4f83a0',
   relief: 0.6,
@@ -814,7 +809,6 @@ const DAY = {
   glint: 0.04, // of the sun on the sea, as a share of what's real
   base: '#f0e3cd',
   glow: 0,
-  hazeGlow: 0, // how much of the glow the haze catches
   glowAlbedo: '#a4aac4',
   bloom: 0,
   peakFrom: 2, // where light goes past white on an HDR screen: glints only
@@ -837,7 +831,6 @@ const NIGHT = {
   horizon: '#1b2850',
   sunGlowAmount: 0,
   stars: 5,
-  haze: 2.4,
   // The land is an ordinary pale surface: it's dark because little light
   // reaches it, so the cities' glow lights it up as it would.
   shallow: '#42557a',
@@ -847,7 +840,6 @@ const NIGHT = {
   glint: 0.2,
   base: '#000000', // sides glow from the top down
   glow: 10,
-  hazeGlow: 0.7,
   bloom: 0.05, // a soft halo around the brightest light
   peakFrom: 0.35, // the cities, but not the land they light
   ink: '#e9e4d8',
@@ -933,11 +925,9 @@ function light() {
   u.uDeep.value = lit.deep;
   u.uRelief.value = lit.relief;
   u.uStars.value = lit.stars * night ** 4;
-  air();
   // The glow comes on last and goes off first: it grows with the square of a
   // column's color, so the pale colors of a day map would blaze.
   u.uGlow.value = lit.glow * night ** 3;
-  u.uHazeGlow.value = lit.hazeGlow;
   u.uGlowMix.value = night ** 3;
   u.uWaterF0.value = lit.waterF0;
   u.uWaterRough.value = lit.waterRough;
@@ -948,14 +938,6 @@ function light() {
   // At night, previews skip bounces: aiming at the glow already lights
   // everything, and bounces cost half the time and sparkle.
   if (!GLIDE) tracer.previewBounces = night > 0.5 ? 0 : 1;
-}
-// The air fits the view: from up close it's thick enough to show distance over
-// the few hundred miles in sight, and it thins as the camera backs away.
-function air() {
-  const reach = controls.getDistance();
-  tracer.uniforms.uHaze.value = lit.haze / reach;
-  tracer.uniforms.uHazeHeight.value = Math.min(lit.hazeHeight, reach * 0.35);
-  tracer.uniforms.uHazeStart.value = reach * 0.8;
 }
 function setLighting() {
   lit = lightNow();
@@ -2913,7 +2895,6 @@ renderer.setAnimationLoop(() => {
   morphStep(now);
   if (glide) glideStep(now);
   controls.update();
-  air();
   if (glide) for (let i = 0; i < glide.samples; i++) tracer.preview(camera);
   // Between years too: a full-size sample would hold up the next one.
   else if (morph || yearsPlay() || now - lastMove < 200) {
