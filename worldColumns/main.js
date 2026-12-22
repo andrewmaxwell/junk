@@ -372,6 +372,11 @@ const controls = new OrbitControls(camera, renderer.domElement);
 // nudge restarts the render.
 controls.maxPolarAngle = Math.PI * 0.47;
 controls.zoomToCursor = true;
+// Dragging slides the map; two fingers, or the right button, turn it.
+controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+controls.touches.ONE = THREE.TOUCH.PAN;
+controls.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
 // Only a real drag, pinch or scroll leaves the home view: a tap or click
 // that doesn't move the camera keeps the caption.
 let dragging = false;
@@ -429,7 +434,10 @@ function pan(dt) {
   const step = forward
     .multiplyScalar(ahead * speed)
     .addScaledVector(side, right * speed);
-  // Keep the point the camera looks at over the map.
+  slide(step);
+}
+// Moves the view, keeping the point the camera looks at over the map.
+function slide(step) {
   const to = controls.target.clone().add(step);
   to.x = THREE.MathUtils.clamp(to.x, -WORLD / 2, WORLD / 2);
   to.z = THREE.MathUtils.clamp(to.z, (-ny * CELL) / 2, (ny * CELL) / 2);
@@ -1414,6 +1422,109 @@ for (const type of ['pointerleave', 'pointerdown', 'wheel']) {
   });
 }
 
+// --- gestures --------------------------------------------------------------
+
+// OrbitControls pans at one speed for the whole screen. Here the spot that was
+// grabbed, at the height it was grabbed, stays under the pointer instead.
+let grabHeight = 0;
+renderer.domElement.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (!e.isPrimary) return;
+    const hit = grid && pick(e.clientX, e.clientY);
+    grabHeight = Math.min(hit?.y ?? 0, camera.position.y / 2);
+  },
+  {capture: true},
+);
+function grabbed({x, y}) {
+  camera.updateMatrixWorld();
+  raycaster.setFromCamera(
+    new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2),
+    camera,
+  );
+  const {origin, direction} = raycaster.ray;
+  // Near the horizon a pixel spans half the world, so don't look that far.
+  const drop = Math.max(-direction.y, 0.06);
+  return direction
+    .clone()
+    .multiplyScalar((origin.y - grabHeight) / drop)
+    .add(origin)
+    .setY(0);
+}
+controls._pan = () =>
+  slide(grabbed(controls._panStart).sub(grabbed(controls._panEnd)));
+
+// Twisting two fingers turns the map with them, on top of dragging them.
+let twist = null;
+controls.addEventListener('start', () => (twist = null));
+const turnByTouch = controls._handleTouchMoveRotate.bind(controls);
+controls._handleTouchMoveRotate = (e) => {
+  turnByTouch(e);
+  const other = controls._getSecondPointerPosition(e);
+  const angle = Math.atan2(e.pageY - other.y, e.pageX - other.x);
+  // Either finger may be the one that moved, so half turns don't count.
+  const by = twist === null ? 0 : angle - twist;
+  controls._rotateLeft(-(by - Math.PI * Math.round(by / Math.PI)));
+  twist = angle;
+};
+
+// Two fingers on a trackpad arrive as scrolling, like a mouse wheel. Those
+// turn the map; a wheel, or a pinch (which arrives with ctrl held), zooms.
+// Nothing says which it is, but a wheel only goes up and down, and in
+// fractions, lines or notches of 120. A swipe is judged as a whole.
+let swipe = false;
+let lastWheel = -Infinity;
+function isSwipe(e) {
+  if (e.deltaMode || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  const {deltaX, deltaY, wheelDeltaY} = e;
+  return (
+    deltaX !== 0 ||
+    (Number.isInteger(deltaY) &&
+      wheelDeltaY === -3 * deltaY &&
+      wheelDeltaY % 120 !== 0)
+  );
+}
+renderer.domElement.addEventListener(
+  'wheel',
+  (e) => {
+    if (e.timeStamp - lastWheel > 200) swipe = false;
+    lastWheel = e.timeStamp;
+    if (e.ctrlKey || e.metaKey) swipe = false;
+    else swipe ||= isSwipe(e);
+    if (!swipe) return; // OrbitControls zooms
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    hover = null;
+    readout.hidden = true;
+    const perPixel = (2 * Math.PI) / innerHeight;
+    controls.dispatchEvent({type: 'start'});
+    controls._rotateLeft(-e.deltaX * perPixel);
+    controls._rotateUp(-e.deltaY * perPixel);
+    controls.update();
+    controls.dispatchEvent({type: 'end'});
+  },
+  {capture: true, passive: false},
+);
+
+// Safari on a Mac reports a trackpad pinch its own way: pass it on as the
+// ctrl + wheel that other browsers send.
+if (!navigator.maxTouchPoints) {
+  let scale = 1;
+  renderer.domElement.addEventListener('gesturestart', (e) => {
+    e.preventDefault();
+    scale = 1;
+  });
+  renderer.domElement.addEventListener('gesturechange', (e) => {
+    e.preventDefault();
+    const {clientX, clientY} = e;
+    const deltaY = -195 * Math.log(e.scale / scale); // OrbitControls' rate
+    scale = e.scale;
+    renderer.domElement.dispatchEvent(
+      new WheelEvent('wheel', {deltaY, clientX, clientY, ctrlKey: true}),
+    );
+  });
+}
+
 // Double-click: glide there and halve the distance to it, keeping the angle.
 renderer.domElement.addEventListener('dblclick', (e) => {
   const hit = grid && pick(e.clientX, e.clientY);
@@ -1460,7 +1571,7 @@ function halo(c, u, text, x, y) {
 // with the sources, and the legend sits above the buttons at the bottom.
 const isPhone = () => innerWidth <= 600 || innerHeight <= 500;
 const TOUCH_HINT =
-  'Drag to turn · two fingers to zoom and slide · tap a column for its value';
+  'Drag to move · two fingers to turn and zoom · tap a column for its value';
 const projected = new THREE.Vector3();
 const legendTint = new THREE.Color();
 function drawOverlay(c, w, h) {
@@ -1690,7 +1801,7 @@ const help = document.createElement('div');
 help.className = 'help';
 const hint = document.createElement('span');
 hint.textContent =
-  'Drag to turn · scroll to zoom · WASD to move · double-click to fly in';
+  'Drag to move · two fingers or right-drag to turn · pinch or wheel to zoom · double-click to fly in';
 const resetButton = document.createElement('button');
 resetButton.textContent = 'Reset view';
 resetButton.onclick = () => (resetView(1.2), resetButton.blur());
