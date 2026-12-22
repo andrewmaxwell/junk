@@ -34,11 +34,13 @@
   .maps button:hover, .months button:hover { opacity: 0.9; }
   .maps button.active, .months button.active { opacity: 1; border-bottom-color: var(--ink); }
   .help { left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 12px; white-space: nowrap; }
-  .help span { opacity: 0.5; }
+  .help span { opacity: 0.7; }
   .help button { padding: 4px 14px; border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--halo) 75%, transparent); }
   .help button:hover { border-color: var(--ink); }
   .help [hidden] { display: none; }
   .help { gap: 12px; }
+  /* Zoomed in, columns pass behind the tabs. */
+  .moved .maps, .moved .months { background: color-mix(in srgb, var(--halo) 60%, transparent); backdrop-filter: blur(8px); border-radius: 10px; }
   .touring .help, .intro .help { display: none; }
   .tour { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box; width: min(470px, calc(100vw - 24px)); padding: 14px 18px 10px; border-radius: 12px; font: 300 16px/1.45 Jost, sans-serif; color: var(--ink); background: color-mix(in srgb, var(--halo) 86%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
   .tour[hidden] { display: none; }

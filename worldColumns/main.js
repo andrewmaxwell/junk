@@ -118,6 +118,7 @@ const MAPS = {
     ],
     ramp: ['#f3e2c4', '#f0b56a', '#e8763a', '#cf3f22', '#9a1b14'],
     ranges: {low: [0, 90, 1], high: [10, 1]},
+    light: {sunElevation: 17, shallow: '#cfe0da', deep: '#6d9fae'},
     settings: {low: 0, gamma: 1.6, height: 2},
   },
   elevation: {
@@ -143,6 +144,8 @@ const MAPS = {
     ],
     ramp: ['#8fb07a', '#d6cf9a', '#c09062', '#8c6b58', '#f7f4ef'],
     ranges: {low: [0, 3000, 50], high: [500, 50]},
+    // Low and raking, to bring out the relief.
+    light: {sunElevation: 10, sunIntensity: 5.6, halo: '#b3cbd8'},
     settings: {low: 0, gamma: 1, height: 2},
   },
   population: {
@@ -161,6 +164,12 @@ const MAPS = {
     ranges: {low: [0, 500, 5], high: [50, 50]},
     power: 2, // zoomed out, root mean square, as for night lights
     peak: true, // city labels quote the densest cell nearby
+    light: {
+      sun: '#ffdfc0',
+      shallow: '#c3d3dc',
+      deep: '#58758f',
+      halo: '#b4c4d4',
+    },
     settings: {low: 0, gamma: 0.65, height: 2.5},
   },
   travel: {
@@ -179,6 +188,12 @@ const MAPS = {
     ramp: ['#e6efe9', '#9cc7b4', '#4f9a8a', '#22646b', '#123a4a'],
     labels: false, // every city is 0 minutes from itself
     ranges: {low: [0, 600, 5], high: [60, 30]},
+    light: {
+      sun: '#ffd6a8',
+      shallow: '#cdd8dc',
+      deep: '#6a8396',
+      halo: '#c0c6d0',
+    },
     settings: {low: 0, gamma: 0.45, height: 3},
   },
   rain: {
@@ -203,6 +218,22 @@ const MAPS = {
     ],
     ramp: ['#e8eef4', '#a9c6e0', '#5b93c7', '#2a5f9e', '#0f2f63'],
     ranges: {low: [0, 1000, 10], high: [500, 50]},
+    light: {
+      // Overcast: soft light, thicker air and a slate sea.
+      ...{
+        sunElevation: 30,
+        sunRadius: 8,
+        sunIntensity: 2.2,
+        skyIntensity: 1.25,
+      },
+      ...{
+        sun: '#fff0e0',
+        zenith: '#a3b4c6',
+        horizon: '#dde2e6',
+        sunGlowAmount: 0.3,
+      },
+      ...{haze: 0.011, shallow: '#bccbce', deep: '#5d7683'},
+    },
     settings: {low: 0, gamma: 0.65, height: 3},
   },
   household: {
@@ -245,6 +276,15 @@ const MAPS = {
     colors: {low: 150, high: 600},
     ticks: [200, 300, 400],
     ranges: {low: [0, 500, 10], high: [300, 10]},
+    light: {
+      // Whiter light and a greyer sea, so neither passes for the data's blue.
+      ...{
+        sunElevation: 18,
+        sun: '#ffe6cc',
+        shallow: '#d5dbd8',
+        deep: '#8597a0',
+      },
+    },
     settings: {low: 100, high: 800, gamma: 1, height: 0.8},
   },
 };
@@ -274,13 +314,7 @@ const params = {
   labels: true,
   fit: false, // floor and top at the view's 5th and 99.5th percentiles
   ...MAPS[startMap].settings, // low, high, gamma (>1 keeps the merely-okay low), height
-  sunElevation: 13,
-  sunAzimuth: 294, // degrees clockwise from north the light comes from
-  sunRadius: 5.72, // degrees; the real sun is 0.27, bigger gives softer shadows
-  sunIntensity: 4.5,
-  skyIntensity: 0.85,
   bounces: 3,
-  exposure: 0.95,
   maxSamples: 2048,
   denoise: true,
   pixelRatio: Math.min(devicePixelRatio, 2),
@@ -394,15 +428,26 @@ controls.addEventListener('end', () => ((dragging = false), refine()));
 // one bounce) so dragging and zooming keep up; full quality resumes once it
 // has been still for a moment, drawn a band of rows at a time so the GPU is
 // never more than a few milliseconds from the next frame.
+const PREVIEW_SCALE = 0.3;
 const PREVIEW_CLAMP = 1.5; // no fireflies from the glow while moving
 tracer.budgetMs = 20;
-tracer.previewScale = 0.3;
+tracer.previewScale = PREVIEW_SCALE;
 tracer.previewClamp = PREVIEW_CLAMP;
 tracer.denoise = params.denoise;
 let lastMove = -Infinity;
 function moving() {
   lastMove = performance.now();
   tracer.reset();
+}
+
+// Low views over big grids are the slowest, so while previews can't keep up
+// they get smaller, until columns are built for a new view.
+let frameMs = 0; // lately, while moving
+function keepUp(dt) {
+  frameMs = frameMs ? frameMs * 0.8 + dt * 200 : dt * 1000;
+  if (frameMs < 34 || tracer.previewScale < 0.2) return;
+  tracer.scalePreview(tracer.previewScale * 0.8);
+  frameMs = 0;
 }
 
 // WASD or the arrow keys slide the view across the map, faster when it's
@@ -594,107 +639,169 @@ function resetView(seconds = 0) {
   else moveTo(home());
 }
 
-// Day: sun and sky over a pale table. Night (the night lights map): a faint
-// moon under a deep blue sky, dark ground, and columns that glow by their
-// own color, lighting what's around them. ink and halo are the page's text
-// and the ground as rendered, which text is outlined in.
+// The light a map stands in: the sun (or moon), the sky, the haze and the sea.
+// DAY is a clear late afternoon; each map's `light` changes what suits it, and
+// NIGHT (the night lights map) is a faint moon under a deep blue sky, with
+// columns that glow by their own color, lighting what's around them. ink and
+// halo are the page's text and what it's outlined in, near the sea's color.
 const DAY = {
-  sun: '#fff0da',
-  sunScale: 1,
-  skyScale: 1,
+  night: 0,
+  // Degrees above the horizon, clockwise from north, and across; the real sun
+  // is 0.27, and bigger gives softer shadows.
+  sunElevation: 13,
+  sunAzimuth: 300,
+  sunRadius: 4,
+  sunIntensity: 5,
+  skyIntensity: 0.85,
+  exposure: 0.95,
+  sun: '#ffd09a',
   zenith: '#6d9be0',
-  horizon: '#dce7f3',
-  ground: '#f3ebdf',
+  horizon: '#e8e2dc',
+  sunGlow: '#ffb375', // the sky's color toward the sun
+  sunGlowAmount: 0.8,
+  stars: 0,
+  haze: 0.006,
+  hazeHeight: 5,
+  shallow: '#c4ded8',
+  deep: '#4f83a0',
+  relief: 0.6,
+  waterF0: 0.03,
+  waterRough: 0.1,
+  glint: 0.04, // of the sun on the sea, as a share of what's real
   base: '#f0e3cd',
-  exposure: 1,
+  glow: 0,
+  glowAlbedo: '#a4aac4',
+  bloom: 0,
   ink: '#2b2723',
-  halo: '#edebe9',
+  halo: '#cddbe2',
 };
 const NIGHT = {
-  sun: '#b9c9ff',
-  // The land is an ordinary pale surface: it's dark because little light
-  // reaches it, so the cities' glow lights it up as it would. The sea
-  // (the ground between) is dark water that mirrors a little.
-  sunScale: 0.05,
-  skyScale: 0.4,
+  ...DAY,
+  night: 1,
   // A high moon behind the map, so the sea in view mirrors it in a broad
   // glint, as oceans do in photos from orbit.
-  elevation: 40,
-  azimuth: 0,
+  sunElevation: 28,
+  sunAzimuth: 0,
+  sunRadius: 5.72,
+  sunIntensity: 0.2,
+  skyIntensity: 0.34,
+  exposure: 1.14,
+  sun: '#b9c9ff',
   zenith: '#0a1230',
-  horizon: '#1d2a52',
-  ground: '#262d42', // the sea: dark, slightly glossy water
-  waterF0: 0.04,
-  waterRough: 0.18,
+  horizon: '#1b2850',
+  sunGlowAmount: 0,
+  stars: 5,
+  haze: 0.008,
+  // The land is an ordinary pale surface: it's dark because little light
+  // reaches it, so the cities' glow lights it up as it would.
+  shallow: '#42557a',
+  deep: '#1d2744',
+  waterF0: 0.06,
+  waterRough: 0.06,
+  glint: 0.2,
   base: '#000000', // sides glow from the top down
   glow: 10,
-  glowAlbedo: '#a4aac4',
   bloom: 0.05, // a soft halo around the brightest light
-  exposure: 1.2,
   ink: '#e9e4d8',
   halo: '#020313',
 };
-// How far it is from day (0) to night (1); a morph between a day and a night
-// map moves it gradually. Text takes the colors of whichever is nearer
-// to the eye: the ground looks pale long before halfway.
-let night = current().night ? 1 : 0;
-const look = () => (night > 0.8 ? NIGHT : DAY);
+const lightOf = (map) => (map.night ? NIGHT : {...DAY, ...map.light});
+// The settings panel's own, which start as the map's.
+const LIGHT_SETTINGS = [
+  'sunElevation',
+  'sunAzimuth',
+  'sunRadius',
+  'sunIntensity',
+  'skyIntensity',
+  'exposure',
+];
+const resetLight = () => {
+  const light = lightOf(current());
+  for (const key of LIGHT_SETTINGS) params[key] = light[key];
+};
+resetLight();
 const {lerp} = THREE.MathUtils;
-const exposure = () =>
-  params.exposure * lerp(DAY.exposure, NIGHT.exposure, night);
-
 const color = (hex) => new THREE.Color(hex); // hex is sRGB; this is linear
-// Sets the light for the time of day, mixing day's and night's.
-function light() {
-  document.body.classList.toggle('dark', look() === NIGHT);
-  const u = tracer.uniforms;
-  const mix = (day, dark) => lerp(day, dark, night);
-  const mixed = (key, day = 1, dark = 1) =>
-    color(DAY[key])
-      .multiplyScalar(day)
-      .lerp(color(NIGHT[key]).multiplyScalar(dark), night);
-  const el = THREE.MathUtils.degToRad(
-    mix(params.sunElevation, NIGHT.elevation),
-  );
+const COLORS = [
+  ...['sun', 'zenith', 'horizon', 'sunGlow'],
+  ...['shallow', 'deep', 'base', 'glowAlbedo'],
+];
+// The current map's light, with its colors read and the panel's settings.
+function lightNow() {
+  const light = {...lightOf(current())};
+  for (const key of LIGHT_SETTINGS) light[key] = params[key];
+  for (const key of COLORS) light[key] = color(light[key]);
+  return light;
+}
+// One light on its way to another. Text takes the colors of whichever is
+// nearer to the eye: the ground looks pale long before halfway to day.
+function mixLight(from, to, k) {
+  const mixed = {};
+  for (const key in to) {
+    const [a, b] = [from[key], to[key]];
+    if (COLORS.includes(key)) mixed[key] = a.clone().lerp(b, k);
+    else if (typeof b === 'number') mixed[key] = lerp(a, b, k);
+  }
   // The short way round from the sun's place to the moon's.
-  const turn = ((NIGHT.azimuth - params.sunAzimuth + 540) % 360) - 180;
-  const az = THREE.MathUtils.degToRad(params.sunAzimuth + turn * night);
+  const turn = ((to.sunAzimuth - from.sunAzimuth + 540) % 360) - 180;
+  mixed.sunAzimuth = from.sunAzimuth + turn * k;
+  // Its glint would sweep across the sea on the way, so it goes and comes back.
+  if (from.night !== to.night)
+    mixed.glint *= Math.max(0, 1 - 5 * Math.min(k, 1 - k));
+  const near =
+    from.night === to.night ? k > 0.5 : mixed.night > 0.8 === !!to.night;
+  mixed.ink = (near ? to : from).ink;
+  mixed.halo = (near ? to : from).halo;
+  return mixed;
+}
+let lit = lightNow(); // the light as it is, partway through a morph or not
+const exposure = () => lit.exposure;
+
+function light() {
+  const {night} = lit;
+  document.body.classList.toggle('dark', lit.ink === NIGHT.ink);
+  document.documentElement.style.setProperty('--ink', lit.ink);
+  document.documentElement.style.setProperty('--halo', lit.halo);
+  const u = tracer.uniforms;
+  const el = THREE.MathUtils.degToRad(lit.sunElevation);
+  const az = THREE.MathUtils.degToRad(lit.sunAzimuth);
   u.uSunDir.value.set(
     Math.sin(az) * Math.cos(el),
     Math.sin(el),
     -Math.cos(az) * Math.cos(el),
   );
-  u.uSunCos.value = Math.cos(THREE.MathUtils.degToRad(params.sunRadius));
-  const {sunIntensity: sun, skyIntensity: sky} = params;
-  const asVector = (to, {r, g, b}) => to.set(r, g, b);
-  asVector(
-    u.uSun.value,
-    mixed('sun', sun * DAY.sunScale, sun * NIGHT.sunScale),
-  );
-  for (const [uniform, key] of [
-    [u.uSkyZenith, 'zenith'],
-    [u.uSkyHorizon, 'horizon'],
-  ])
-    asVector(
-      uniform.value,
-      mixed(key, sky * DAY.skyScale, sky * NIGHT.skyScale),
-    );
-  u.uGround.value = mixed('ground');
-  u.uBase.value = mixed('base');
+  u.uSunCos.value = Math.cos(THREE.MathUtils.degToRad(lit.sunRadius));
+  const {skyIntensity: sky} = lit;
+  const set = (uniform, {r, g, b}, scale = 1) =>
+    uniform.value.set(r * scale, g * scale, b * scale);
+  set(u.uSun, lit.sun, lit.sunIntensity);
+  set(u.uSkyZenith, lit.zenith, sky);
+  set(u.uSkyHorizon, lit.horizon, sky);
+  set(u.uSunGlow, lit.sunGlow, sky);
+  u.uSunGlowAmount.value = lit.sunGlowAmount;
+  set(u.uGlowAlbedo, lit.glowAlbedo);
+  u.uBase.value = lit.base;
+  u.uShallow.value = lit.shallow;
+  u.uDeep.value = lit.deep;
+  u.uRelief.value = lit.relief;
+  u.uStars.value = lit.stars * night ** 4;
+  u.uHaze.value = lit.haze;
+  u.uHazeHeight.value = lit.hazeHeight;
   // The glow comes on last and goes off first: it grows with the square of a
   // column's color, so the pale colors of a day map would blaze.
   u.uGlow.value = NIGHT.glow * night ** 4;
   u.uGlowMix.value = night ** 3;
-  asVector(u.uGlowAlbedo.value, color(NIGHT.glowAlbedo));
-  u.uWaterF0.value = NIGHT.waterF0 * night;
-  u.uWaterRough.value = NIGHT.waterRough;
-  tracer.bloom = NIGHT.bloom * night;
+  u.uWaterF0.value = lit.waterF0;
+  u.uWaterRough.value = lit.waterRough;
+  u.uGlint.value = lit.glint;
+  tracer.bloom = lit.bloom;
   u.uBounces.value = params.bounces;
   // At night, previews skip bounces: aiming at the glow already lights
   // everything, and bounces cost half the time and sparkle.
   if (!GLIDE) tracer.previewBounces = night > 0.5 ? 0 : 1;
 }
 function setLighting() {
+  lit = lightNow();
   tracer.forgetHistory();
   light();
   tracer.reset();
@@ -1096,15 +1203,13 @@ async function build(why = 'scene', ms = 400, going = null) {
     ];
   });
   coverCheck = true;
+  if (!GLIDE && tracer.previewScale !== PREVIEW_SCALE)
+    tracer.scalePreview(PREVIEW_SCALE);
 
-  const to = map.night ? 1 : 0;
-  if (morphs) morph = {ms, start: null, k: 0, from: night, to};
-  else {
+  if (morphs) morph = {ms, start: null, k: 0, from: lit, to: lightNow()};
+  else if (morph || !sameMap) {
     morph = null;
-    if (night !== to) {
-      night = to;
-      setLighting();
-    }
+    setLighting();
   }
   return true;
 }
@@ -1112,20 +1217,21 @@ async function build(why = 'scene', ms = 400, going = null) {
 // --- morphing --------------------------------------------------------------
 
 // A change of columns under way: the tracer mixes the old into the new, and
-// the light moves from day to night or back with them.
-let morph = null; // {ms, start, k (0-1, eased), from and to (night)}
+// the light moves from the old map's to the new one's.
+let morph = null; // {ms, start, k (0-1, eased), from and to (lights)}
 function morphStep(now) {
   if (!morph) return;
   // Started by the first frame that shows it, so none of it is missed.
   morph.start ??= now;
   const t = Math.min((now - morph.start) / morph.ms, 1);
   morph.k = t * t * (3 - 2 * t);
-  night = lerp(morph.from, morph.to, morph.k);
+  lit = mixLight(morph.from, morph.to, morph.k);
   light();
   tracer.morph(morph.k);
   // Leaving the night, nothing aims at the fading glow (day columns come
   // without the means to), so bounces that find it by chance would sparkle.
-  tracer.previewClamp = morph.to < morph.from && t < 1 ? 0.1 : PREVIEW_CLAMP;
+  tracer.previewClamp =
+    morph.to.night < morph.from.night && t < 1 ? 0.1 : PREVIEW_CLAMP;
   if (t < 1) return;
   morph = null;
   if (viewWaits) {
@@ -1618,7 +1724,7 @@ function wrap(c, text, maxWidth) {
 function halo(c, u, text, x, y) {
   c.save();
   c.lineWidth = 5 * u;
-  c.strokeStyle = look().halo;
+  c.strokeStyle = lit.halo;
   c.lineJoin = 'round';
   c.globalAlpha *= 0.85;
   c.strokeText(text, x, y);
@@ -1644,7 +1750,7 @@ function drawOverlay(c, w, h) {
     dpr * Math.max(Math.min(innerWidth, innerHeight * 1.6) / 1000, 0.95);
   c.clearRect(0, 0, w, h);
   if (GLIDE) return;
-  c.fillStyle = look().ink;
+  c.fillStyle = lit.ink;
   c.textBaseline = 'alphabetic';
 
   // Caption, top left: what the map shows, in small type, since the tabs
@@ -1715,7 +1821,7 @@ function drawOverlay(c, w, h) {
   }
   c.fillStyle = gradient;
   c.fillRect(lx, ly, lw, lh);
-  c.fillStyle = look().ink;
+  c.fillStyle = lit.ink;
   c.font = `300 ${11 * u}px ${FONT}`;
   // In-between values, for maps that name some, under a small tick each;
   // the ends then say "≤" and "+" to leave them room.
@@ -1821,7 +1927,7 @@ function drawOverlay(c, w, h) {
     if (taken.some(hits)) continue;
     taken.push(box);
     c.globalAlpha = label.shown;
-    c.strokeStyle = look().ink;
+    c.strokeStyle = lit.ink;
     c.lineWidth = Math.max(0.75, 0.8 * u);
     c.beginPath();
     c.moveTo(x, y);
@@ -1832,7 +1938,7 @@ function drawOverlay(c, w, h) {
     c.arc(x, y, 2.2 * u, 0, Math.PI * 2);
     c.fill();
     c.lineWidth = 4 * u;
-    c.strokeStyle = look().halo;
+    c.strokeStyle = lit.halo;
     c.lineJoin = 'round';
     c.textAlign = side < 0 ? 'right' : 'left';
     c.strokeText(text, tx, top + 4 * u);
@@ -1939,6 +2045,7 @@ function playStep(now) {
 let moved = false;
 function setMoved(on) {
   moved = on;
+  document.body.classList.toggle('moved', on);
   resetButton.hidden = !on;
   hint.hidden = on;
 }
@@ -2054,6 +2161,7 @@ function chooseMap(key, period = params.period) {
   params.map = key;
   params.period = period;
   Object.assign(params, {fit: false}, current().settings);
+  resetLight();
   fitMid = colorRange = null; // the last map's, until this one is built
   saveMap();
   hover = null; // the readout would quote the last map
@@ -2120,6 +2228,7 @@ function fitControllers() {
     const [min, max, step] = ranges[key];
     c.min(min).max(max).step(step).name(`${name} (${unit})`).updateDisplay();
   }
+  lightFolder.controllers.forEach((c) => c.updateDisplay());
 }
 const lightFolder = gui.addFolder('Light').close();
 lightFolder
@@ -2143,7 +2252,7 @@ lightFolder
   .name('sky')
   .onChange(setLighting);
 lightFolder.add(params, 'bounces', 0, 6, 1).onChange(setLighting);
-lightFolder.add(params, 'exposure', 0.2, 3, 0.05);
+lightFolder.add(params, 'exposure', 0.2, 3, 0.05).onChange(setLighting);
 const quality = gui.addFolder('Quality').close();
 quality.add(params, 'maxSamples', 16, 16384, 1).name('max samples');
 quality
@@ -2250,6 +2359,13 @@ const opens =
   query.has('intro') ||
   (params.map === DEFAULT_MAP && !linked && !STILL && firstVisit());
 setLighting();
+await fetch(new URL('data/sea.webp', import.meta.url))
+  .then((r) => r.blob())
+  .then((b) => createImageBitmap(b, {colorSpaceConversion: 'none'}))
+  .then((image) =>
+    tracer.setSea(image, -WORLD / 2, (-ny * CELL) / 2, WORLD, ny * CELL),
+  )
+  .catch((e) => console.error('sea.webp:', e)); // a plain sea will do
 if (opens) {
   document.body.classList.add('intro');
   setMoved(true);
@@ -2280,8 +2396,10 @@ renderer.setAnimationLoop(() => {
   if (glide) glideStep(now);
   controls.update();
   if (glide) for (let i = 0; i < glide.samples; i++) tracer.preview(camera);
-  else if (morph || now - lastMove < 200) tracer.preview(camera);
-  else if (tracer.samples < params.maxSamples) tracer.step(camera);
+  else if (morph || now - lastMove < 200) {
+    keepUp(dt);
+    tracer.preview(camera);
+  } else if (tracer.samples < params.maxSamples) tracer.step(camera);
   tracer.show(exposure());
   drawOverlay(ctx, overlay.width, overlay.height);
 });

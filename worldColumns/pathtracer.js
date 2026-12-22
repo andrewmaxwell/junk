@@ -1,5 +1,5 @@
 // A progressive path tracer for one scene: a grid of flat-topped columns
-// standing on an endless ground plane. Because every column fills its cell
+// standing in an endless sea. Because every column fills its cell
 // exactly, the scene is a heightfield, and a ray can walk it cell by cell (2D
 // DDA) and hit the boxes exactly, with no triangles or BVH.
 //
@@ -8,6 +8,7 @@
 // directly, from a disk of `sunRadius` degrees so shadows have real penumbras,
 // and bounce rays that escape pick up the sky dome. Shade is lit only by the
 // sky and by light bounced off the columns, which is what makes it blue.
+// The sea mirrors some of what stands in it, and haze dims what's far off.
 // Columns can also glow (uGlow), lighting each other and the ground.
 //
 // A sample's first choices (where in the pixel, where on the sun, which way
@@ -51,7 +52,23 @@ uniform float uSunCos;
 uniform vec3 uSun;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
-uniform vec3 uGround;
+// The sky takes this color toward the sun, by uSunGlowAmount at the most.
+uniform vec3 uSunGlow;
+uniform float uSunGlowAmount;
+uniform float uStars; // brightness of the stars, 0 for none
+// Haze: how much light a unit of world distance scatters away at the ground,
+// and the height at which the air is thin by a factor of e.
+uniform float uHaze;
+uniform float uHazeHeight;
+// The ground is a sea, colored by its depth from a texture laid over the
+// world from uSeaMin across uSeaSize: r is depth (0 to 1, on a square-root
+// scale) and g the sea floor's relief, lit (0.5 for flat), showing by uRelief.
+uniform sampler2D uSea;
+uniform vec2 uSeaMin;
+uniform vec2 uSeaSize;
+uniform vec3 uShallow;
+uniform vec3 uDeep;
+uniform float uRelief;
 uniform vec3 uBase; // column sides fade up from this at the ground
 // Over 0, columns glow: each gives off its color squared times uGlow (so
 // bright colors glow far more than dim ones), and is uGlowAlbedo itself (by
@@ -65,11 +82,13 @@ uniform sampler2D uPower;
 uniform int uPowerLevels;
 uniform sampler2D uDetailPower; // the same for the detail grid
 uniform int uDetailPowerLevels;
-// Over 0, the ground is water: it mirrors this share of light head on (more
-// at grazing angles, by Schlick's Fresnel), blurred by uWaterRough (a GGX
-// roughness for the sun's glint), and scatters the rest by its albedo.
+// The sea mirrors this share of light head on (more at grazing angles, by
+// Schlick's Fresnel) off facets tilted at random by uWaterRough (a GGX
+// roughness), which draws reflections out toward the camera, and scatters the
+// rest by its color. 0 for a dull ground.
 uniform float uWaterF0;
 uniform float uWaterRough;
+uniform float uGlint; // the sun's own reflection, as a share of what's real
 // Over 0, glow found by a bounce ray adds at most this much per channel: in
 // previews, where a few samples can't average out a bright column hit by
 // chance (a firefly). 0 (full quality) counts it all.
@@ -81,7 +100,7 @@ uniform vec2 uRes;
 // The sum of the samples' radiance, and in a of their brightness squared
 // (for the denoiser's noise estimate). Or, with uGuide, the surface through
 // the pixel's centre, as the denoiser's guide: its distance (-1 for sky),
-// which way it faces, and in a its color.
+// which way it faces, whether it's the sea, and in a its color.
 out vec4 fragColor;
 
 const float INF = 1e30;
@@ -240,11 +259,54 @@ float trace(vec3 o, vec3 d, out vec3 n, out ivec3 hitCell) {
 }
 
 vec3 sky(vec3 d) {
-  return mix(uSkyHorizon, uSkyZenith, sqrt(clamp(d.y, 0.0, 1.0)));
+  vec3 c = mix(uSkyHorizon, uSkyZenith, sqrt(clamp(d.y, 0.0, 1.0)));
+  float s = max(dot(d, uSunDir), 0.0);
+  return mix(c, uSunGlow, uSunGlowAmount * (0.4 * pow(s, 3.0) + 0.6 * pow(s, 20.0)));
+}
+
+// Stars, one at most in each cell of a grid over the sky, few of them bright.
+vec3 stars(vec3 d) {
+  vec2 a = vec2(atan(d.x, d.z) * max(sqrt(1.0 - d.y * d.y), 0.05), asin(d.y)) * 170.0;
+  ivec2 cell = ivec2(floor(a));
+  uint h = pcg(uint(cell.x + 4096) + pcg(uint(cell.y + 4096)));
+  if ((h & 7u) > 2u) return vec3(0.0);
+  vec2 at = vec2(float((h >> 3u) & 255u), float((h >> 11u) & 255u)) / 255.0 * 0.8 + 0.1;
+  float magnitude = float((h >> 19u) & 255u) / 255.0;
+  float warmth = float(h >> 27u) / 31.0;
+  float r = distance(fract(a), at) / 0.05;
+  return mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.88, 0.7), warmth)
+    * exp(-r * r) * (0.05 + pow(magnitude, 9.0)) * uStars;
+}
+
+// How much light gets through the haze over a distance t (in world units;
+// INF for all the way out) from height y toward d. The air thins with
+// height, so looking down passes little of it and looking across a lot.
+float clearAir(float y, vec3 d, float t) {
+  if (uHaze <= 0.0) return 1.0;
+  float k = d.y / uHazeHeight;
+  float here = exp(-y / uHazeHeight);
+  float depth;
+  if (t >= INF) depth = here / max(k, 1e-5);
+  else if (abs(k * t) < 1e-3) depth = here * t;
+  else depth = (here - exp(-(y + d.y * t) / uHazeHeight)) / k;
+  return exp(-uHaze * depth);
+}
+// What the haze itself looks like toward d: the sky at the horizon there, so
+// far-off sea and sky meet without a line.
+vec3 hazeColor(vec3 d) {
+  return sky(normalize(vec3(d.x, 0.0, d.z)));
+}
+
+vec3 seaColor(vec3 p) {
+  vec4 s = textureLod(uSea, (p.xz * uCell + uOrigin.xz - uSeaMin) / uSeaSize, 0.0);
+  float depth = s.r * s.r;
+  // Most of the change is over the shelves, as sunlight fades in real water.
+  vec3 c = mix(uShallow, uDeep, 0.75 * (1.0 - exp(-depth * 7.0)) + 0.25 * depth);
+  return c * (1.0 + (s.g - 0.5) * 2.0 * uRelief);
 }
 
 vec3 albedoAt(ivec3 c, vec3 p, vec3 n) {
-  if (c.x < 0) return uGround;
+  if (c.x < 0) return seaColor(p);
   vec3 top = column(c).rgb;
   if (n.y > 0.5) return top;
   float f = clamp(p.y / heightOf(c), 0.0, 1.0);
@@ -437,9 +499,26 @@ vec3 glowLight(vec3 x, vec3 n, vec3 albedo) {
   if (sc != c || abs(t - d) > 1e-3 * max(1.0, d)) return vec3(0.0);
   float pdfLight = prob / area * d * d / cosL;
   float pdfBounce = cosS / PI;
-  float w = pdfLight * pdfLight / (pdfLight * pdfLight + pdfBounce * pdfBounce);
+  float ratio = pdfBounce / pdfLight; // squared one by one, they could overflow
+  float w = 1.0 / (1.0 + ratio * ratio);
   vec3 glow = albedoAt(c, p, nl);
   return albedo / PI * glow * glow * uGlow * cosS / pdfLight * w;
+}
+
+// A facet of the rough sea, facing d's way, tilted as GGX has it.
+vec3 facet(vec3 d, vec2 u) {
+  for (int k = 0; k < 4; k++) {
+    float r = u.x;
+    float slope = uWaterRough * sqrt(r / max(1.0 - r, 1e-3));
+    float phi = 2.0 * PI * u.y;
+    vec3 m = normalize(vec3(slope * cos(phi), 1.0, slope * sin(phi)));
+    if (dot(d, m) < 0.0 && reflect(d, m).y > 0.0) return m;
+    u = vec2(rand(), rand());
+  }
+  return vec3(0.0, 1.0, 0.0);
+}
+float schlick(float cosine) {
+  return uWaterF0 + (1.0 - uWaterF0) * pow(1.0 - clamp(cosine, 0.0, 1.0), 5.0);
 }
 
 vec3 rayThrough(vec2 frag) {
@@ -472,7 +551,7 @@ void main() {
     float gt = trace(o0, gd, gn, gc);
     fragColor = gt >= INF
       ? vec4(-1.0, 5.0, 0.0, 0.0)
-      : vec4(gt * uCell, faceCode(gn), 0.0, packColor(albedoAt(gc, o0 + gd * gt, gn)));
+      : vec4(gt * uCell, faceCode(gn), gc.x < 0 ? 1.0 : 0.0, packColor(albedoAt(gc, o0 + gd * gt, gn)));
     return;
   }
   uvec2 px = uvec2(gl_FragCoord.xy);
@@ -486,12 +565,19 @@ void main() {
   vec3 throughput = vec3(1.0);
   vec3 lastN = vec3(0.0); // the last surface's normal, for weighing glow
   bool mirrored = false; // the last bounce was off water
-  for (int bounce = 0; bounce <= uBounces; bounce++) {
+  int last = uBounces;
+  for (int bounce = 0; bounce <= last; bounce++) {
     vec3 n;
     ivec3 c;
     float t = trace(o, d, n, c);
+    if (bounce == 0 || mirrored) {
+      float clear = clearAir(o.y * uCell, d, t >= INF ? INF : t * uCell);
+      radiance += throughput * (1.0 - clear) * hazeColor(d);
+      throughput *= clear;
+    }
     if (t >= INF) {
       radiance += throughput * sky(d);
+      if (uStars > 0.0 && bounce == 0) radiance += throughput * stars(d);
       break;
     }
     vec3 p = o + d * t;
@@ -503,21 +589,23 @@ void main() {
       if (bounce > 0 && !mirrored) {
         float pdfBounce = max(dot(lastN, d), 0.0) / PI;
         float pdfLight = glowPdf(o, c, n, d, t);
-        w = pdfBounce * pdfBounce / (pdfBounce * pdfBounce + pdfLight * pdfLight);
+        float ratio = pdfLight / max(pdfBounce, 1e-9);
+        w = 1.0 / (1.0 + ratio * ratio);
       }
       vec3 glow = throughput * albedo * albedo * uGlow * w;
       if (uClamp > 0.0 && bounce > 0) glow = min(glow, vec3(uClamp));
       radiance += glow;
+      if (bounce > uBounces) break; // a preview's reflection: the glow will do
       albedo = mix(albedo, uGlowAlbedo, uGlowMix);
     }
     o = p + n * 1e-3;
     lastN = n;
-    // Water: the share it mirrors (fresnel) is left to the mirrored ray; the
-    // rest is diffuse, lit below like any surface.
-    float fresnel = 0.0;
-    if (uWaterF0 > 0.0 && c.x < 0) {
-      fresnel = uWaterF0 + (1.0 - uWaterF0) * pow(1.0 - max(dot(-d, n), 0.0), 5.0);
-    }
+    // The sea: the share it mirrors (fresnel) is left to the mirrored ray;
+    // the rest is diffuse, lit below like any surface.
+    bool water = uWaterF0 > 0.0 && c.x < 0;
+    vec3 m = n;
+    if (water) m = facet(d, bounce == 0 ? sobol2(index, pixel * 3u + 7u) : vec2(rand(), rand()));
+    float fresnel = water ? schlick(-dot(d, m)) : 0.0;
     vec3 diffuse = albedo * (1.0 - fresnel);
     if (uGlow > 0.0) radiance += throughput * glowLight(o, n, diffuse);
 
@@ -530,31 +618,35 @@ void main() {
       ivec3 sc;
       if (trace(o, l, sn, sc) >= INF || sc.x < 0) {
         radiance += throughput * diffuse * uSun * cosL;
-        // Water's glint of the sun (or moon): a GGX microfacet reflection,
+        // The sea's glint of the sun (or moon): a GGX microfacet reflection,
         // found by the same shadow ray (mirrored rays don't count the sun).
-        if (fresnel > 0.0) {
+        if (water) {
           float a2 = uWaterRough * uWaterRough;
-          float nh = max(dot(n, normalize(l - d)), 0.0);
+          vec3 h = normalize(l - d);
+          float nh = max(h.y, 0.0);
+          float nv = max(-d.y, 1e-3);
           float D = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
-          radiance += throughput * fresnel * D * PI * uSun / (4.0 * max(dot(-d, n), 1e-3));
+          // Facets hide one another at grazing angles (Smith).
+          float V = 0.5 / (cosL * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(cosL * cosL * (1.0 - a2) + a2));
+          // Capped, so a low sun lays a path of its own color, not a white blaze.
+          float glint = schlick(dot(l, h)) * D * V * cosL * PI * uGlint;
+          radiance += throughput * uSun * min(glint, 0.1);
         }
       }
     }
-    if (bounce == uBounces) break;
-    // Mirror with the chance the water mirrors (keeping the throughput), or
-    // scatter diffusely with the rest.
-    mirrored = fresnel > 0.0 && rand() < fresnel;
+    if (bounce == last) {
+      // With no bounces (a preview), the sea still gets its reflection.
+      if (!water || uBounces > 0 || bounce > 0) break;
+      last = 1;
+      mirrored = true;
+      throughput *= fresnel;
+    } else {
+      // Mirror with the chance the sea mirrors (keeping the throughput), or
+      // scatter diffusely with the rest.
+      mirrored = water && (bounce == 0 ? sobol2(index, pixel * 3u + 11u).x : rand()) < fresnel;
+    }
     if (mirrored) {
-      vec3 r = reflect(d, n);
-      for (int k = 0; k < 4; k++) {
-        vec3 j = vec3(rand(), rand(), rand()) * 2.0 - 1.0;
-        vec3 rough = normalize(r + uWaterRough * j);
-        if (dot(rough, n) > 0.0) {
-          r = rough;
-          break;
-        }
-      }
-      d = r;
+      d = reflect(d, m);
     } else {
       u = bounce == 0 ? sobol2(index, pixel * 3u + 2u) : vec2(rand(), rand());
       d = sampleCosine(n, u);
@@ -565,6 +657,12 @@ void main() {
   }
 
   float l = dot(radiance, vec3(0.2126, 0.7152, 0.0722));
+  // One NaN or infinity would stay in the sum for good and spread through the
+  // bloom. (By its bits, as some drivers assume isnan is never true.)
+  if ((floatBitsToUint(l) & 0x7F800000u) == 0x7F800000u) {
+    radiance = vec3(0.0);
+    l = 0.0;
+  }
   vec4 prev = uFrame == 0 ? vec4(0.0) : texelFetch(uPrev, ivec2(gl_FragCoord.xy), 0);
   fragColor = prev + vec4(radiance, l * l);
 }
@@ -645,6 +743,7 @@ uniform bool uDenoised;
 uniform sampler2D uRaw;
 uniform float uRawCount; // samples summed in uRaw
 uniform sampler2D uNoise;
+uniform sampler2D uGuideOut; // in a, 1 for the sea
 uniform sampler2D uBloom; // the glow around bright light (see bloom), added
 uniform float uBloomStrength;
 uniform vec2 uScreen;
@@ -682,7 +781,18 @@ void main() {
   if (uDenoised) {
     vec3 raw = accum(uRaw, gl_FragCoord.xy).rgb / uRawCount;
     float lum = dot(raw, vec3(0.2126, 0.7152, 0.0722));
-    float noise = sqrt(max(accum(uNoise, gl_FragCoord.xy).a, 0.0)) / max(lum, 1e-3);
+    float variance = accum(uNoise, gl_FragCoord.xy).a;
+    float strict = 1.0;
+    // The open sea has no fine detail to blur, and shows grain the most, so
+    // there it waits until the samples (and its neighbors') are cleaner still.
+    if (accum(uGuideOut, gl_FragCoord.xy).a > 0.5) {
+      strict = 5.0;
+      for (int k = 0; k < 4; k++) {
+        vec2 o = vec2(k & 1, k >> 1) * 4.0 - 2.0;
+        variance = max(variance, accum(uNoise, clamp(gl_FragCoord.xy + o / uScale, vec2(0.5), uScreen - 0.5)).a);
+      }
+    }
+    float noise = strict * sqrt(max(variance, 0.0)) / max(lum, 1e-3);
     a = mix(a, raw, clamp((uNoiseRange.y - noise) / (uNoiseRange.y - uNoiseRange.x), 0.0, 1.0));
   }
   if (uBloomStrength > 0.0) {
@@ -778,7 +888,7 @@ void main() {
 // This view's samples blended with the prior. Writes the blend and its
 // worth in samples (for the next restart's prior), the blend and the
 // variance of its brightness (for the wavelet passes), and the guide's
-// distance (split into two halves for precision) and face.
+// distance (split into two halves for precision), face and sea.
 const temporalShader = /* glsl */ `${denoiseCommon}
 uniform sampler2D uColor;
 uniform sampler2D uAux;
@@ -820,7 +930,7 @@ void main() {
   outT = vec4(mean, n + w);
   outFilter = vec4(mean, spread / (n + w));
   float hi = unpackHalf2x16(packHalf2x16(vec2(aux.x, 0.0))).x;
-  outGuide = vec4(hi, aux.x - hi, aux.y, 0.0);
+  outGuide = vec4(hi, aux.x - hi, aux.y, aux.z);
 }
 `;
 
@@ -979,6 +1089,9 @@ export function createPathTracer(renderer) {
   };
 
   const linear = (hex) => new THREE.Color(hex);
+  // Until setSea: no depth and no relief.
+  const flatSea = new THREE.DataTexture(new Uint8Array([0, 128, 0, 255]), 1, 1);
+  flatSea.needsUpdate = true;
   const trace = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader,
@@ -1006,7 +1119,17 @@ export function createPathTracer(renderer) {
       uSun: {value: new THREE.Vector3()},
       uSkyZenith: {value: new THREE.Vector3()},
       uSkyHorizon: {value: new THREE.Vector3()},
-      uGround: {value: linear('#ffffff')},
+      uSunGlow: {value: new THREE.Vector3()},
+      uSunGlowAmount: {value: 0},
+      uStars: {value: 0},
+      uHaze: {value: 0},
+      uHazeHeight: {value: 1},
+      uSea: {value: flatSea},
+      uSeaMin: {value: new THREE.Vector2()},
+      uSeaSize: {value: new THREE.Vector2(1, 1)},
+      uShallow: {value: linear('#ffffff')},
+      uDeep: {value: linear('#ffffff')},
+      uRelief: {value: 0},
       uGlow: {value: 0},
       uGlowAlbedo: {value: new THREE.Vector3(0.05, 0.05, 0.05)},
       uGlowMix: {value: 1},
@@ -1014,6 +1137,7 @@ export function createPathTracer(renderer) {
       uPowerLevels: {value: 1},
       uWaterF0: {value: 0},
       uWaterRough: {value: 0.1},
+      uGlint: {value: 1},
       uClamp: {value: 0},
       uBase: {value: linear('#ffffff')},
       uFrame: {value: 0},
@@ -1035,6 +1159,7 @@ export function createPathTracer(renderer) {
       uRaw: {value: null},
       uRawCount: {value: 1},
       uNoise: {value: null},
+      uGuideOut: {value: null},
       uNoiseRange: {value: new THREE.Vector2(0.08, 0.25)},
       uBloom: {value: null},
       uBloomStrength: {value: 0},
@@ -1476,10 +1601,31 @@ export function createPathTracer(renderer) {
       row = 0;
       restarts++;
     },
+    // Changes previewScale, keeping the last image for the denoiser.
+    scalePreview(scale) {
+      tracer.previewScale = scale;
+      setSize(
+        small,
+        Math.round(screen[0] * scale),
+        Math.round(screen[1] * scale),
+      );
+    },
     // Forgets the last image, so the next restart doesn't reuse it (for a
     // change of scene, rather than of view).
     forgetHistory() {
       history.valid = false;
+    },
+    // The sea floor (see uSea), an image laid over the world from (x, z).
+    setSea(image, x, z, width, height) {
+      const t = new THREE.Texture(image);
+      t.flipY = false;
+      t.minFilter = t.magFilter = THREE.LinearFilter;
+      t.generateMipmaps = false;
+      t.needsUpdate = true;
+      u.uSea.value = t;
+      u.uSeaMin.value.set(x, z);
+      u.uSeaSize.value.set(width, height);
+      tracer.reset();
     },
     resize(width, height) {
       screen = [width, height];
@@ -1595,6 +1741,7 @@ export function createPathTracer(renderer) {
         du.uRaw.value = p.read.texture;
         du.uRawCount.value = p.samples;
         du.uNoise.value = dn.temporal.textures[1];
+        du.uGuideOut.value = dn.temporal.textures[2];
         du.uNoiseRange.value.fromArray(tracer.noiseRange);
       }
       du.uBloomStrength.value = tracer.bloom;
