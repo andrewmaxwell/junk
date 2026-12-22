@@ -8,9 +8,9 @@ import {makeModel} from './model.js';
 import {makeGenerator} from './generate.js';
 import {makeRenderer} from './renderer.js';
 
-const DEFAULT_PROMPT = 'Thus saith the LORD';
-const STEP_MS = 1100; // time between generated tokens
-const WAVE_MS = 820; // how long the wave takes to sweep the network
+import {makeGuide} from './guide.js';
+
+const DEFAULT_PROMPT = 'And it came to';
 // Sampling. MIN_P replaces top-k: it keeps every token within MIN_P x the top
 // token's probability, so the candidate set narrows when the model is sure and
 // widens when it isn't. REP_PENALTY subtracts a flat logit from whole words
@@ -22,50 +22,6 @@ const REP_PENALTY = 0.6;
 const REP_WINDOW = 48;
 const TOP_K = 40; // only used when MIN_P is 0
 const LOOP_AFTER = 96; // restart from the prompt after this many tokens
-
-// The stage rail + arrow keys. Fitting the whole network on screen pins the
-// scale near 0.25, so the overview can only be an establishing shot — these are
-// the framings that actually fill the viewport, in reading order along the spine.
-function buildStageRail(renderer) {
-  const nav = document.getElementById('stages');
-  if (!nav) return;
-  const buttons = renderer.stages.map((st, i) => {
-    if (i === 1)
-      nav.appendChild(
-        Object.assign(document.createElement('span'), {className: 'sep'}),
-      );
-    const b = document.createElement('button');
-    b.type = 'button';
-    // "block 2 · attention" -> "2 attn": the rail has to stay one short row
-    b.textContent = st.name
-      .replace(/^block (\d+) · attention$/, '$1 attn')
-      .replace(/^block (\d+) · MLP$/, '$1 mlp');
-    b.title = st.name;
-    b.addEventListener('click', () => renderer.gotoStage(i));
-    nav.appendChild(b);
-    return b;
-  });
-  const highlight = (i) => {
-    buttons.forEach((b, n) => b.classList.toggle('on', n === i));
-    if (i >= 0) buttons[i].scrollIntoView({block: 'nearest', inline: 'center'});
-  };
-  renderer.onStageChange = highlight; // set-only hook on the renderer
-  highlight(renderer.stageIndex);
-
-  window.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === 'ArrowRight') {
-      renderer.nextStage();
-      e.preventDefault();
-    } else if (e.key === 'ArrowLeft') {
-      renderer.prevStage();
-      e.preventDefault();
-    } else if (e.key === 'Escape' || e.key === '0') {
-      renderer.gotoStage(0);
-      e.preventDefault();
-    }
-  });
-}
 
 // The strip caption states the sampling actually in force. It used to be hard
 // coded in index.html and went stale the moment these constants changed.
@@ -134,12 +90,9 @@ async function init() {
     neuronLabels,
   );
 
-  for (const id of ['prompt', 'btnPlay', 'btnStep']) {
-    document.getElementById(id).disabled = false;
-  }
+  document.getElementById('prompt').disabled = false;
+  document.getElementById('context').append(document.getElementById('io'));
   renderer.start();
-  renderer.setSpeed(WAVE_MS);
-  buildStageRail(renderer);
 
   // URL state: ?p=<prompt>&off=<knockouts>, so a link reproduces the setup
   // (not the exact text — sampling is random).
@@ -174,13 +127,6 @@ async function init() {
   const isPaused = () => editing || userPaused || inspecting;
   let hasStep = false; // the strip ends in a produced token (vs. bare prompt)
   gen.reset(prompt, off);
-
-  // fade the hint out (touch screens get their own wording)
-  const hint = document.getElementById('hint');
-  if (hint && matchMedia('(pointer: coarse)').matches) {
-    hint.textContent = 'tap a branch to knock it out · pinch to zoom';
-  }
-  setTimeout(() => hint && hint.classList.add('gone'), 7000);
 
   // The text strip shows the model's actual input WINDOW (what it can see) plus
   // the token it just produced, highlighted. Each window token span is tagged
@@ -244,7 +190,7 @@ async function init() {
     strip.innerHTML = html;
     syncInspector();
     // Let long windows wrap instead of shrinking or hiding the sampled token.
-    renderer.updateArcs();
+    strip.scrollLeft = strip.scrollWidth;
   }
   // The strip shows the window the model last read, plus what it produced.
   function renderStrip() {
@@ -382,8 +328,7 @@ async function init() {
     gen.truncate(a);
     const snap = gen.step({...sampling(), force: id});
     hasStep = true;
-    renderer.pushStep(snap);
-    renderStrip();
+    present(snap, true);
   }
 
   // ---- knockouts ----
@@ -399,7 +344,7 @@ async function init() {
     renderer.setKnockouts(off);
     // the network first; re-scoring the whole strip (~60ms) can land a frame later
     const snap = gen.restep({...sampling(), rescore: false});
-    if (snap) renderer.pushStep(snap);
+    if (snap) present(snap, true);
     saveUrl();
     clearTimeout(rescoreTimer);
     rescoreTimer = setTimeout(() => {
@@ -441,42 +386,186 @@ async function init() {
   }
 
   // ---- transport ----
-  // Generation is a clock running at STEP_MS. Everything else in the piece —
-  // the lens rail, the attribution panel, the neuron inspector — is worth
-  // reading for longer than one tick, so being able to stop the clock and
-  // advance it by hand is what makes the rest of it usable.
-  const btnPlay = document.getElementById('btnPlay');
-  const btnStep = document.getElementById('btnStep');
-  function syncTransport() {
-    if (btnPlay) {
-      btnPlay.textContent = userPaused ? 'play' : 'pause';
-      btnPlay.classList.toggle('armed', userPaused);
+  const $ = (id) => document.getElementById(id);
+  let elapsed = 0,
+    end = 2 * NL + 1,
+    prevTime = 0,
+    hold = 0;
+  $('scrub').max = end;
+  const pause = () => setPaused(true);
+
+  const guide = makeGuide({
+    loaded,
+    tokenizer,
+    off,
+    pause,
+    seek,
+    heads: renderer.heads,
+    refreshHeads: renderer.refreshHeads,
+  });
+  let headEnd = null;
+  renderer.onPlayHead = (start) => {
+    seek(start, start + 1);
+    headEnd = start + 1;
+    setPaused(false);
+  };
+  renderer.onSeek = (t, stage) => {
+    pause();
+    seek(t, stage);
+    guide.update(lastStage);
+  };
+  $('home').onclick = () => renderer.resetView(true);
+  $('plus').onclick = () => renderer.zoom(1.6);
+  $('minus').onclick = () => renderer.zoom(1 / 1.6);
+  $('analysisPanel').onclick = () => {
+    pause();
+    if (!$('guide').hidden) $('learn').click();
+    const visible = document.body.classList.toggle('analysis');
+    $('analysisPanel').setAttribute('aria-expanded', visible);
+  };
+  let snapshot,
+    lastStage = -1;
+  function updatePlayback(t, stage = headEnd) {
+    renderer.seek(t, end - 1);
+    $('scrub').value = t;
+    document.body.classList.toggle('pending', t < end);
+    if (t === end) strip.scrollLeft = strip.scrollWidth;
+    const i = stage ?? Math.floor(t);
+    if (i === lastStage) return;
+    lastStage = i;
+    const b = Math.floor((i - 1) / 2);
+    const name =
+      i === 0
+        ? 'Input'
+        : i === end
+          ? 'Sampling'
+          : 'Block ' + b + ' · ' + (i % 2 ? 'Attention' : 'MLP');
+    $('depth').textContent = name;
+    $('scrub').setAttribute('aria-valuetext', name);
+    const points = snapshot.activations.checkpoints;
+    const leader = points[Math.min(i, end - 1)].top[0];
+    const word = tokenizer.idToToken(leader.id);
+    const query = snapshot.windowTokens.at(-1);
+    let message;
+    if (!i)
+      message =
+        '“' +
+        query +
+        '” starts as 96 numbers for the token and its position. Click a block to zoom or hover over the river to trace a prediction.';
+    else if (i === end)
+      message =
+        (snapshot.candidates == null
+          ? 'Held fixed'
+          : 'Selected from ' +
+            snapshot.candidates +
+            ' eligible token' +
+            (snapshot.candidates === 1 ? '' : 's')) +
+        ' · “' +
+        snapshot.token +
+        '” joins the input for the next prediction.';
+    else {
+      const before = points[i - 1].top[0];
+      const fmt = (p) => (p < 0.0001 ? '<0.01%' : (p * 100).toFixed(2) + '%');
+      message =
+        (i % 2
+          ? 'Four heads mix information from the context.'
+          : '384 neurons update the vector for “' + query + '”.') +
+        ' ' +
+        (i === end - 1 ? 'Final' : 'Preview') +
+        ' · “' +
+        tokenizer.idToToken(before.id) +
+        '” ' +
+        fmt(before.prob) +
+        ' → ' +
+        (before.id === leader.id ? '' : '“' + word + '” ') +
+        fmt(leader.prob);
     }
+    $('explain').textContent = message;
+    guide.update(i);
+  }
+
+  function syncTransport() {
+    const label = !userPaused ? 'Pause' : elapsed >= end ? 'Replay' : 'Play';
+
+    $('replay').hidden = userPaused && elapsed >= end;
+    $('play').textContent = (userPaused ? '▶  ' : 'Ⅱ  ') + label;
+
     showTokenCount();
   }
   function setPaused(v) {
     userPaused = v;
+    prevTime = performance.now();
     syncTransport();
   }
-  function stepOnce() {
-    if (editing) return;
-    if (!userPaused) setPaused(true); // stepping implies stopping
-    advanceOne();
+  function seek(t, stage) {
+    headEnd = null;
+    elapsed = Math.max(0, Math.min(t, end));
+    hold = 0;
+    updatePlayback(elapsed, stage);
+    syncTransport();
   }
-  if (btnPlay) btnPlay.addEventListener('click', () => setPaused(!userPaused));
-  if (btnStep) btnStep.addEventListener('click', stepOnce);
-  // keydown on the prompt input calls stopPropagation, so typing a space or a
-  // period in the box never reaches this
+  function present(snap, finished = false) {
+    hasStep = true;
+    renderer.pushStep(snap);
+    snapshot = snap;
+    guide.load(snap);
+    lastStage = -1;
+    seek(finished ? end : 0);
+    renderStrip();
+    strip.scrollLeft = strip.scrollWidth;
+    setPaused(
+      !$('guide').hidden ||
+        finished ||
+        matchMedia('(prefers-reduced-motion: reduce)').matches,
+    );
+  }
+  function replay() {
+    seek(0);
+    setPaused(false);
+  }
+  function toggle() {
+    if (userPaused && elapsed >= end) replay();
+    else setPaused(!userPaused);
+  }
+  $('play').onclick = toggle;
+  $('replay').onclick = replay;
+  $('next').onclick = advanceOne;
+  $('scrub').oninput = (e) => {
+    pause();
+    seek(+e.target.value);
+  };
+  $('loop').onchange = (e) => {
+    if (e.target.checked && elapsed >= end) advanceOne();
+  };
   window.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === ' ' && e.target.closest?.('button')) return; // native button activation
-    if (e.key === ' ') {
-      setPaused(!userPaused);
-      e.preventDefault();
-    } else if (e.key === '.') {
-      stepOnce();
-      e.preventDefault();
+    if (
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey ||
+      e.target.matches('input:not(#scrub),select')
+    )
+      return;
+    if (e.key === 'Escape' || e.key === '0') {
+      if (!$('guide').hidden) $('learn').click();
+      else if (document.body.classList.contains('analysis'))
+        $('analysisPanel').click();
+      else renderer.resetView(true);
+      return;
     }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      pause();
+      seek(
+        e.key === 'ArrowLeft'
+          ? Math.ceil(elapsed) - 1
+          : Math.floor(elapsed) + 1,
+      );
+      e.preventDefault();
+      return;
+    }
+    if (e.key === ' ' && !e.target.closest('button')) toggle();
+    else if (e.key === '.') advanceOne();
+    else return;
+    e.preventDefault();
   });
 
   if (promptEl) {
@@ -493,7 +582,7 @@ async function init() {
         const text = promptEl.value.trim() || DEFAULT_PROMPT;
         promptEl.value = text;
         restart(text);
-        setPaused(false);
+        advanceOne();
         editing = false;
         promptEl.blur();
         showTokenCount();
@@ -512,28 +601,42 @@ async function init() {
   }
 
   function advanceOne() {
-    if (gen.generatedCount >= LOOP_AFTER) {
-      restart(prompt);
-    } else {
-      const snap = gen.step(sampling());
-      hasStep = true;
-      renderer.pushStep(snap);
-      renderStrip();
+    hideInspector();
+    if (gen.generatedCount >= LOOP_AFTER) restart(prompt);
+    present(gen.step(sampling()));
+  }
+  function tick(now) {
+    const dt =
+      Math.max(0, Math.min(100, now - prevTime)) * parseFloat($('rate').value);
+    prevTime = now;
+    if (!isPaused() && !renderer.inspectingRiver) {
+      if (elapsed < end) {
+        elapsed = Math.min(
+          headEnd ?? end,
+          elapsed + dt / (headEnd == null ? 950 : 8000),
+        );
+        if (elapsed === headEnd) {
+          headEnd = null;
+          pause();
+        }
+        updatePlayback(elapsed);
+      }
+      if (elapsed >= end) {
+        if (!$('loop').checked) pause();
+        else if ((hold += dt) >= 1200) advanceOne();
+      }
     }
+    requestAnimationFrame(tick);
   }
-
-  function tick() {
-    if (!isPaused()) advanceOne();
-    // poll faster while stopped so resuming feels immediate
-    setTimeout(tick, isPaused() ? 120 : STEP_MS);
-  }
-  setTimeout(tick, 500); // let the first frame settle before the wave starts
+  advanceOne();
+  requestAnimationFrame(tick);
 
   // dev handles: renderer for screenshot framing, parity vs parity.py
   window.__viz = renderer;
   window.__setPrompt = (t) => {
     const text = String(t).trim() || DEFAULT_PROMPT;
     restart(text);
+    advanceOne();
     if (promptEl) promptEl.value = text;
     showTokenCount();
   };

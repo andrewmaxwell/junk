@@ -4,17 +4,59 @@ Language Model Visualizer - Watch the inner workings of a tiny GPT doing inferen
 
 A tiny GPT (4 layers, d_model 96, 4 heads, ~8.1k-token vocab, ~1.2M params)
 trained on the KJV bible, running **inference entirely in the browser** in vanilla
-JS. The page is a near-chrome-free ambient piece: it auto-generates KJV-flavored text
-one token at a time from a fixed prompt (looping every 96 generated tokens) and renders a
-**pannable/zoomable visualization of the whole network lighting up as it infers.**
-On-screen controls are a **prompt box** and transport at the top and a **stage
-rail** along the bottom; the sampling constants are fixed in `js/main.js`.
+JS. Start at **And it came to**. Continuous playback starts automatically. Turn it off to pause after each selection. Edit the prompt and press Enter to try another context.
+
+## Follow a token
+
+- Pause or replay the same sampled token. Drag the slider or use the left
+  and right arrows to revisit individual operations. **Next token** adds the
+  current selection to the input and generates once more. **Continuous**
+  repeats this cycle, restarting from the prompt after 96 generated tokens.
+- Ribbon thickness is the probability obtained by applying the final layer
+  normalization and output projection to the last position at nine checkpoints.
+  Earlier readings are probes. Only the last distribution is the model output.
+  Curves interpolate between measurements. Gray pools the remaining vocabulary.
+- Hover over a ribbon to hold playback and follow that token at every checkpoint.
+  Green and coral branches show increases and decreases in percentage points.
+  These compare adjacent previews. To test a causal effect, mute a component.
+  Click the
+  river to seek. Click a block to frame it, then click an operation for
+  details. Drag to pan, scroll or pinch to zoom, and use **Fit** to return.
+- **Show math** opens the current calculation alongside the network.
+  **Attribution** opens the lens and knockout controls. Both pause playback.
+- Replay and scrubbing use a single cached forward pass. Sampling uses a
+  repetition penalty and min-p cutoff, so the selected token need not lead.
 
 The tokenizer is word-level with a **character fallback**: the ~8k most common
 words/punctuation are whole tokens (99.3% of the corpus), and any rarer word is
 spelled out as a first character plus `##`-continuation pieces. So every word is representable and there
 is effectively no `<UNK>` — the model can even invent plausible proper nouns
 letter by letter.
+
+## Reading a block
+
+The cyan paths represent attention heads. Each violet path groups 32 of
+the MLP’s 384 activations. Brightness and line thickness show relative
+root-mean-square activity within each branch. Each plus sign is an addition
+to the running representation.
+
+Click a block and try **H0** through **H3**. The ribbons show how the last
+position weights input values. Long inputs group all but the four largest
+weights into one row. Switching heads changes the view only. **Mute head**
+or **Mute MLP** recomputes the same prediction with that component replaced.
+The comparison shows the final probability of the same token.
+
+Select **Attention ↗** and **Replay head** to slow down one operation.
+Scrub through projection, comparison, softmax and the weighted sum.
+Each row is a separate position. The last query compares with all keys
+across all 24 dimensions. Changing the selected dimension changes the
+displayed values and contributions while the weights stay fixed.
+Hover or tap a number to inspect the arithmetic. Zoom further to see connections.
+
+The MLP chart shows each neuron's signed contribution to the dimension
+with the largest absolute update. The three strips below use a common scale
+for all 96 entries before attention, after attention and after the MLP.
+Click a strip to seek, or an operation name to zoom to individual connections.
 
 ## Ask it questions
 
@@ -153,46 +195,17 @@ Three overlays make the "what is it actually doing" legible at a glance:
   +2.78, +2.90, +1.55 = **+9.50** against attention's +0.64, +0.26, +0.78,
   +1.11 = +2.79, with the raw embedding pushing *against* the answer at −0.68.
   Reconstruction error 2.45e-7.
-- **Attention arcs** (on the text strip itself): the model's input window is the
-  reading text, and the last input token sends **arcs back to the tokens it
-  attended to while predicting the next token** — the intuitive "this word looked at those words" view. One arc
-  per (head, target), colored by head, thickness/opacity ∝ weight. It shows the
-  final layer's heads; the per-block heat panels cover the rest.
 
-### Rendering: a DOM/canvas hybrid
+### Rendering
 
-The network's **nodes, weight edges, attention heat-strips and arcs** are drawn
-on `<canvas>` (thousands of primitives, redrawn each frame). Everything that is
-**text or a box** — the strip, block titles, branch
-watermarks, per-column names + glosses, input/output labels — lives in a DOM
-layer (`#worldInner`) that is given the _exact same_ `translate+scale` transform
-as the canvas, so it pans and zooms in lockstep while CSS handles the layout the
-canvas can't (flow, wrapping, collision-free lanes). Attention arcs are drawn on
-a small overlay canvas aligned to the strip's real word positions.
+The canvas draws the network and river in a shared coordinate system.
+Each attention or MLP update spans four column slots. The nine river
+measurements line up with the input and the eight residual additions.
+The same playback position drives the traveling light and the river marker.
+Zooming exposes per-operation changes, then the detailed DOM labels,
+attention weights, neuron activations and explanatory text in every block.
+The interpolation between checkpoints illustrates execution order, not timing.
 
-- **Stages.** The annotated network is ~6500 world units wide and ~1000 tall, so
-  fitting all of it on a 16:9 screen pins the scale near 0.25 — width is what
-  binds, and no amount of vertical tuning changes it. So fit-everything is only
-  the *establishing shot*. The **stage rail** (bottom) and the **← / →** keys fly
-  the camera between named stops in reading order along the spine — `input`,
-  then `attention` / `MLP` per block, then `output` — each framed to fill the
-  viewport at a readable scale (0.6–1.3 rather than 0.25). `Esc` or `0` returns
-  to the overview. The framing accounts for the fixed text strip at the top and
-  the rail at the bottom, so nothing important lands under them.
-- **Drag** to pan, **scroll** to zoom toward the cursor, **double-click** to
-  refit. Any manual pan/zoom drops out of stage mode (the rail de-highlights)
-  until you pick a stage again.
-- **Everything scales together:** all labels, glosses and the
-  output list live in world space and zoom with the network — nothing is hidden
-  or faded by zoom level. Zoomed out you see the whole thing small; zoom in to
-  read any part. Each column carries a one-line plain-English gloss (e.g. `Q` →
-  "query", `↑ proj` → "96→384"), and each branch quietly adds its output back
-  into the spine (the residual connection).
-- **Zoom-in explainer plates:** small paragraphs you can zoom into that describe
-  each kind of op and why it matters — LayerNorm, Q/K/V, ↑proj, GELU, the
-  residual stream, the input, the final norm, and a "why 4 blocks?" note. To stay
-  uncluttered they annotate only **block 0** (all four blocks are structurally
-  identical) plus the shared input/stream/output.
 - **Neuron inspector (hover):** hover any of the 384-wide ↑proj/GELU units and a
   tooltip shows what that neuron **fires most on** — its top max-activating tokens
   over the whole corpus, plus an example context — with the matching unit ringed
@@ -272,17 +285,11 @@ Generation starts on load and loops on its own.
   The counter shows how many tokens your text encodes — a quick way to see the
   tokenizer at work, since a rare word costs one token per letter. The counter also identifies unsupported characters and prompts longer than
   the 64-token context. The fallback covers English letters, not arbitrary Unicode.
-- **Click a branch, head row or attribution row** to knock it out; **click a
-  word** to see what the model expected and rewrite from there (see *Ask it
-  questions*). On a phone, tap, and pinch to zoom; the lens rail docks above the
-  stage rail as one row of top guesses.
-- **`space`** stops and restarts generation, **`.`** generates exactly one more
-  token (and stops the clock if it was running). Everything else in the piece —
-  the lens rail, the attribution panel, the neuron inspector — is worth reading
-  for longer than one tick, so being able to stop the clock is what makes the
-  rest of it usable. The `pause`/`step` buttons do the same thing.
-- **← / →** (or the stage rail) walks the network stage by stage; `Esc` or `0`
-  returns to the overview.
+- **Click a branch or head at high zoom** to knock it out. Click again to
+  restore it. Click a token in the text to see alternatives or rewrite it.
+- **Space** toggles playback. **Period** advances to a new token.
+  **Left / right** pause and step through the current prediction.
+  **Esc** closes an inspector or resets the camera.
 
   Being stopped for editing and being stopped on purpose are tracked
   separately, so blurring the prompt box never resumes a generation you paused
@@ -330,7 +337,9 @@ js/weights.js     fetch weights.bin, decode float16 -> Float32Array per tensor
 js/tokenizer.js   word/punct tokenizer + char fallback (matches train.py exactly)
 js/model.js       full forward pass: matmul, LayerNorm, GELU, causal MHA, tied head, logit lens, attribution
 js/generate.js    autoregressive loop, sliding 64-token window, temperature/top-k
-js/renderer.js    the visualization: canvas net + DOM world-layer (labels, output, attn), pan/zoom, arcs
+js/renderer.js    the visualization: canvas net + DOM world-layer (labels, output, attn), pan/zoom
+js/overview.js    shared world labels and prediction river
+js/guide.js       optional calculation inspector
 js/main.js        generation loop + builds the text strip + window.__viz / __parityCheck
 tools/shot.mjs    self-contained headless screenshot / parity / perf harness
 tools/*.test.mjs  node --test: sampling (mock model) + knockout/prediction invariants (real weights)

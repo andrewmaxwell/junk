@@ -18,41 +18,6 @@
     cursor: grab; touch-action: none;
   }
   #viz:active { cursor: grabbing; }
-  /* tiny unobtrusive hint, fades after a few seconds */
-  #hint {
-    position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(58px + env(safe-area-inset-bottom));
-    width: max-content; max-width: calc(100vw - 32px); text-align: center; z-index: 7;
-    background: rgba(10,8,6,0.85); padding: 3px 8px; border-radius: 6px;
-    color: rgba(180,168,148,0.45); font: 12px ui-monospace, Menlo, monospace;
-    pointer-events: none; transition: opacity 1s ease; opacity: 1;
-  }
-  #hint.gone { opacity: 0; }
-  @media (max-width: 759px) { #hint { bottom: auto; top: 60%; } } /* clear of the docked rail */
-  /* ---- stage rail: named stops along the spine the camera can fly to ----
-     Fitting the whole ~6500-unit-wide network on screen forces a ~0.25 scale, so
-     the overview can only ever be an establishing shot. The rail is how you get
-     to a framing that actually fills the screen. */
-  #stages {
-    position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom));
-    z-index: 6; display: flex; gap: 5px; align-items: center;
-    max-width: 92vw; overflow-x: auto; scrollbar-width: none;
-    padding: 5px 7px; border-radius: 9px;
-    background: rgba(12,10,8,0.72); border: 1px solid rgba(150,135,105,0.24);
-    font: 11px ui-monospace, Menlo, monospace;
-  }
-  #stages::-webkit-scrollbar { display: none; }
-  #stages button {
-    flex: 0 0 auto; cursor: pointer; white-space: nowrap;
-    padding: 4px 9px; border-radius: 6px; font: inherit;
-    background: transparent; border: 1px solid transparent;
-    color: rgba(196,184,162,0.72);
-  }
-  #stages button:hover { color: rgba(240,224,190,0.95); background: rgba(150,135,105,0.14); }
-  #stages button.on {
-    color: rgba(18,14,10,1); font-weight: 600;
-    background: rgba(245,200,120,0.92); border-color: rgba(255,224,150,0.9);
-  }
-  #stages .sep { flex: 0 0 auto; width: 1px; height: 15px; background: rgba(150,135,105,0.28); }
   /* ---- logit-lens rail: the model's running next-token guess at every depth ----
      Screen space, always readable, never needs zooming. It lives on the RIGHT
      because the per-stage camera framings are height-limited (the network is tall
@@ -352,26 +317,45 @@
   }
   #worldInner .wl-desc b { color: rgba(245,210,150,0.96); font-weight: 600; }
 </style>
+<link rel="stylesheet" href="overview.css">
+<link rel="stylesheet" href="blockFlow.css">
 </head>
 <body>
+  <main id="journey">
+    <header><strong>lang<span>Viz</span></strong><small>TINY GPT · KJV</small>
+      <button id="learn" aria-expanded="false">Show math</button>
+      <button id="analysisPanel" aria-expanded="false">Attribution</button>
+    </header>
+    <div id="context"></div>
+    <aside id="guide" hidden><article id="lesson"></article></aside>
+    <nav id="camera" aria-label="Zoom">
+      <button id="minus" aria-label="Zoom out">−</button>
+      <button id="home">Fit</button>
+      <button id="plus" aria-label="Zoom in">+</button>
+    </nav>
+    <footer>
+      <div id="riverReadout" hidden></div><div id="caption"><strong id="depth"></strong><span id="explain"></span></div>
+      <input id="scrub" type="range" min="0" step="0.001" value="0" aria-label="Scrub through this token">
+      <div id="controls">
+        <button id="play"></button><button id="replay">↻ Replay</button>
+        <button id="next">Next token →</button>
+        <select id="rate" aria-label="Playback speed"><option>0.5×</option><option selected>1×</option><option>2×</option><option>4×</option></select>
+        <label><input type="checkbox" id="loop" checked> Continuous</label>
+      </div>
+    </footer>
+  </main>
   <canvas id="viz"></canvas>
-  <div id="world"><div id="worldInner"></div></div>
+  <div id="world"><div id="worldInner"></div><div id="blockFlow" hidden></div><section id="headTrace" aria-label="Attention walkthrough" hidden></section></div>
   <div id="io">
     <div id="promptBar">
       <label for="prompt">prompt</label>
       <input id="prompt" disabled type="text" spellcheck="false" autocomplete="off" />
       <span id="promptHint"></span>
-      <button id="btnPlay" disabled type="button" title="pause / resume (space)">pause</button>
-      <button id="btnStep" disabled type="button" title="generate one token (.)">step</button>
     </div>
-    <span class="tag"><span class="sur">red</span> = surprised the model · click any word</span>
     <div id="strip"></div>
-    <span class="model-note" id="samplingNote">arcs: where the last word looked (final layer)</span>
-    <canvas id="arcs"></canvas>
+    <span class="model-note" id="samplingNote"></span>
   </div>
   <aside id="lensRail" aria-label="logit lens by depth"></aside>
-  <nav id="stages" aria-label="network stages"></nav>
-  <div id="hint">click a branch to knock it out · space pause · ← → walk the network</div>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

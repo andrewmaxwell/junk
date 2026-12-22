@@ -147,6 +147,7 @@ export function makeGenerator(model, tokenizer) {
 
     // Sample: greedy at T<=0, else from the renormalized candidate set of
     // softmax(shaped/T).
+    let lottery = null;
     let sampled;
     let candidates;
     if (force != null) {
@@ -161,7 +162,9 @@ export function makeGenerator(model, tokenizer) {
       candidates = keep.length;
       let sum = 0;
       for (const i of keep) sum += full[i];
-      let r = Math.random() * sum;
+      const draw = Math.random();
+      lottery = {draw, entries: keep.map((id) => ({id, prob: full[id] / sum}))};
+      let r = draw * sum;
       sampled = keep[keep.length - 1];
       for (const i of keep) {
         r -= full[i];
@@ -205,6 +208,9 @@ export function makeGenerator(model, tokenizer) {
     }));
 
     return {
+      lottery,
+      windowIds: window,
+      logits,
       tokenId: sampled,
       token: tokenizer.idToToken(sampled),
       // how many tokens survived the min-p cut this step (viz-friendly: it

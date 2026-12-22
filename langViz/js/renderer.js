@@ -1,6 +1,6 @@
 // The main visualization: the whole tiny-GPT laid out around a horizontal
 // residual-stream spine, with an attention branch arcing above each block and an
-// MLP branch below. Free pan/zoom (everything scales — nothing hides), structural
+// MLP branch below. Free pan and semantic zoom, structural
 // labels, zoom-in explainer plates, faint "ghost lanes" for the other window
 // tokens (they merge into the stream only at attention), a hover inspector that
 // labels MLP neurons by what they fire on, and a legend. Driven live by the
@@ -21,6 +21,10 @@
 //   each, ranked by activation x weight rather than |weight|, because a large
 //   weight fed by a dead unit moves nothing. That set is recomputed once per
 //   generated token, so the per-frame cost is a few hundred short lines.
+
+import {makeBlockFlow} from './blockFlow.js';
+import {makeHeadTrace} from './headTrace.js';
+import {makeLandscape} from './overview.js';
 
 const NB = 16; // |weight| buckets per sign
 const EDGE_BUCKET_FLOOR = 8; // Skip the weaker half of each matrix. What remains
@@ -54,7 +58,7 @@ const C_PULL = [232, 196, 130]; // warm color for values pulled in at attention
 
 // attention panel (one per block, in the empty space above the attention branch):
 // H stacked heat strips showing how the current token attends back over the window
-const ATTN_PANEL_GAP = 350; // gap from attention band top up to the panel bottom.
+const ATTN_PANEL_GAP = 264; // gap from attention band top up to the panel bottom.
 // Holds the panel's explainer plates; sized so they
 // clear the column labels below them.
 // (leaves a lane for the attn column labels + the
@@ -106,13 +110,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
 
   // Top text strip + attention-arc overlay (DOM text, canvas arcs aligned to it).
   const ioEl = document.getElementById('io');
-  const stripEl = document.getElementById('strip');
-  const arcsCanvas = document.getElementById('arcs');
-  const arcsCtx = arcsCanvas ? arcsCanvas.getContext('2d') : null;
-  let arcCenters = []; // window position -> {x, y} screen coords within #io
-  let arcOrigin = null; // {x, y} of the last input token (arc source)
-  let arcBaseY = 0; // baseline y the arcs spring from
-
   // World DOM layer: children positioned in world coords, transformed in lockstep
   // with the canvas so they pan/zoom together. Built once layout is known below.
   const worldInner = document.getElementById('worldInner');
@@ -122,8 +119,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   const H = config.n_heads;
   const vocab = config.vocab;
   const g = (n) => tensors.get(n);
-
-  const ARC_LAYER = L - 1; // which layer's attention the top text-ribbon arcs show
 
   // one distinct hue per attention head, reused for strips + labels
   const headColors = Array.from({length: H}, (_, h) =>
@@ -158,6 +153,46 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   const yAttn = -(SPINE_H / 2 + GAP + ATTN_H / 2);
   const yMlp = SPINE_H / 2 + GAP + MLP_H / 2;
   const slotX = (s) => s * CX;
+  const landscape = makeLandscape(ctx, vocab, 4 * CX, L * 2);
+  let onSeek, onPlayHead;
+  const heads = new Uint8Array(L);
+  const flow = makeBlockFlow({
+    config,
+    tensors,
+    heads,
+    root: document.getElementById('blockFlow'),
+    seek: (i) => onSeek?.(i),
+    detail: (i) => gotoStage(i),
+    toggle: (k, i) => {
+      onToggle?.(k);
+      onSeek?.(i);
+    },
+  });
+  const trace = makeHeadTrace({
+    root: document.getElementById('headTrace'),
+    config,
+    tensors,
+    heads,
+    seek: (i, stage) => onSeek?.(i, stage),
+    play: (i) => onPlayHead?.(i),
+    invalidate: flow.invalidate,
+    back: (b) => {
+      freeLook();
+      framedBlock = b;
+      flyTo(blockView(b));
+    },
+  });
+  const flowAmount = (sc) =>
+    smoothstep(0.32, 0.46, sc) * (1 - smoothstep(0.62, 0.705, sc));
+  let framedBlock = null;
+  function blockView(b) {
+    const x = slotX(8 * b + 4);
+    const view = fitRect({x0: x - 600, x1: x + 600, y0: -355, y1: 355});
+    const sc = clamp(view.scale, 0.49, 0.61);
+    view.tx -= x * (sc - view.scale);
+    view.scale = sc;
+    return view;
+  }
 
   // attention panels live above each attention branch; rows stack upward
   const attnPanelBottom = yAttn - ATTN_H / 2 - ATTN_PANEL_GAP;
@@ -362,27 +397,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   );
   let hoverNeuron = null; // { block, j, x, y } in world coords
 
-  // overall world bounds
-  const worldBounds = (() => {
-    let x0 = Infinity,
-      x1 = -Infinity,
-      y0 = Infinity,
-      y1 = -Infinity;
-    for (const c of columns) {
-      x0 = Math.min(x0, c.x);
-      x1 = Math.max(x1, c.x);
-      y0 = Math.min(y0, c.yc - c.h / 2);
-      y1 = Math.max(y1, c.yc + c.h / 2);
-    }
-    x1 = Math.max(x1, outX + 650); // just enough room on the right for the output token labels
-    x0 = Math.min(x0, -260); // the "input" label + ghost token names sit left of the spine
-    // include the explainer plates' regions (a banner above the titles, a row of
-    // plates below the MLP bands) so the fit-to-view doesn't clip them
-    y0 = Math.min(y0, -OUT_H / 2, attnPanelTop - 130);
-    y1 = Math.max(y1, OUT_H / 2, yMlp + MLP_H / 2 + 470);
-    const m = 80;
-    return {x0: x0 - m, y0: y0 - m, x1: x1 + m, y1: y1 + m};
-  })();
+  const worldBounds = {x0: -690, x1: slotX(8 * L) + 1240, y0: -810, y1: 1620};
 
   // ---- precompute one matrix's bucketed Path2D geometry ----
   function makeMatrix(src, dst, W, din, dout, block, name) {
@@ -468,32 +483,18 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   }
 
   // ------------------------------------------------------ camera & stages ----
-  // The network is ~6500 world units wide but only ~1000 tall, so "fit it all"
-  // pins the scale at ~0.25 on any 16:9 screen: the overview is a thin unreadable
-  // band with dead space above and below it, and no amount of vertical tuning
-  // changes that — the width is what binds. So fit-everything is the ESTABLISHING
-  // shot only. `stages` are named world rects the camera frames one at a time,
-  // each chosen to fill the screen at a readable scale.
-  const TOP_INSET = 132; // fallback; the real value is measured from #io below
-  const BOTTOM_INSET = 96; // the stage rail + the legend overlay the bottom
-  const RIGHT_INSET = 228; // the logit-lens rail sits down the right edge
-  const RAIL_MIN_W = 760; // below this the rail is hidden (CSS), so claim no space
-
-  // Target view that frames `rect` inside the usable (un-overlaid) viewport.
+  const footer = document.querySelector('#journey footer');
   function fitRect(rect, pad = 1.04) {
-    // Measured, not hardcoded: #io grows and shrinks (the prompt row, and the
-    // strip rewrapping), and a stale constant would frame content under it.
-    const top = ioEl ? ioEl.getBoundingClientRect().bottom + 14 : TOP_INSET;
-    const vw = Math.max(cssW - (cssW >= RAIL_MIN_W ? RIGHT_INSET : 0), 1);
-    // narrow screens: the lens rail docks above the stage rail instead
-    const bottom =
-      cssW < RAIL_MIN_W && railEl && railEl.offsetHeight
-        ? cssH - railEl.getBoundingClientRect().top + 8
-        : BOTTOM_INSET;
-    const vh = Math.max(cssH - top - bottom, 1);
+    const top = ioEl.getBoundingClientRect().bottom + 8;
+    const vw = cssW;
+    const vh = Math.max(1, footer.getBoundingClientRect().top - top - 10);
     const w = (rect.x1 - rect.x0) * pad,
       h = (rect.y1 - rect.y0) * pad;
-    const scale = clamp(Math.min(vw / w, vh / h), 0.05, 8);
+    const scale = clamp(
+      Math.min(vw / w, vh / h),
+      rect === worldBounds ? 0.04 : 0.05,
+      8,
+    );
     const cx = (rect.x0 + rect.x1) / 2,
       cy = (rect.y0 + rect.y1) / 2;
     return {
@@ -514,10 +515,10 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     stages.push({
       name: `block ${b} · attention`,
       rect: {
-        x0: slotX(s0 - 0.2),
-        x1: slotX(s0 + 4.2),
-        y0: attnPanelTop - 70,
-        y1: yAttn + ATTN_H / 2 + 90,
+        x0: slotX(s0 + 2) - 550,
+        x1: slotX(s0 + 2) + 550,
+        y0: -800,
+        y1: -280,
       },
     });
     stages.push({
@@ -525,8 +526,8 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       rect: {
         x0: slotX(s0 + 3.8),
         x1: slotX(s0 + 8.2),
-        y0: -SPINE_H / 2 - 60,
-        y1: yMlp + MLP_H / 2 + 470,
+        y0: 115,
+        y1: yMlp + MLP_H / 2 + 332,
       },
     });
   }
@@ -552,7 +553,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   }
 
   function flyTo(target, animate = true) {
-    if (!animate) {
+    if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
       camAnim = null;
       applyView(target);
       return;
@@ -566,16 +567,20 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   }
 
   function gotoStage(i, animate = true) {
+    landscape.track({x: -1});
     if (!stages.length) return;
+    framedBlock = null;
     stageIndex = ((i % stages.length) + stages.length) % stages.length;
-    flyTo(fitRect(stages[stageIndex].rect), animate);
     if (onStageChange) onStageChange(stageIndex, stages[stageIndex].name);
+    flyTo(stageView(), animate);
   }
   const nextStage = () => gotoStage(stageIndex < 0 ? 0 : stageIndex + 1);
   const prevStage = () => gotoStage(stageIndex < 0 ? 0 : stageIndex - 1);
 
   // Any manual pan/zoom drops out of stage mode (and kills the fly-to).
   function freeLook() {
+    landscape.track({x: -1});
+    framedBlock = null;
     camAnim = null;
     if (stageIndex !== -1) {
       stageIndex = -1;
@@ -588,11 +593,16 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     const t = clamp((now - camAnim.t0) / camAnim.dur, 0, 1);
     const e = t * t * (3 - 2 * t); // smoothstep: no overshoot, settles cleanly
     const {from, to} = camAnim;
-    // interpolate scale geometrically so the zoom feels linear, not rushed-then-slow
+    // Interpolate translation with the same fraction as scale to keep the focus anchored.
+    const scale = from.scale * Math.pow(to.scale / from.scale, e);
+    const k =
+      Math.abs(to.scale - from.scale) < 1e-6
+        ? e
+        : (scale - from.scale) / (to.scale - from.scale);
     applyView({
-      scale: from.scale * Math.pow(to.scale / from.scale, e),
-      tx: lerp(from.tx, to.tx, e),
-      ty: lerp(from.ty, to.ty, e),
+      scale,
+      tx: lerp(from.tx, to.tx, k),
+      ty: lerp(from.ty, to.ty, k),
     });
     if (t >= 1) camAnim = null;
   }
@@ -625,7 +635,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   };
   function zoomAt(mx, my, f) {
     const before = toWorld(mx, my);
-    view.scale = clamp(view.scale * f, 0.05, 8);
+    view.scale = clamp(view.scale * f, fitRect(worldBounds).scale, 8);
     view.tx = mx - before.x * view.scale;
     view.ty = my - before.y * view.scale;
   }
@@ -637,15 +647,21 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       cy: (a.y + b.y) / 2,
     };
   }
-  canvas.addEventListener(
+  canvas.parentElement.addEventListener(
     'wheel',
     (e) => {
+      if (e.target !== canvas && !e.target.closest('#blockFlow,#headTrace'))
+        return;
+      const rows = e.target.closest('.htRows');
+      if (rows && rows.scrollHeight > rows.clientHeight && !e.ctrlKey) return;
       e.preventDefault();
       const r = canvas.getBoundingClientRect();
       const mx = e.clientX - r.left,
         my = e.clientY - r.top;
       freeLook();
       zoomAt(mx, my, Math.exp(-e.deltaY * 0.0015));
+      if (e.deltaY > 0 && view.scale <= fitRect(worldBounds).scale + 1e-6)
+        gotoStage(0);
     },
     {passive: false},
   );
@@ -687,8 +703,27 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   function endPointer(e, isClick) {
     if (!pointers.has(e.pointerId)) return;
     if (isClick && press && !press.moved && pointers.size === 1) {
-      const hit = hitTarget(toWorld(press.x, press.y));
-      if (hit && onToggle) onToggle(hit.key);
+      const w = toWorld(press.x, press.y);
+      const hit = hitTarget(w);
+      if (landscape.riverAt(w)) onSeek?.(landscape.nearest(w));
+      else if (view.scale < 0.665 && Math.abs(w.y) < 810) {
+        if (w.x < 0) {
+          gotoStage(1);
+          onSeek?.(0);
+        } else if (w.x >= slotX(L * 8)) {
+          gotoStage(stages.length - 1);
+          onSeek?.(L * 2);
+        } else {
+          const b = Math.floor(w.x / (8 * CX));
+          const op = b * 2 + (w.x >= slotX(8 * b + 4) ? 2 : 1);
+          if (view.scale < 0.41) {
+            freeLook();
+            framedBlock = b;
+            flyTo(blockView(b));
+          } else gotoStage(op + 1);
+          onSeek?.(op);
+        }
+      } else if (hit && onToggle) onToggle(hit.key);
       if (e.pointerType === 'mouse')
         updateHover(press.x, press.y, e.clientX, e.clientY);
     }
@@ -700,13 +735,15 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   }
   canvas.addEventListener('dblclick', (e) => {
     // a double-click on a knockout target is two toggles, not a refit
-    if (!hitTarget(toWorld(localXY(e).x, localXY(e).y))) resetView(true);
+    const w = toWorld(localXY(e).x, localXY(e).y);
+    if (!landscape.riverAt(w) && !hitTarget(w)) resetView(true);
   });
   canvas.addEventListener('pointerup', (e) => endPointer(e, true));
   canvas.addEventListener('pointercancel', (e) => endPointer(e, false));
   canvas.addEventListener('pointerleave', () => {
     hoverNeuron = null;
     hoverTarget = null;
+    landscape.track({x: -1});
     hideNeuronTip();
   });
 
@@ -772,6 +809,17 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   }
   function updateHover(mx, my, clientX, clientY) {
     const wpt = toWorld(mx, my);
+    landscape.track(wpt);
+    if (view.scale < 0.665 || landscape.riverAt(wpt)) {
+      hoverNeuron = hoverTarget = null;
+      canvas.style.cursor = landscape.riverAt(wpt)
+        ? 'crosshair'
+        : Math.abs(wpt.y) < 810
+          ? 'zoom-in'
+          : 'grab';
+      hideNeuronTip();
+      return;
+    }
     const tgt = hitTarget(wpt);
     hoverTarget = tgt ? tgt.key : null;
     canvas.style.cursor = tgt ? 'pointer' : '';
@@ -832,18 +880,20 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     s.replace(/[&<>]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c]);
 
   // --------------------------------------------------------------- waves -----
-  // Each generated token starts a wave that sweeps wavePos across the world.
-  let waveActive = false,
-    waveStart = 0,
-    waveDuration = 700;
-  let waveX0 = worldBounds.x0,
-    waveX1 = worldBounds.x1;
-
-  function setSpeed(ms) {
-    waveDuration = clamp(ms + 280, 280, 1600);
+  // Host time is measured in operations. The detailed view and river
+  // share this clock so rewinding does not depend on animation frame history.
+  let progress = 1;
+  function seek(t, end) {
+    progress = t / (end + 1);
+    waveFront =
+      t > end ? lerp(slotX(end * 4), outX + CX, t - end) : slotX(t * 4);
+    if (progress >= 1) waveFront = Infinity;
   }
 
   function pushStep(snap) {
+    landscape.load(snap);
+    flow.load(snap, offSet);
+    trace.load(snap, offSet);
     // capture previous displayed values, set new targets
     for (const c of columns) {
       c.prev.set(c.display);
@@ -886,8 +936,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     updateAttnDom();
     updateOutputDom();
 
-    waveActive = true;
-    waveStart = performance.now();
+    waveFront = Infinity;
   }
 
   function reset() {
@@ -914,7 +963,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     if (railEl) railEl.classList.remove('on');
     ghostList = [];
     ghostBlockW = [];
-    waveActive = false;
+    waveFront = Infinity;
     updateAttnDom();
     updateOutputDom();
   }
@@ -973,26 +1022,12 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   }
 
   // -------------------------------------------------------------- drawing ----
-  let wavePos = Infinity,
-    waveFront = Infinity,
+  let waveFront = Infinity,
     nowT = 0;
 
   function advance(now) {
-    nowT = now;
+    nowT = progress * 9000;
     advanceCamera(now);
-    if (waveActive) {
-      // Deliberately NOT clamped at t=1: the front keeps travelling past the
-      // right edge for WAVE_TAIL longer so the trailing glow decays off-screen
-      // instead of the whole network snapping dark at the end of a step.
-      const t = (now - waveStart) / waveDuration;
-      wavePos = lerp(waveX0 - CX, waveX1 + CX, t);
-      waveFront = wavePos;
-      if (t >= 1 + WAVE_TAIL) {
-        waveActive = false;
-      }
-    } else {
-      waveFront = Infinity;
-    }
     // ease node display toward target based on whether the wave passed the column
     for (const c of columns) {
       const passed =
@@ -1008,7 +1043,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   // as much as behind it, which reads as a blob sliding across the network. An
   // asymmetric kernel — tight leading edge, long exponential tail — reads as
   // energy FLOWING left to right, which is what is actually happening.
-  const WAVE_TAIL = 0.45; // extra sweep past the right edge, in wave durations
+
   const waveGlow = (x) => {
     if (waveFront === Infinity) return 0;
     const d = (waveFront - x) / CX; // >0 once the front has passed x
@@ -1018,8 +1053,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   function frame() {
     advance(performance.now());
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0a0806';
-    ctx.fillRect(0, 0, cssW, cssH);
+    ctx.clearRect(0, 0, cssW, cssH);
 
     ctx.setTransform(
       view.scale * dpr,
@@ -1032,31 +1066,73 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     const vr = viewRect();
     const sc = view.scale;
 
-    // Nothing disappears with zoom. Edges only fade DOWN (never out) when zoomed
-    // out so the haze doesn't drown the nodes; faint structure boxes stay.
+    // Reveal the individual connections only as the block diagram fades.
     const edgeF = lerp(0.5, 0.85, smoothstep(0.2, 1.0, sc));
 
+    const mix = flowAmount(sc);
+    ctx.save();
+    ctx.globalAlpha = 1 - mix * 0.97;
     drawSpine();
-    drawBoxes();
-    for (const m of matrices) {
-      if (overlaps(m.bbox, vr)) drawMatrixEdges(m, edgeF, sc);
+    const detail = smoothstep(0.62, 0.705, sc);
+    if (detail > 0) {
+      ctx.save();
+      ctx.globalAlpha *= detail;
+      drawBoxes();
+      for (const m of matrices) {
+        if (overlaps(m.bbox, vr)) drawMatrixEdges(m, edgeF, sc);
+      }
+      for (const m of matrices) {
+        if (overlaps(m.bbox, vr)) drawLiveEdges(m, sc);
+      }
+      drawConnectors(vr, sc);
+      drawGhosts(sc);
+      drawNodes(vr, sc);
+      ctx.restore();
     }
-    for (const m of matrices) {
-      if (overlaps(m.bbox, vr)) drawLiveEdges(m, sc);
+    if (waveFront !== Infinity && sc < 0.58) {
+      ctx.save();
+      const x = waveFront,
+        r = 5 / sc;
+      const grad = ctx.createLinearGradient(x - 460, 0, x, 0);
+      grad.addColorStop(0, '#ffce7700');
+      grad.addColorStop(1, '#ffda94');
+      ctx.fillStyle = grad;
+      ctx.fillRect(Math.max(x - 460, 0), -1.3 / sc, Math.min(x, 460), 2.6 / sc);
+      ctx.fillStyle = '#ffe7af';
+      ctx.shadowColor = '#ffb454';
+      ctx.shadowBlur = 13;
+      ctx.beginPath();
+      ctx.arc(x, 0, r, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.restore();
     }
-    drawConnectors(vr, sc);
-    drawGhosts(sc);
-    drawNodes(vr, sc);
     drawHoverRing(sc);
-    drawAttention(sc);
+    if (detail > 0) drawAttention(sc);
     drawKnockouts(sc);
+    ctx.restore();
     drawOutputBloom();
     drawOutput(sc);
 
-    // screen-space overlays
+    landscape.draw(sc, progress * (2 * L + 1), Math.max(detail, mix), offSet);
+    flow.sync(view, mix, progress * (2 * L + 1), cssW);
+    const center = toWorld(cssW / 2, cssH / 2);
+    const b = Math.round((center.x - 300) / 1200);
+    const focus =
+      b >= 0 &&
+      b < L &&
+      Math.abs(center.x - 1200 * b - 300) < 560 &&
+      center.y < -130 &&
+      center.y > -960;
+    trace.sync(
+      view,
+      b,
+      progress * (2 * L + 1),
+      focus ? detail * (1 - smoothstep(1.4, 1.65, sc)) : 0,
+    );
+    worldInner.style.opacity = detail;
+    if (worldInner.ariaHidden !== String(!detail))
+      worldInner.ariaHidden = String(!detail);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawLegend();
-    drawTopArcs(); // attention arcs on the DOM text strip (its own overlay canvas)
     syncWorld(); // keep the world DOM layer (labels, lens chips, attn/output text) in lockstep
 
     raf = requestAnimationFrame(frame);
@@ -1087,9 +1163,9 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     for (const bx of blockBoxes) {
       const act = blockActivity(bx);
       roundRect(
-        bx.x0,
+        bx.x0 + 66,
         yAttn - ATTN_H / 2 - 30,
-        bx.x1 - bx.x0,
+        bx.x1 - bx.x0 - 132,
         yMlp + MLP_H / 2 + 30 - (yAttn - ATTN_H / 2 - 30),
         18,
       );
@@ -1552,7 +1628,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   // output, and the residual-stream caption. CSS lays each out; --col / --sub
   // (set per frame in syncWorld) fade column detail in as you zoom. World font
   // sizes mean they scale with the network exactly like the canvas did.
-  const F_TITLE = 46,
+  const F_TITLE = 40,
     F_BRANCH = 40,
     F_COL = 27,
     F_SUB = 18,
@@ -1654,9 +1730,8 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
 
   // Zoom-in explainer plates: a short paragraph describing each kind of op, so a
   // curious viewer can zoom into a part and read what it does + why it matters.
-  // To stay uncluttered we annotate ONLY block 0 (all blocks are structurally
-  // identical) plus the shared input / residual / final-norm, and call that out.
-  const F_DESC = 13,
+
+  const F_DESC = 16,
     DESC_W = 150;
   function mkDesc(html, wx, wy, anchor, width = DESC_W) {
     const el = mkWL('wl-desc', '', wx, wy, F_DESC, anchor);
@@ -1666,50 +1741,54 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   }
   function buildDescriptions() {
     if (!worldInner || !blockBoxes.length) return;
-    // --- attention branch (block 0): plates hang directly under the attention
-    // panel, filling the lane between it and the column labels ---
-    const aBot = attnPanelBottom + 30; // TOP of the plate now (it grows downward)
-    const up = 'translate(-50%,0)';
-    mkDesc(
-      `<b>LayerNorm.</b> Rescales the token's ${D} numbers to mean 0, spread 1, then ×/＋ learned weights — a stable range before the branch reads it.`,
-      slotX(1),
-      aBot,
-      up,
-    );
-    mkDesc(
-      `<b>Q · K · V.</b> Three learned views of the token. <b>Query</b> = what I'm looking for, <b>Key</b> = what I advertise, <b>Value</b> = what I'll hand over. Query·Key scores the match.`,
-      slotX(2),
-      aBot,
-      up,
-    );
-    mkDesc(
-      `<b>Weighted values.</b> Each token's Value, blended by how well the query matched its Key. The one place other tokens' information enters this one.`,
-      slotX(3),
-      aBot,
-      up,
-    );
-    // --- MLP branch (block 0): plates sit below the band AND below the ↓proj
-    // label row, so they never collide with it ---
-    const mTop = yMlp + MLP_H / 2 + 122;
     const dn = 'translate(-50%,0)';
-    mkDesc(
-      `<b>LayerNorm.</b> Same operation as before — restandardizes the token before the MLP reads it.`,
-      slotX(5),
-      mTop,
-      dn,
-    );
-    mkDesc(
-      `<b>↑ proj.</b> Expands ${D}→${FF}, giving the nonlinearity room to detect many features at once.`,
-      slotX(6),
-      mTop,
-      dn,
-    );
-    mkDesc(
-      `<b>GELU.</b> The nonlinearity: each of the ${FF} units acts as a soft on/off gate. Without it the two projections collapse into one linear step. The result is squeezed ${FF}→${D} and added back to the stream. <b>Hover any ${FF}-wide node to see what it fires on.</b>`,
-      slotX(7),
-      mTop,
-      dn,
-    );
+    for (const {b} of blockBoxes) {
+      const x = (slot) => slotX(8 * b + slot);
+      const ay = attnPanelBottom + 25,
+        my = yMlp + MLP_H / 2 + 119;
+      mkDesc(
+        '<b>Normalize.</b> Rescale 96 numbers to a common scale.',
+        x(1),
+        ay,
+        dn,
+        144,
+      );
+      mkDesc(
+        '<b>Match.</b> Compare query and keys. Softmax turns scores into weights.',
+        x(2),
+        ay,
+        dn,
+        144,
+      );
+      mkDesc(
+        '<b>Mix.</b> Sum weighted values. Mix all four heads and add to the stream.',
+        x(3),
+        ay,
+        dn,
+        144,
+      );
+      mkDesc(
+        '<b>Normalize.</b> Rescale this vector before it enters the neurons.',
+        x(5),
+        my,
+        dn,
+        144,
+      );
+      mkDesc(
+        '<b>Expand.</b> 384 neurons each take a weighted sum of 96 inputs plus a bias.',
+        x(6),
+        my,
+        dn,
+        144,
+      );
+      mkDesc(
+        '<b>GELU.</b> Dampen negatives. Mix 384 outputs into 96 and add to the stream.',
+        x(7),
+        my,
+        dn,
+        144,
+      );
+    }
     // --- shared: input, residual, "other tokens" in the wide far-left open space;
     // wider plates (fewer lines) stacked with generous gaps so they never touch ---
     const ix = slotX(0),
@@ -1747,7 +1826,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     // --- "why 4 blocks": a banner in the open band above the titles ---
     const cx = (blockBoxes[0].x0 + blockBoxes[blockBoxes.length - 1].x1) / 2;
     mkDesc(
-      `<b>Why ${L} blocks?</b> All ${L} are identical in structure (each with its own learned weights). Depth = repeated refinement — watch the logit-lens guess above the spine sharpen from block to block.`,
+      `<b>Why ${L} blocks?</b> All ${L} are identical in structure (each with its own learned weights). Depth = repeated refinement — follow the changing prediction in the river below.`,
       cx,
       attnPanelTop - 30,
       'translate(-50%,-100%)',
@@ -2120,8 +2199,8 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   // every frame (one transform + a few class/opacity sets).
   function syncWorld() {
     if (!worldInner) return;
-    // the world DOM layer rides the exact same transform as the canvas. Nothing
-    // is hidden by zoom — everything just scales.
+    // Keep detailed labels on the same camera as the canvas.
+    worldInner.classList.toggle('compact', view.scale < 0.55);
     worldInner.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})`;
     // the rail is screen-space, but it still reads the same wave: each depth's
     // cell lights as the sweep reaches that point in the network
@@ -2141,161 +2220,6 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     }
   }
 
-  // Re-measure the screen positions of the text-strip tokens (called after the
-  // strip's content/size changes). Centers are stored relative to #io so the arc
-  // overlay canvas, which covers #io, can draw straight to them.
-  function updateArcs() {
-    if (!arcsCanvas || !stripEl || !ioEl) return;
-    const base = ioEl.getBoundingClientRect();
-    arcsCanvas.width = Math.round(base.width * dpr);
-    arcsCanvas.height = Math.round(base.height * dpr);
-    arcsCanvas.style.width = `${base.width}px`;
-    arcsCanvas.style.height = `${base.height}px`;
-    arcCenters = [];
-    arcOrigin = null;
-    arcBaseY = 0;
-    for (const sp of stripEl.querySelectorAll('span')) {
-      const b = sp.getBoundingClientRect();
-      const c = {x: b.left + b.width / 2 - base.left, y: b.bottom - base.top};
-      if (c.y > arcBaseY) arcBaseY = c.y;
-      if (sp.hasAttribute('data-origin')) arcOrigin = c;
-      const w = sp.getAttribute('data-w');
-      if (w !== null) arcCenters[+w] = c;
-    }
-    arcBaseY += 3;
-  }
-
-  // Attention arcs on the real words: from the last INPUT token back to the
-  // window tokens its query attended to (final layer, one arc per head·target;
-  // color = head, thickness/opacity ∝ weight). Drawn in the padding lane below
-  // the text. The per-block heat strips still cover the other layers.
-  function drawTopArcs() {
-    if (!arcsCtx) return;
-    arcsCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    arcsCtx.clearRect(0, 0, arcsCanvas.width / dpr, arcsCanvas.height / dpr);
-    if (!attnData || !arcOrigin || !arcCenters.length) return;
-    const layer = attnData[ARC_LAYER];
-    if (!layer) return;
-    // ramp arcs in as the step computes, with a floor so they never fully blink out
-    const reveal =
-      0.45 +
-      0.55 * (waveActive ? clamp((nowT - waveStart) / waveDuration, 0, 1) : 1);
-    const ox = arcOrigin.x,
-      oy = arcOrigin.y + 3;
-    for (let h = 0; h < H; h++) {
-      const arow = layer[h] && layer[h][attnLastPos];
-      if (!arow) continue;
-      // Normalize against the strongest *drawn* target, not the whole row: the
-      // self-link is excluded from the arcs, and in the final layer it is often
-      // most of the mass, so including it scaled every real target under the
-      // 0.12 threshold and the head's arcs vanished entirely.
-      let rmax = 1e-6,
-        offSelf = 0;
-      for (let k = 0; k < arcCenters.length; k++) {
-        if (!arcCenters[k] || k === attnLastPos) continue;
-        offSelf += arow[k] || 0;
-        if (arow[k] > rmax) rmax = arow[k];
-      }
-      // ...but a head that really does just look at itself shouldn't now shout
-      // about its 0.3% runner-up, so the whole head fades by its off-self mass.
-      const headAlpha = 0.3 + 0.7 * clamp(offSelf, 0, 1);
-      const cand = [];
-      for (let k = 0; k < arcCenters.length; k++) {
-        if (!arcCenters[k] || k === attnLastPos) continue;
-        const wgt = (arow[k] || 0) / rmax;
-        if (wgt >= 0.12) cand.push({k, wgt});
-      }
-      cand.sort((p, q) => q.wgt - p.wgt);
-      for (let c = 0; c < cand.length && c < 6; c++) {
-        const t = arcCenters[cand[c].k],
-          wgt = cand[c].wgt;
-        const dip = arcBaseY + 8 + Math.min(26, Math.abs(ox - t.x) * 0.14);
-        const alpha = (0.12 + 0.6 * wgt) * reveal * headAlpha;
-        arcsCtx.beginPath();
-        arcsCtx.moveTo(ox, oy);
-        arcsCtx.quadraticCurveTo((ox + t.x) / 2, dip, t.x, t.y + 3);
-        arcsCtx.lineWidth = 0.6 + 2.4 * wgt;
-        arcsCtx.strokeStyle = rgba(headColors[h], alpha);
-        arcsCtx.stroke();
-        // A dot on the target. Once the strip wraps, an arc reaches its token
-        // from below and passes under the line beneath it; without the dot the
-        // end of the curve reads as floating in the gap rather than pointing
-        // at a word.
-        arcsCtx.beginPath();
-        arcsCtx.arc(t.x, t.y + 3, 1 + 1.6 * wgt, 0, Math.PI * 2);
-        arcsCtx.fillStyle = rgba(headColors[h], Math.min(1, alpha * 1.6));
-        arcsCtx.fill();
-      }
-    }
-  }
-
-  // Small, unintrusive key (bottom-left, screen space): node activation colormap,
-  // edge sign colors, and the per-head attention swatches.
-  function drawLegend() {
-    if (cssW < RAIL_MIN_W) return; // no room on a phone; the docked rail sits there
-    const w = 152,
-      h = 94,
-      x = 16,
-      y = cssH - h - 52; // clear of the stage rail
-    ctx.fillStyle = 'rgba(12,10,8,0.6)';
-    roundRectScreen(x, y, w, h, 7);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(150,135,105,0.26)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.font = '10px ui-monospace, monospace';
-
-    // node activation gradient (− blue · 0 dark · + orange)
-    ctx.fillStyle = 'rgba(210,198,176,0.92)';
-    ctx.fillText('node activation', x + 10, y + 13);
-    const bx = x + 10,
-      by = y + 22,
-      bw = w - 38,
-      bh = 8,
-      steps = 36;
-    for (let i = 0; i < steps; i++) {
-      ctx.fillStyle = rgba(divColor((i / (steps - 1)) * 2 - 1, 1), 1);
-      ctx.fillRect(bx + i * (bw / steps), by, bw / steps + 1, bh);
-    }
-    ctx.fillStyle = 'rgba(180,170,150,0.85)';
-    ctx.fillText('−', bx + bw + 4, by + bh / 2 - 4);
-    ctx.fillText('+', bx + bw + 4, by + bh / 2 + 4);
-
-    // edge sign swatches
-    const ey = y + 44;
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = rgba(C_EPOS, 0.95);
-    ctx.beginPath();
-    ctx.moveTo(x + 10, ey);
-    ctx.lineTo(x + 26, ey);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(200,190,170,0.88)';
-    ctx.fillText('+weight', x + 30, ey);
-    const ey2 = y + 60;
-    ctx.strokeStyle = rgba(C_ENEG, 0.95);
-    ctx.beginPath();
-    ctx.moveTo(x + 10, ey2);
-    ctx.lineTo(x + 26, ey2);
-    ctx.stroke();
-    ctx.fillText('−weight', x + 30, ey2);
-
-    // attention head swatches
-    ctx.fillText('heads', x + 92, ey);
-    let hx = x + 92;
-    for (let hh = 0; hh < H; hh++) {
-      ctx.fillStyle = rgba(headColors[hh], 0.95);
-      ctx.fillRect(hx, ey2 - 4, 9, 9);
-      hx += 12;
-    }
-    // the edge layers: dim = the whole matrix, bright = what is carrying signal
-    ctx.fillStyle = 'rgba(175,165,146,0.8)';
-    ctx.fillText('dim edges = structure', x + 10, y + 76);
-    ctx.fillStyle = 'rgba(205,195,175,0.9)';
-    ctx.fillText('bright = act \u00d7 weight', x + 10, y + 87);
-  }
-
   // canvas path helpers (current transform)
   function roundRect(x, y, w, h, r) {
     r = Math.min(r, w / 2, h / 2);
@@ -2307,19 +2231,43 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
   }
-  function roundRectScreen(x, y, w, h, r) {
-    roundRect(x, y, w, h, r);
-  }
-
   // ----------------------------------------------------------------- API -----
   let raf = 0;
   // keep whatever stage is framed filling the new viewport (free-look is left alone)
+  function stageView() {
+    const rect = stages[stageIndex].rect;
+    const target = fitRect(rect);
+    if (
+      stageIndex >= 2 &&
+      stageIndex <= 2 * L &&
+      stageIndex % 2 === 0 &&
+      target.scale > 1.35
+    ) {
+      target.tx += ((rect.x0 + rect.x1) / 2) * (target.scale - 1.35);
+      target.ty += ((rect.y0 + rect.y1) / 2) * (target.scale - 1.35);
+      target.scale = 1.35;
+    }
+    if (stageIndex > 0 && target.scale < 0.71) {
+      const x = (rect.x0 + rect.x1) / 2,
+        y = (rect.y0 + rect.y1) / 2;
+      target.tx -= x * (0.71 - target.scale);
+      target.ty -= y * (0.71 - target.scale);
+      target.scale = 0.71;
+    }
+    return target;
+  }
   function refit() {
-    if (stageIndex >= 0) flyTo(fitRect(stages[stageIndex].rect), false);
+    const top = ioEl.getBoundingClientRect().bottom;
+    const bottom = cssH - footer.getBoundingClientRect().top;
+    const clip = 'inset(' + top + 'px 0 ' + bottom + 'px 0)';
+    canvas.style.clipPath = clip;
+    document.getElementById('world').style.clipPath = clip;
+    if (framedBlock != null) flyTo(blockView(framedBlock), false);
+    else if (stageIndex >= 0) flyTo(stageView(), false);
   }
   function start() {
     resize();
-    resetView();
+    refit();
     buildLensRail();
     buildWorldLabels();
     buildDescriptions();
@@ -2327,15 +2275,17 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     buildOutputDom();
     if (!raf) raf = requestAnimationFrame(frame);
     if (window.ResizeObserver) {
+      new ResizeObserver(refit).observe(ioEl);
+      new ResizeObserver(refit).observe(footer);
       new ResizeObserver(() => {
         resize();
-        updateArcs();
+
         refit();
       }).observe(canvas);
     } else {
       window.addEventListener('resize', () => {
         resize();
-        updateArcs();
+
         refit();
       });
     }
@@ -2346,9 +2296,26 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     pushStep,
     reset,
     resetView,
-    setSpeed,
+    seek,
     resize,
-    updateArcs,
+    refit,
+    heads,
+    refreshHeads: flow.invalidate,
+    get inspectingRiver() {
+      return landscape.inspecting;
+    },
+    set onPlayHead(fn) {
+      onPlayHead = fn;
+    },
+    set onSeek(fn) {
+      onSeek = fn;
+    },
+    zoom(factor) {
+      freeLook();
+      zoomAt(cssW / 2, cssH / 2, factor);
+      if (view.scale <= fitRect(worldBounds).scale) resetView(true);
+    },
+
     view,
     worldBounds,
     // stage navigation (the app is explorable, not just ambient)

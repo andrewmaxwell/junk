@@ -149,3 +149,20 @@ test('the frequency penalty exempts character-fallback pieces', () => {
     Math.random = oldRandom;
   }
 });
+
+test('the recorded draw selects the produced token after min-p filtering', () => {
+  const {gen} = setup(Float32Array.from({length: 40}, (_, i) => -i));
+  gen.reset('1 2 3');
+  const opts = {temperature: 1, minp: 0.08};
+  const step = gen.step(opts);
+  assert.deepEqual(step.windowIds, [1, 2, 3]);
+  const {draw, entries} = step.lottery;
+  assert.deepEqual(
+    entries.map((x) => x.id),
+    [0, 1, 2],
+  );
+  assert.ok(Math.abs(entries.reduce((a, b) => a + b.prob, 0) - 1) < 1e-7);
+  let total = 0;
+  assert.equal(entries.find((x) => (total += x.prob) >= draw).id, step.tokenId);
+  assert.equal(gen.step({...opts, force: 4}).lottery, null);
+});

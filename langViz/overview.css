@@ -1,0 +1,613 @@
+#worldInner.compact :is(.wl-desc, .wl-gloss, .wl-mark-a-sub, .wl-mark-m-sub) {
+  display: none;
+}
+.pending #strip .n {
+  display: none;
+}
+.pending #strip::after {
+  content: '▏';
+  color: #ffce79;
+  animation: blink 1.2s alternate infinite;
+}
+@keyframes blink {
+  to {
+    opacity: 0.25;
+  }
+}
+#journey {
+  --muted: #9fa9be;
+  --edge: #ffffff20;
+  --gold: #ffd589;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  font:
+    15px/1.4 system-ui,
+    sans-serif;
+  color: #f5f3ef;
+  padding: 12px 3vw;
+}
+#viz {
+  background: radial-gradient(ellipse at center, #182231, #0a101b 80%);
+}
+#journey :is(button, input, label, select, #guide) {
+  pointer-events: auto;
+}
+#hint,
+#stages,
+#arcs,
+#samplingNote,
+#io .tag,
+#btnStep,
+#btnPlay,
+body:not(.analysis) #lensRail {
+  display: none;
+}
+#journey > * {
+  width: min(100%, 1120px);
+  box-sizing: border-box;
+  flex: none;
+}
+#journey
+  :is(header, .line, #controls, #blocks, #readout, #leaders, #inside > div) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#journey header strong {
+  font:
+    600 23px Georgia,
+    serif;
+  letter-spacing: -1px;
+}
+#journey header strong span {
+  color: var(--gold);
+  font-style: italic;
+}
+#journey small,
+#depth {
+  font:
+    11px/1.5 ui-monospace,
+    Menlo,
+    monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#journey :is(button, select) {
+  color: #dce1eb;
+  background: #ffffff05;
+  border: 1px solid var(--edge);
+  font: 500 14px system-ui;
+  cursor: pointer;
+  padding: 9px 14px;
+  border-radius: 8px;
+  transition:
+    background 0.2s,
+    color 0.2s;
+}
+#journey button:hover,
+#journey button.active {
+  background: #ffffff0f;
+  color: white;
+  border-color: #ffffff45;
+}
+#journey :focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+#detail,
+#depth,
+#rate {
+  margin-left: auto;
+}
+#journey #io {
+  position: static;
+  transform: none;
+  max-width: none;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+#journey #promptBar {
+  max-width: 520px;
+  margin: auto;
+  flex-wrap: nowrap;
+}
+#journey #prompt {
+  background: #080e1770;
+  border-color: var(--edge);
+  font: 14px system-ui;
+  padding: 7px 10px;
+  flex: 1;
+  min-width: 50px;
+  color: #e5e9ef;
+}
+#journey #prompt:focus {
+  border-color: var(--gold);
+}
+#journey #promptBar :is(label, span) {
+  color: var(--muted);
+}
+#journey #strip {
+  pointer-events: auto;
+  font:
+    clamp(20px, 3vw, 36px) / 1.35 Georgia,
+    serif;
+  margin-top: 0;
+  max-height: 3em;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+}
+#journey #strip:has([data-a]:nth-child(10)) {
+  font-size: clamp(19px, 2.3vw, 32px);
+}
+#journey #strip :is(.p, .g) {
+  background: none;
+  box-shadow: none;
+  color: #f6f3eb;
+}
+#journey #strip .query {
+  text-decoration-color: #ffce7966;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 7px;
+}
+#journey #strip .n {
+  background: none;
+  color: var(--gold);
+  text-shadow: 0 0 28px #ffc96e65;
+}
+#journey footer {
+  padding: 12px 0 env(safe-area-inset-bottom);
+  border-top: 1px solid var(--edge);
+}
+#journey input {
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+#scrub {
+  width: 100%;
+  margin: 0 0 12px;
+}
+#journey #play {
+  background: var(--gold);
+  color: #13151c;
+  min-width: 112px;
+  border-color: transparent;
+}
+#journey #rate {
+  background: #131a27;
+}
+#controls label {
+  font-size: 13px;
+  color: #c1cad9;
+  cursor: pointer;
+}
+#guide .choices,
+#lessonNav,
+.odds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+#guide .choices {
+  margin: 8px 0;
+  max-height: 94px;
+  overflow: auto;
+}
+#guide .choices button {
+  padding: 7px 13px;
+  font-size: 13px;
+}
+#chapters .choices button {
+  flex: 1;
+  white-space: nowrap;
+}
+#guide .choices [aria-pressed='true'] {
+  color: #82dedd;
+  border-color: #82dedd77;
+  background: #82dedd0d;
+}
+#guide h2 {
+  font:
+    normal clamp(23px, 3vw, 34px) Georgia,
+    serif;
+  margin: 18px 0 6px;
+}
+#guide p {
+  color: #cad2e1;
+  line-height: 1.55;
+  margin: 8px 0 14px;
+}
+#guide .calc {
+  border: 1px solid var(--edge);
+  padding: 15px 20px;
+  border-radius: 12px;
+  background: #05091166;
+  margin: 12px 0;
+}
+#lessonNav {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+}
+#lessonNav button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.numbers,
+.barRow {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  font:
+    14px/1.5 ui-monospace,
+    monospace;
+  grid-template-columns: 110px 1fr 75px;
+}
+.numbers span,
+.barRow strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.numbers b,
+.barRow b,
+.math {
+  color: var(--gold);
+}
+.heat,
+.lottery {
+  display: flex;
+  gap: 1px;
+  height: 24px;
+}
+.heat i {
+  flex: 1;
+}
+.calc label,
+.math span {
+  font: 13px system-ui;
+  color: var(--muted);
+}
+.calc input {
+  vertical-align: middle;
+  width: 45%;
+}
+.barRow {
+  grid-template-columns: 110px 64px 1fr 85px 80px;
+}
+.rows {
+  max-height: 145px;
+  overflow: auto;
+}
+.track {
+  background: #ffffff0c;
+  height: 12px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.track i {
+  display: block;
+  height: 100%;
+  background: #82dedd;
+}
+.math {
+  font:
+    16px/1.5 ui-monospace,
+    monospace;
+  margin: 8px 0;
+}
+.lottery {
+  position: relative;
+  height: 38px;
+  gap: 0;
+  margin: 18px 0;
+}
+.lottery b {
+  position: absolute;
+  top: -7px;
+  bottom: -7px;
+  width: 3px;
+  background: white;
+  box-shadow: 0 0 5px #000b;
+  transition: left 0.28s;
+}
+.odds {
+  margin: 10px 0;
+  gap: 12px;
+  font-size: 14px;
+}
+@media (max-width: 700px) {
+  #guide .choices button {
+    padding: 7px 6px;
+    font-size: 12px;
+  }
+  #chapters .choices {
+    flex-wrap: nowrap;
+  }
+  #guide .calc {
+    padding: 10px;
+  }
+  .barRow,
+  .numbers {
+    grid-template-columns: 72px 1fr 52px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .barRow {
+    grid-template-columns: 56px 41px 1fr 55px 45px;
+  }
+  .math {
+    font-size: 13px;
+  }
+  #guide p {
+    font-size: 14px;
+  }
+  #journey header {
+    gap: 5px;
+  }
+}
+.heat .selectedDim {
+  outline: 1px solid white;
+  opacity: 1 !important;
+  z-index: 1;
+}
+.sum,
+.headings {
+  font: 13px system-ui;
+  color: #b4c1d4;
+}
+@media (max-height: 780px) and (min-width: 800px) {
+  #journey:has(#guide:not([hidden])) #strip {
+    font-size: 26px;
+  }
+  #guide h2 {
+    margin-top: 8px;
+    font-size: 26px;
+  }
+  #guide p {
+    font-size: 14px;
+    line-height: 1.42;
+    margin: 6px 0;
+  }
+  #guide .calc {
+    padding: 8px 14px;
+    margin: 8px 0;
+  }
+  #guide .choices {
+    margin: 4px 0;
+  }
+  .barRow {
+    margin: 4px 0;
+  }
+  #lessonNav {
+    padding-top: 8px;
+  }
+}
+#journey #context {
+  margin-top: -35px;
+  max-width: 45vw;
+}
+#journey #learn {
+  margin-left: auto;
+}
+#journey header {
+  position: relative;
+  z-index: 4;
+}
+#journey footer {
+  margin-top: auto;
+  background: #0b111df5;
+  box-shadow: 0 0 22px 15px #0b111d;
+  border: 0;
+  pointer-events: auto;
+}
+#caption {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  font-size: 14px;
+  color: #c4cede;
+  margin-bottom: 6px;
+}
+#journey #depth {
+  color: #ffda94;
+  margin-left: 0;
+  white-space: nowrap;
+}
+#journey #camera {
+  position: absolute;
+  right: 2vw;
+  top: 18%;
+  display: grid;
+  gap: 4px;
+  width: auto;
+}
+#journey #camera button {
+  background: #111925dc;
+  padding: 7px 10px;
+}
+#journey #guide {
+  position: absolute;
+  top: 64px;
+  bottom: 145px;
+  right: 2vw;
+  width: min(455px, 46vw);
+  overflow: auto;
+  background: #0e1624fa;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: 0 14px 55px #0007;
+  z-index: 5;
+}
+#journey #guide h2 {
+  font-size: 22px;
+  margin-top: 8px;
+}
+#journey #guide p {
+  font-size: 14px;
+  line-height: 1.45;
+}
+#journey #guide .calc {
+  padding: 9px;
+}
+#guide .barRow {
+  grid-template-columns: 65px 52px 1fr 60px 54px;
+  font-size: 12px;
+  gap: 4px;
+}
+#guide .choices button {
+  padding: 6px 9px;
+}
+#journey #strip {
+  white-space: nowrap;
+  overflow: auto;
+  scrollbar-width: none;
+  direction: ltr;
+}
+#journey #strip:has([data-a]:nth-child(10)) {
+  font-size: 22px;
+}
+#journey #context {
+  width: min(46vw, 520px);
+}
+#journey #io {
+  pointer-events: none;
+}
+#journey #promptBar {
+  position: relative;
+  z-index: 4;
+}
+#journey #promptBar #prompt {
+  cursor: text;
+}
+#journey #strip {
+  position: fixed;
+  top: 51px;
+  left: 5vw;
+  width: 90vw;
+  padding-bottom: 12px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 3%,
+    black 97%,
+    transparent
+  );
+}
+#journey #io {
+  height: 95px;
+}
+@media (max-width: 820px) {
+  #journey header small,
+  #journey #promptHint,
+  #journey #promptBar label {
+    display: none;
+  }
+  #journey :is(button, select) {
+    font-size: 12px;
+    padding: 7px;
+  }
+  #journey #context {
+    width: 40vw;
+    transform: translateX(-5vw);
+    margin-top: -31px;
+  }
+  #journey #strip {
+    position: static;
+    transform: translateX(calc(25vw * -1 + 5vw));
+    font-size: 24px;
+    margin-top: 8px;
+  }
+  #journey #guide {
+    width: min(450px, 90vw);
+  }
+  #journey #controls {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  #caption {
+    font-size: 12px;
+  }
+}
+@media (max-width: 540px) {
+  #journey #context {
+    transform: none;
+    margin-top: 4px;
+    width: 90vw;
+    max-width: 90vw;
+  }
+  #journey #strip {
+    transform: none;
+    font-size: 21px;
+  }
+  #journey #play {
+    min-width: 65px;
+  }
+  #journey #guide {
+    bottom: 180px;
+    top: 75px;
+    max-height: 48vh;
+  }
+  #journey #camera {
+    top: 24%;
+  }
+  #caption {
+    display: block;
+  }
+  #journey #depth {
+    display: block;
+  }
+  #journey #controls label {
+    font-size: 11px;
+  }
+}
+html,
+body {
+  background: #0b111d;
+}
+#journey footer {
+  box-shadow: none;
+}
+#journey #guide {
+  top: 100px;
+  bottom: 130px;
+}
+#worldInner .wl-desc {
+  background: #0d1626e8;
+  border-color: #ffffff25;
+  color: #c9d5e7;
+  font: 16px/1.27 system-ui;
+}
+#worldInner .wl-mark-a,
+#worldInner .wl-mark-m {
+  opacity: 0.4;
+}
+#worldInner .wl-mark-a-sub,
+#worldInner .wl-mark-m-sub {
+  display: none;
+}
+#journey #camera {
+  top: 16%;
+  right: 1vw;
+}
+#journey #camera button {
+  font-size: 12px;
+  padding: 6px 9px;
+}
+#journey #scrub {
+  margin-inline: 0;
+}
+@media (max-width: 540px) {
+  #journey #camera {
+    top: 26%;
+  }
+}

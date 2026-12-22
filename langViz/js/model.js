@@ -227,7 +227,7 @@ export function makeModel({config, tensors, means = null}) {
     // Cheap: a handful of extra V×D dot products per generated token.
     const lnfW = g('ln_f.w'),
       lnfB = g('ln_f.b');
-    function lensTopK(vecFull, lastPos, k) {
+    function readout(vecFull, lastPos, k) {
       const o = lastPos * D;
       let mean = 0;
       for (let i = 0; i < D; i++) mean += vecFull[o + i];
@@ -257,6 +257,7 @@ export function makeModel({config, tensors, means = null}) {
         lg[vi] = ex;
         sum += ex;
       }
+      const probs = lg.map((v) => v / sum);
       const top = [];
       for (let n = 0; n < k; n++) {
         let bi = -1,
@@ -270,13 +271,18 @@ export function makeModel({config, tensors, means = null}) {
         top.push({id: bi, prob: bv / sum});
         lg[bi] = -1; // exclude so the next pass finds the runner-up
       }
-      return top;
+      return {top, probs};
     }
-    const LENS_K = 3;
-    const lens = [lensTopK(activations.embeddings, last, LENS_K)];
-    for (let l = 0; l < L; l++)
-      lens.push(lensTopK(activations.layers[l].residual, last, LENS_K));
-    activations.lens = lens;
+    // Keep every probability so a ribbon is accurate even outside the top 3.
+    const checkpoints = [readout(activations.embeddings, last, 3)];
+    for (const layer of activations.layers) {
+      checkpoints.push(readout(layer.residual_mid, last, 3));
+      checkpoints.push(readout(layer.residual, last, 3));
+    }
+    activations.checkpoints = checkpoints;
+    activations.lens = checkpoints
+      .filter((_, i) => i % 2 === 0)
+      .map((c) => c.top);
 
     return {logits, attention, activations};
   }
