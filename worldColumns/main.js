@@ -7,8 +7,8 @@
 // spike map's, and the picture sharpens as samples add up. The caption, labels and legend are
 // drawn on a 2D canvas over it; "save PNG" saves the map alone.
 //
-// Switching maps morphs one into the other, and the open-window and rain maps
-// play through their months. The numbers become columns in columnsWorker.js, off the
+// Switching maps morphs one into the other, the open-window and rain maps play
+// through their months, and the earthquakes through fifty years. The numbers become columns in columnsWorker.js, off the
 // main thread.
 //
 // Columns are sized to look a few pixels wide where they stand: a finer grid
@@ -311,9 +311,13 @@ const MAPS = {
   },
   quakes: {
     button: 'Earthquakes',
-    kicker: () => {
+    // Plays through the years, adding each one's: periods are 'all' and years.
+    yearly: true,
+    kicker(period) {
       const {first, last} = layers.layers.quakes;
-      return `HALF A CENTURY OF EARTHQUAKES, ${first} – ${last}`;
+      return period === 'all'
+        ? `HALF A CENTURY OF EARTHQUAKES, ${first} – ${last}`
+        : `EARTHQUAKES ${+period === first ? 'IN' : `FROM ${first} THROUGH`} ${period}`;
     },
     subtitle: () =>
       'Every earthquake of magnitude 4.5 or more, in 6-mile squares, colored by how deep it was',
@@ -401,12 +405,22 @@ for (const map of Object.values(MAPS)) {
 
 const DEFAULT_MAP = 'lights';
 const startMap = MAPS[query.get('map')] ? query.get('map') : DEFAULT_MAP;
-// The month a link asked for (?month=7), or the whole year.
-function linkedMonth() {
-  const month = (query.get('month') || '').padStart(2, '0');
-  return MAPS[startMap].monthly && meta.periods.includes(month) ? month : 'all';
+// What a map can show one of: months, or the years up to each. A map with
+// neither keeps the month for the next one that has them.
+const {first: FIRST_YEAR, last: LAST_YEAR} = layers.layers.quakes;
+const YEARS = Array.from({length: LAST_YEAR - FIRST_YEAR + 1}, (_, i) =>
+  String(FIRST_YEAR + i),
+);
+const periodsOf = (map) => (map.yearly ? ['all', ...YEARS] : meta.periods);
+// The month or year a link asked for (?month=7, ?year=2004), or all of it.
+function linkedPeriod() {
+  const map = MAPS[startMap];
+  const asked = map.yearly
+    ? query.get('year')
+    : map.monthly && (query.get('month') || '').padStart(2, '0');
+  return periodsOf(map).includes(asked) ? asked : 'all';
 }
-const startPeriod = linkedMonth();
+const startPeriod = linkedPeriod();
 const params = {
   map: startMap,
   period: startPeriod,
@@ -544,10 +558,23 @@ function moving() {
 // Low views over big grids are the slowest, so while previews can't keep up
 // they get smaller, until columns are built for a new view.
 let frameMs = 0; // lately, while moving
+let scaledAt = 0;
 function keepUp(dt) {
-  frameMs = frameMs ? frameMs * 0.8 + dt * 200 : dt * 1000;
-  if (frameMs < 34 || tracer.previewScale < 0.2) return;
-  tracer.scalePreview(tracer.previewScale * 0.8);
+  // From a good frame's time, so one slow frame alone doesn't count.
+  frameMs = (frameMs || 17) * 0.8 + dt * 200;
+  const {previewScale: scale} = tracer;
+  const now = performance.now();
+  if (frameMs > 34 && scale >= 0.2) tracer.scalePreview(scale * 0.8);
+  // The years play for long enough to win it back.
+  else if (
+    yearsPlay() &&
+    scale < YEAR_SCALE &&
+    frameMs < 20 &&
+    now > scaledAt + 1000
+  )
+    tracer.scalePreview(Math.min(scale * 1.25, YEAR_SCALE));
+  else return;
+  scaledAt = now;
   frameMs = 0;
 }
 
@@ -974,8 +1001,11 @@ function fileOf(key, period) {
   const layer = layers.layers[key];
   const {sources, tintUnit} = layer;
   const month = MAPS[key].monthly && period !== 'all';
+  const year = MAPS[key].yearly && period !== 'all';
+  const dated = {name: `${key}-dated`, of: key, counts: layer.counts};
   return {
-    name: month ? `${key}-${period}` : key,
+    ...(year && {dated: {...dated, index: period - layer.first}}),
+    name: month || year ? `${key}-${period}` : key,
     width: month ? layer.monthWidth : layer.width,
     height: month ? layer.monthHeight : layer.height,
     ...{sources: !!sources, tinted: !!tintUnit},
@@ -1240,7 +1270,7 @@ async function build(why = 'scene', ms = 400, going = null) {
   const want = (going ? flightPlan : plan)(
     {width: W, height: H, cell},
     viewNow(eye),
-    lod.pixels,
+    yearsPlay() ? Math.max(lod.pixels, YEAR_PIXELS) : lod.pixels,
   );
   // Fitted to the view, the floor and top follow every move.
   if (
@@ -1263,7 +1293,11 @@ async function build(why = 'scene', ms = 400, going = null) {
     ...(place && {[place.name]: [place.lat, place.lon]}),
   };
   const exact = !!touring?.stop.exact; // quoting its pins' own cells
-  const all = {...(map.places ?? PLACES), ...pins};
+  // Playing the years, each one's largest quake stands out by itself.
+  const largest = largestOf(params.period);
+  if (largest)
+    pins[`${largest.magnitude.toFixed(1)} · ${largest.place}`] = largest.at;
+  const all = {...(largest ? {} : (map.places ?? PLACES)), ...pins};
   const names = [...new Set([...Object.keys(pins), ...Object.keys(all)])];
   let built;
   try {
@@ -1343,7 +1377,7 @@ async function build(why = 'scene', ms = 400, going = null) {
     ];
   });
   coverCheck = true;
-  if (!GLIDE && tracer.previewScale !== PREVIEW_SCALE)
+  if (!GLIDE && !yearsPlay() && tracer.previewScale !== PREVIEW_SCALE)
     tracer.scalePreview(PREVIEW_SCALE);
 
   if (morphs) morph = {ms, start: null, k: 0, from: lit, to: lightNow()};
@@ -1490,6 +1524,9 @@ function saveMap() {
   if (MAPS[map].monthly && period !== 'all')
     url.searchParams.set('month', Number(period));
   else url.searchParams.delete('month');
+  if (MAPS[map].yearly && period !== 'all')
+    url.searchParams.set('year', period);
+  else url.searchParams.delete('year');
   history.replaceState(null, '', url);
 }
 // The view a link asked for (target, then camera position), or null.
@@ -1574,7 +1611,10 @@ const degrees = (v, pos, neg) =>
 // value of the cell under it. Hidden over the sea and while dragging.
 // What a cell without a number says, in the map's own words, or null for a
 // real value.
-const emptyText = (v) => current().empty?.[v] ?? null;
+const emptyText = (v) =>
+  v === 0 && inYear()
+    ? `None this strong by ${params.period}`
+    : (current().empty?.[v] ?? null);
 const readout = document.createElement('div');
 readout.className = 'readout';
 readout.hidden = true;
@@ -1591,7 +1631,7 @@ async function showReadout() {
   const cx = hit && Math.floor((hit.x + WORLD / 2) / cell);
   const cy = hit && Math.floor((hit.z + (src.height * cell) / 2) / cell);
   const inside = hit && cx >= 0 && cy >= 0 && cx < src.width && cy < src.height;
-  const {value, source, below} = inside
+  const {value, source, below, news} = inside
     ? await ask('valueAt', {file: src, x: cx, y: cy})
     : {value: NO_VALUE};
   // The pointer or the map moved on while the worker looked it up.
@@ -1626,9 +1666,12 @@ async function showReadout() {
   }
   if (map.detail ? !emptyText(value) : source) {
     const note = document.createElement('small');
-    note.textContent = map.detail
-      ? map.detail(source, value)
-      : layers.layers[grid.key].sources[source];
+    // The depth is typical of all the years, so it isn't quoted for one.
+    note.textContent = inYear()
+      ? `${news || 'none'} in ${params.period}`
+      : map.detail
+        ? map.detail(source, value)
+        : layers.layers[grid.key].sources[source];
     readout.append(document.createElement('br'), note);
   }
   // Beside the pointer, kept on screen: to the left of it near the right
@@ -1975,7 +2018,8 @@ function drawOverlay(c, w, h) {
   // the screen.
   const pad = narrow ? 14 * dpr : 36 * u;
   const top = narrow ? tabs.getBoundingClientRect().bottom * dpr + 6 * u : pad;
-  const full = !moved && !places.place;
+  // A phone has room for the caption or the year.
+  const full = !moved && !places.place && !(narrow && inYear());
   let captionBottom = 0;
   if (full) {
     c.font = `400 ${9.5 * u}px ${FONT}`;
@@ -2009,6 +2053,21 @@ function drawOverlay(c, w, h) {
     }
     captionBottom = y;
     c.globalAlpha = 1;
+  }
+
+  // The year, large, while the years play: under the caption, or in its
+  // place away from the home view.
+  if (inYear() && !(places.place && !narrow)) {
+    const count = layers.layers.quakes.counts[params.period - FIRST_YEAR];
+    let y = (full ? captionBottom : top) + 42 * u;
+    c.font = `200 ${46 * u}px ${FONT}`;
+    halo(c, u, params.period, pad + u, y);
+    c.font = `300 ${11.5 * u}px ${FONT}`;
+    c.globalAlpha = 0.75;
+    y += 17 * u;
+    halo(c, u, `${count.toLocaleString()} earthquakes`, pad + 2 * u, y);
+    c.globalAlpha = 1;
+    captionBottom = y + 6 * u;
   }
 
   // Legend, bottom left: the ramp with the floor and top it stands for. On a
@@ -2332,7 +2391,8 @@ function drawCompass() {
 
 // The open-window and rain maps' months, under the tabs: a play button that runs
 // through them, the whole year, and each month (also the space bar, and the
-// comma and period keys to step).
+// comma and period keys to step). The play button moves to whichever strip is
+// up.
 const months = document.createElement('nav');
 months.className = 'months';
 const playButton = document.createElement('button');
@@ -2356,22 +2416,57 @@ const monthButtons = meta.periods.map((period) => {
 });
 const tabs = document.createElement('div');
 tabs.className = 'tabs';
-tabs.append(nav, months);
+// The earthquake map's years, in the same place: play, all of them, and a
+// slider to drag through them.
+const years = document.createElement('nav');
+years.className = 'months years';
+const allYears = document.createElement('button');
+allYears.textContent = 'All years';
+allYears.onclick = () => (setPlaying(false), setPeriod('all'), allYears.blur());
+const timeline = new GUI({container: years, title: ''});
+const shownYear = {year: LAST_YEAR};
+let wantedYear = null; // where the slider is, if the map isn't there yet
+const yearSlider = timeline
+  .add(shownYear, 'year', FIRST_YEAR, LAST_YEAR, 1)
+  .onChange((year) => (setPlaying(false), (wantedYear = String(year))));
+years.prepend(allYears);
+tabs.append(nav, months, years);
 document.body.append(tabs, help);
 
 let playing = false;
 let nextMonthAt = 0;
 const MONTH_MS = 900; // a morph from one month to the next
 const HOLD_MS = 250; // and a beat on each
+const YEAR_MS = 450; // years go by faster, without a beat
+// Nothing else moves while the years play, so they're drawn sharper than other
+// motion, but in wider columns (in pixels): morphing every column each frame is
+// what takes the time.
+const YEAR_SCALE = 0.5;
+const YEAR_PIXELS = 2;
+const yearsPlay = () => playing && !!current().yearly;
+// Whether the map stands at one year, and that year's largest quake.
+function inYear() {
+  return !!current().yearly && params.period !== 'all';
+}
+function largestOf(period) {
+  if (!inYear()) return null;
+  return layers.layers.quakes.largest[period - FIRST_YEAR];
+}
 function setPlaying(on) {
+  const before = yearsPlay();
   playing = on;
+  if (yearsPlay() !== before)
+    tracer.scalePreview(before ? PREVIEW_SCALE : YEAR_SCALE);
+  if (before && !on) refine(); // back to the finest columns
   nextMonthAt = 0;
   playButton.textContent = on ? '❚❚' : '▶';
-  playButton.title = on ? 'Pause (space)' : 'Play the year (space)';
-  playButton.setAttribute('aria-label', on ? 'Pause' : 'Play the year');
-  // Fetch every month up front, so none is waited for on the way.
+  const does = on ? 'Pause' : `Play the ${current().yearly ? 'years' : 'year'}`;
+  playButton.title = `${does} (space)`;
+  playButton.setAttribute('aria-label', does);
+  // Fetch every month up front, so none is waited for on the way (the years
+  // are all in one file).
   if (on)
-    for (const period of meta.periods)
+    for (const period of current().yearly ? YEARS.slice(0, 1) : meta.periods)
       ask('preload', {file: fileOf(params.map, period)}).catch(console.error);
 }
 // The panel's changes stay with the map they were made on.
@@ -2381,7 +2476,7 @@ function keepSettings() {
     ...{low, high, gamma, height, fit},
   });
 }
-function setPeriod(period) {
+function setPeriod(period, ms = current().yearly ? YEAR_MS : MONTH_MS) {
   if (period === params.period) return;
   keepSettings();
   params.period = period;
@@ -2391,19 +2486,36 @@ function setPeriod(period) {
   readout.hidden = true;
   saveMap();
   showActive();
-  build('scene', MONTH_MS, flight?.view);
+  build('scene', ms, flight?.view);
 }
-// The month `step` after this one, round the year; from the whole year,
-// January or December.
-function stepMonth(step) {
-  const n = params.period === 'all' ? (step > 0 ? 0 : 13) : +params.period;
-  const month = ((n - 1 + step + 12) % 12) + 1;
-  setPeriod(String(month).padStart(2, '0'));
+// The month (or year) `step` after this one, round and round; from all of
+// them, the first or last.
+function stepPeriod(step) {
+  const [, ...list] = periodsOf(current());
+  const n = list.indexOf(params.period);
+  const from = n < 0 && step < 0 ? 0 : n; // -1 is all of them
+  setPeriod(list[(from + step + list.length) % list.length]);
 }
 function playStep(now) {
-  if (!playing || changing || morph) return void (nextMonthAt = 0);
+  if (changing || morph) return void (nextMonthAt = 0);
+  if (wantedYear) {
+    const year = wantedYear;
+    wantedYear = null;
+    if (current().yearly) setPeriod(year, 200);
+    return;
+  }
+  if (!playing) return;
+  if (current().yearly) {
+    // The years play once, up to the one a tour stops at or to all of them.
+    if (params.period === touring?.stop.until) setPlaying(false);
+    else if (params.period === YEARS.at(-1)) {
+      setPlaying(false);
+      setPeriod('all', 1100);
+    } else stepPeriod(1);
+    return;
+  }
   nextMonthAt ||= now + HOLD_MS;
-  if (now >= nextMonthAt) stepMonth(1);
+  if (now >= nextMonthAt) stepPeriod(1);
 }
 
 let moved = false;
@@ -2509,7 +2621,13 @@ function showActive() {
     b.classList.toggle('active', key === params.map);
   for (const [period, b] of monthButtons)
     b.classList.toggle('active', period === params.period);
-  months.hidden = !current().monthly;
+  const {monthly, yearly} = current();
+  months.hidden = !monthly;
+  years.hidden = !yearly;
+  (yearly ? years : months).prepend(playButton);
+  allYears.classList.toggle('active', !inYear());
+  shownYear.year = inYear() ? +params.period : LAST_YEAR;
+  yearSlider.updateDisplay();
   places.mark(params.map);
 }
 
@@ -2524,6 +2642,7 @@ function switchMap(key) {
 function chooseMap(key, period = params.period) {
   keepSettings();
   params.map = key;
+  if (!periodsOf(current()).includes(period)) period = 'all';
   params.period = period;
   Object.assign(params, {fit: false}, settingsOf(current(), period));
   resetLight();
@@ -2547,14 +2666,14 @@ addEventListener('keydown', (e) => {
     e.preventDefault(); // or it's typed into the box
     places.startSearch();
   }
-  if (current().monthly) {
+  if (current().monthly || current().yearly) {
     if (e.key === ' ') {
       e.preventDefault();
       setPlaying(!playing);
     }
     if (e.key === ',' || e.key === '.') {
       setPlaying(false);
-      stepMonth(e.key === '.' ? 1 : -1);
+      stepPeriod(e.key === '.' ? 1 : -1);
     }
   }
   if (touring && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
@@ -2672,8 +2791,8 @@ function resize() {
 addEventListener('resize', () => (resize(), moved ? refine() : resetView()));
 
 await Promise.all(
-  ['200', '300', '400'].map((weight) =>
-    document.fonts.load(`${weight} 20px ${FONT}`),
+  ['200', '300', '400'].map(
+    (weight) => document.fonts.load(`${weight} 20px ${FONT}`, 'aōş'), // and accents' file
   ),
 );
 setPlaying(false);
@@ -2783,7 +2902,8 @@ renderer.setAnimationLoop(() => {
   controls.update();
   air();
   if (glide) for (let i = 0; i < glide.samples; i++) tracer.preview(camera);
-  else if (morph || now - lastMove < 200) {
+  // Between years too: a full-size sample would hold up the next one.
+  else if (morph || yearsPlay() || now - lastMove < 200) {
     keepUp(dt);
     tracer.preview(camera);
   } else if (tracer.samples < params.maxSamples) tracer.step(camera);

@@ -197,7 +197,461 @@
       "first": 1976,
       "last": 2025,
       "magnitude": 4.5,
-      "tintUnit": 3
+      "tintUnit": 3,
+      "counts": [
+        3574,
+        3553,
+        3281,
+        3256,
+        3462,
+        3236,
+        3515,
+        4033,
+        4054,
+        4516,
+        4464,
+        3913,
+        3940,
+        3955,
+        4390,
+        4060,
+        4361,
+        4140,
+        4181,
+        4662,
+        4629,
+        4541,
+        3729,
+        4020,
+        4970,
+        4639,
+        4927,
+        5048,
+        6121,
+        7817,
+        6986,
+        7182,
+        6201,
+        5970,
+        7129,
+        9492,
+        7086,
+        6936,
+        8180,
+        7026,
+        7334,
+        6254,
+        7382,
+        7085,
+        6289,
+        8139,
+        7464,
+        7467,
+        6250,
+        8348
+      ],
+      "largest": [
+        {
+          "magnitude": 8.0,
+          "place": "Kermadec Islands, New Zealand",
+          "at": [
+            -28.43,
+            -177.66
+          ]
+        },
+        {
+          "magnitude": 8.3,
+          "place": "Sumba, Indonesia",
+          "at": [
+            -11.15,
+            118.39
+          ]
+        },
+        {
+          "magnitude": 7.7,
+          "place": "Ishinomaki, Japan",
+          "at": [
+            38.19,
+            142.03
+          ]
+        },
+        {
+          "magnitude": 7.9,
+          "place": "Biak, Indonesia",
+          "at": [
+            -1.68,
+            136.04
+          ]
+        },
+        {
+          "magnitude": 7.9,
+          "place": "Lata, Solomon Islands",
+          "at": [
+            -12.53,
+            165.92
+          ]
+        },
+        {
+          "magnitude": 7.7,
+          "place": "Tonga",
+          "at": [
+            -14.96,
+            -173.09
+          ]
+        },
+        {
+          "magnitude": 7.3,
+          "place": "La Libertad, El Salvador",
+          "at": [
+            13.33,
+            -89.39
+          ]
+        },
+        {
+          "magnitude": 7.6,
+          "place": "Kokopo, Papua New Guinea",
+          "at": [
+            -4.88,
+            153.58
+          ]
+        },
+        {
+          "magnitude": 7.6,
+          "place": "Honiara, Solomon Islands",
+          "at": [
+            -10.01,
+            160.47
+          ]
+        },
+        {
+          "magnitude": 8.0,
+          "place": "Central Chile",
+          "at": [
+            -33.13,
+            -71.87
+          ]
+        },
+        {
+          "magnitude": 8.0,
+          "place": "Atka, Alaska",
+          "at": [
+            51.52,
+            -174.78
+          ]
+        },
+        {
+          "magnitude": 7.9,
+          "place": "Gulf of Alaska",
+          "at": [
+            58.68,
+            -142.79
+          ]
+        },
+        {
+          "magnitude": 7.8,
+          "place": "Gulf of Alaska",
+          "at": [
+            56.95,
+            -143.03
+          ]
+        },
+        {
+          "magnitude": 8.0,
+          "place": "Macquarie Ridge",
+          "at": [
+            -52.34,
+            160.57
+          ]
+        },
+        {
+          "magnitude": 7.8,
+          "place": "Gorontalo, Indonesia",
+          "at": [
+            1.19,
+            122.86
+          ]
+        },
+        {
+          "magnitude": 7.6,
+          "place": "Lim\u00f3n, Costa Rica",
+          "at": [
+            9.69,
+            -83.07
+          ]
+        },
+        {
+          "magnitude": 7.8,
+          "place": "Maumere, Indonesia",
+          "at": [
+            -8.48,
+            121.9
+          ]
+        },
+        {
+          "magnitude": 7.8,
+          "place": "Guam",
+          "at": [
+            12.98,
+            144.8
+          ]
+        },
+        {
+          "magnitude": 8.3,
+          "place": "Hokkaido, Japan",
+          "at": [
+            43.77,
+            147.32
+          ]
+        },
+        {
+          "magnitude": 8.0,
+          "place": "Antofagasta, Chile",
+          "at": [
+            -23.34,
+            -70.29
+          ]
+        },
+        {
+          "magnitude": 8.1,
+          "place": "Biak, Indonesia",
+          "at": [
+            -0.89,
+            136.95
+          ]
+        },
+        {
+          "magnitude": 7.8,
+          "place": "Tonga",
+          "at": [
+            -22.1,
+            -176.77
+          ]
+        },
+        {
+          "magnitude": 7.7,
+          "place": "Luwuk, Indonesia",
+          "at": [
+            -2.07,
+            124.89
+          ]
+        },
+        {
+          "magnitude": 7.7,
+          "place": "Taiwan",
+          "at": [
+            23.77,
+            120.98
+          ]
+        },
+        {
+          "magnitude": 8.0,
+          "place": "New Ireland, Papua New Guinea",
+          "at": [
+            -3.98,
+            152.17
+          ]
+        },
+        {
+          "magnitude": 8.4,
+          "place": "Arequipa, Peru",
+          "at": [
+            -16.27,
+            -73.64
+          ]
+        },
+        {
+          "magnitude": 7.9,
+          "place": "Denali Fault, Alaska",
+          "at": [
+            63.51,
+            -147.45
+          ]
+        },
+        {
+          "magnitude": 8.2,
+          "place": "Hokkaido, Japan",
+          "at": [
+            41.81,
+            143.91
+          ]
+        },
+        {
+          "magnitude": 9.1,
+          "place": "Sumatra, Indonesia",
+          "at": [
+            3.29,
+            95.98
+          ]
+        },
+        {
+          "magnitude": 8.6,
+          "place": "Nias, Indonesia",
+          "at": [
+            2.08,
+            97.11
+          ]
+        },
+        {
+          "magnitude": 8.3,
+          "place": "Kuril Islands",
+          "at": [
+            46.59,
+            153.27
+          ]
+        },
+        {
+          "magnitude": 8.4,
+          "place": "Bengkulu, Indonesia",
+          "at": [
+            -4.44,
+            101.37
+          ]
+        },
+        {
+          "magnitude": 7.9,
+          "place": "Sichuan, China",
+          "at": [
+            31.0,
+            103.32
+          ]
+        },
+        {
+          "magnitude": 8.1,
+          "place": "Samoa",
+          "at": [
+            -15.49,
+            -172.09
+          ]
+        },
+        {
+          "magnitude": 8.8,
+          "place": "Maule, Chile",
+          "at": [
+            -36.12,
+            -72.9
+          ]
+        },
+        {
+          "magnitude": 9.1,
+          "place": "Tohoku, Japan",
+          "at": [
+            38.3,
+            142.37
+          ]
+        },
+        {
+          "magnitude": 8.6,
+          "place": "off Sumatra, Indonesia",
+          "at": [
+            2.33,
+            93.06
+          ]
+        },
+        {
+          "magnitude": 8.3,
+          "place": "Sea of Okhotsk",
+          "at": [
+            54.89,
+            153.22
+          ]
+        },
+        {
+          "magnitude": 8.2,
+          "place": "Iquique, Chile",
+          "at": [
+            -19.61,
+            -70.77
+          ]
+        },
+        {
+          "magnitude": 8.3,
+          "place": "Illapel, Chile",
+          "at": [
+            -31.57,
+            -71.67
+          ]
+        },
+        {
+          "magnitude": 7.9,
+          "place": "Kokopo, Papua New Guinea",
+          "at": [
+            -4.5,
+            153.52
+          ]
+        },
+        {
+          "magnitude": 8.2,
+          "place": "Tehuantepec, Mexico",
+          "at": [
+            15.02,
+            -93.9
+          ]
+        },
+        {
+          "magnitude": 8.2,
+          "place": "Fiji",
+          "at": [
+            -18.11,
+            -178.15
+          ]
+        },
+        {
+          "magnitude": 8.0,
+          "place": "Northern Peru",
+          "at": [
+            -5.81,
+            -75.27
+          ]
+        },
+        {
+          "magnitude": 7.8,
+          "place": "Perryville, Alaska",
+          "at": [
+            55.07,
+            -158.6
+          ]
+        },
+        {
+          "magnitude": 8.2,
+          "place": "Chignik, Alaska",
+          "at": [
+            55.36,
+            -157.89
+          ]
+        },
+        {
+          "magnitude": 7.6,
+          "place": "Kainantu, Papua New Guinea",
+          "at": [
+            -6.29,
+            146.5
+          ]
+        },
+        {
+          "magnitude": 7.8,
+          "place": "Kahramanmara\u015f, T\u00fcrkiye",
+          "at": [
+            37.23,
+            37.01
+          ]
+        },
+        {
+          "magnitude": 7.5,
+          "place": "Noto Peninsula, Japan",
+          "at": [
+            37.49,
+            137.27
+          ]
+        },
+        {
+          "magnitude": 8.8,
+          "place": "Kamchatka, Russia",
+          "at": [
+            52.49,
+            160.24
+          ]
+        }
+      ]
     }
   }
 }

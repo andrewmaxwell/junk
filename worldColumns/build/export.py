@@ -35,7 +35,7 @@ from fetch import CHUNK_DIR, DEW_C, HIGH_C, LOW_C, NI, NIGHT, NIGHT_LOW_C, NJ, O
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, '..', 'data')
-WIDTH = 3600  # Equal Earth cells across; about ERA5-Land's 11 km at the equator
+WIDTH = 3600  # Equal Earth cells across; 9.6 km each, about ERA5-Land's own
 SOUTH = -58  # degrees; below this is the Southern Ocean and Antarctica
 NO_DATA = 255
 NO_REASON = 254

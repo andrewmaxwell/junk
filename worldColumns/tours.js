@@ -4,8 +4,9 @@
 // degrees from straight down, facing `bearing` degrees clockwise from north;
 // one without a place is the home view. `pins` are places to label besides
 // the usual cities, even behind columns. `exact` quotes their own cells
-// rather than the highest nearby. A stop can also show another map (`map`), a month
-// (`period`) or play the year (`play`).
+// rather than the highest nearby. A stop can also show another map (`map`), a
+// month or year (`period`), or play on from it (`play`), the earthquakes' years
+// as far as one (`until`).
 //
 // Numbers come from the maps' own data unless a comment gives a source.
 export const TOURS = {
@@ -309,6 +310,7 @@ export const TOURS = {
   quakes: [
     {
       text: 'Fifty years of earthquakes draw the edges of the plates. Three in four struck under the sea, and most of the world had none.',
+      period: 'all',
     },
     {
       text: 'Down the middle of the Atlantic, the sea floor is pulling apart. The crust is thin and hot there, so its quakes are shallow, and few: about 3% of the total.',
@@ -316,6 +318,7 @@ export const TOURS = {
       distance: 24,
       tilt: 56,
       bearing: 0,
+      period: 'all',
       pins: {'Mid-Atlantic Ridge': [0.9, -28]},
     },
     {
@@ -325,6 +328,7 @@ export const TOURS = {
       distance: 14,
       tilt: 58,
       bearing: 10,
+      period: 'all',
       pins: {Chile: [-21, -70.2]},
     },
     {
@@ -334,16 +338,32 @@ export const TOURS = {
       distance: 13,
       tilt: 58,
       bearing: 0,
+      period: 'all',
       pins: {Bucaramanga: [6.81, -73]},
     },
     {
+      // USGS: the rupture was about 1,300 km long.
+      // 0-15°N, 90-99°E: 72 in 2003, 607 in 2004 (520 from December 26),
+      // 2,327 in 2005.
+      text: 'On December 26, 2004, a fault about 800 miles long broke off Sumatra, raising the deadliest tsunami on record. Watch the aftershocks fill it in: 72 quakes in 2003, more than 2,300 in 2005.',
+      at: [7, 95],
+      distance: 17,
+      tilt: 50,
+      bearing: 0,
+      period: '2002',
+      play: true,
+      until: '2005',
+    },
+    {
       // 35-41°N, 140-146°E: 38 in 2010, 3,164 in 2011.
-      text: 'Off northeast Japan, more than 3,000 struck in 2011, nearly all after the great earthquake of March 11. The year before had 38.',
+      text: 'Off northeast Japan, 38 struck in 2010. In 2011 there were more than 3,000, nearly all after the great earthquake of March 11.',
       at: [38, 141.5],
       distance: 11,
       tilt: 58,
       bearing: 330,
-      pins: {Tōhoku: [38.2, 142.6]},
+      period: '2008',
+      play: true,
+      until: '2011',
     },
     {
       text: 'This lone spike is Mount St. Helens. Nearly all of its quakes came in the two months before it erupted on May 18, 1980.',
@@ -351,6 +371,7 @@ export const TOURS = {
       distance: 9,
       tilt: 60,
       bearing: 0,
+      period: 'all',
       pins: {'Mount St. Helens': [46.2, -122.18]},
     },
   ],

@@ -27,17 +27,20 @@ export const heightOf = (t, {height, gamma}) => 0.03 + height * t ** gamma;
 // A `sparse` map counts things that most cells have none of, at sea as well as
 // on land. A block shows its busiest cell, so a line of quakes one cell wide
 // is as tall from afar as from close up, and stands wherever it has any. Its
-// `tint` is the mean of `tints` (which sets its color) over what it counts.
+// `tint` is the mean of `tints` (which sets its color) over what it counts, and
+// `fresh` the share of that which is new (`news`), when playing the years.
 export function blocks(
   {values, width},
   {block: size, x: gx0, y: gy0, w, h},
   {power = 1, blank = 0, sparse},
   weights,
   tints,
+  news,
 ) {
   const out = new Float32Array(w * h).fill(NaN);
   const mass = new Float32Array(w * h);
   const tint = sparse && new Float32Array(w * h);
+  const fresh = news && new Float32Array(w * h);
   for (let by = 0; by < h; by++) {
     for (let bx = 0; bx < w; bx++) {
       let sum = 0;
@@ -46,6 +49,7 @@ export function blocks(
       let land = 0;
       let most = 0;
       let tinted = 0;
+      let recent = 0;
       const x0 = (gx0 + bx) * size;
       const y0 = (gy0 + by) * size;
       for (let y = y0; y < y0 + size; y++) {
@@ -59,6 +63,7 @@ export function blocks(
           if (sparse) {
             sum += v;
             tinted += v * tints[i];
+            if (news) recent += news[i];
             most = Math.max(most, v);
           } else if (weights) {
             const people = Math.max(weights[i], 1); // valued cells are lived in
@@ -72,6 +77,7 @@ export function blocks(
         out[k] = most;
         mass[k] = sum;
         tint[k] = tinted / sum;
+        if (news) fresh[k] = recent / sum;
         continue;
       }
       if (land * 2 < size * size) continue;
@@ -82,13 +88,14 @@ export function blocks(
       }
     }
   }
-  return {values: out, mass, tint};
+  return {values: out, mass, tint, fresh};
 }
 
 // Each column's color (linear) and height (in its own cells, `size` wide),
 // as the tracer takes them, with the tallest height. The color stands for the
-// value, or for `tint` if there is one.
-export function columnData(values, size, spec, colorRange, tint) {
+// value, or for `tint` if there is one. With `fresh`, what's new flares and the
+// rest dims.
+export function columnData(values, size, spec, colorRange, tint, fresh) {
   const {ramp, log, blankColor} = spec;
   const curve = spec.colorCurve ?? spec.gamma * 0.6;
   const data = new Float32Array(values.length * 4);
@@ -108,8 +115,10 @@ export function columnData(values, size, spec, colorRange, tint) {
         curve;
       const x = c * (ramp.length - 1);
       const j = Math.min(Math.floor(x), ramp.length - 2);
+      const bright = fresh ? 0.5 + 1.8 * Math.sqrt(fresh[i]) : 1;
       for (let k = 0; k < 3; k++)
-        data[i * 4 + k] = ramp[j][k] + (ramp[j + 1][k] - ramp[j][k]) * (x - j);
+        data[i * 4 + k] =
+          bright * (ramp[j][k] + (ramp[j + 1][k] - ramp[j][k]) * (x - j));
       height = heightOf(t, spec);
     }
     data[i * 4 + 3] = height / size;

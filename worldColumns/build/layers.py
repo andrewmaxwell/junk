@@ -3,7 +3,7 @@
     .venv/bin/python layers.py [name ...]
 
 Each is binned straight from its source onto an Equal Earth grid, most of
-them twice as fine as the open-window map (7200 cells across, about 5.5 km),
+them twice as fine as the open-window map (7200 cells across, 4.8 km each),
 since they don't depend on ERA5-Land's 9 km weather:
 
   elevation   ETOPO 2022 (NOAA), 60″: the highest point in each cell, in
@@ -520,7 +520,7 @@ def smooth(grid, people, homes, country, lived, km):
     """People per household within `km` of each lived-in cell, counting only
     cells in the same country: their people over their households, so a big
     city outweighs the farms around it. Calms the jumps between neighbouring
-    tracts and districts, which are real but too fine to read at 5.5 km a
+    tracts and districts, which are real but too fine to read at 4.8 km a
     cell. NaN where nothing within reach has households."""
     r = km / (grid.cell * EARTH_KM)
     ok = lived & (homes > 0) & np.isfinite(homes)

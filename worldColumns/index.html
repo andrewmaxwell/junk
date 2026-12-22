@@ -26,6 +26,10 @@
   .maps { justify-content: flex-end; gap: 2px 4px; }
   .months { justify-content: flex-end; margin-top: 6px; font-size: 12px; }
   .months[hidden] { display: none; }
+  .years .lil-gui { --width: 300px; --background-color: transparent; --text-color: var(--ink); --number-color: var(--ink); --widget-color: color-mix(in srgb, var(--ink) 16%, transparent); --hover-color: color-mix(in srgb, var(--ink) 24%, transparent); --focus-color: color-mix(in srgb, var(--ink) 24%, transparent); --font-family: Jost, sans-serif; --font-size: 13px; --name-width: 0; --slider-input-width: 46px; --slider-knob-width: 3px; }
+  .years .lil-title, .years .lil-name { display: none; }
+  .years button { white-space: nowrap; }
+  .years .lil-gui .lil-widget { width: 100%; }
   .maps button, .months button, .help button { font: inherit; color: inherit; text-shadow: inherit; background: none; border: none; cursor: pointer; }
   .months button { padding: 5px 6px; }
   .months .play { width: 34px; font-size: 11px; opacity: 0.9; }

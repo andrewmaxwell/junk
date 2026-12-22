@@ -22,14 +22,17 @@ import {
 // once share one download.
 const decoded = new Map();
 function load(file) {
-  if (!decoded.has(file.name)) {
-    const loading = decode(file);
-    loading.catch(() => decoded.delete(file.name)); // so it can be retried
-    decoded.set(file.name, loading);
+  const {dated} = file;
+  const name = dated?.name ?? file.name;
+  if (!decoded.has(name)) {
+    const loading = decode(dated ? {...file, name: dated.of} : file);
+    loading.catch(() => decoded.delete(name)); // so it can be retried
+    decoded.set(name, loading);
   }
-  return decoded.get(file.name);
+  return decoded.get(name);
 }
-async function decode({name, width, height, noData, sources, tinted}) {
+// A dated map's file is the whole of it, and turnTo makes any one of its years.
+async function decode({name, width, height, noData, sources, tinted, dated}) {
   const response = await fetch(new URL(`data/${name}.png`, import.meta.url));
   if (!response.ok) throw new Error(`${name}.png: ${response.status}`);
   const bitmap = await createImageBitmap(await response.blob(), {
@@ -49,15 +52,60 @@ async function decode({name, width, height, noData, sources, tinted}) {
     else values[i] = r === noData ? NO_VALUE : r;
     if (source) source[i] = rgba[i * 4 + 2];
   }
-  return {values, source, width, height};
+  const map = {values, source, width, height};
+  return dated ? {...map, years: await readYears(dated, values)} : map;
+}
+
+// When each earthquake struck (see build/quakes.py), and the map as it stood
+// at the end of one year: `values`, up to and including years[at], and `news`,
+// that year's own. Starts at the end of the last.
+async function readYears({name, counts}, all) {
+  const response = await fetch(new URL(`data/${name}.bin`, import.meta.url));
+  if (!response.ok) throw new Error(`${name}.bin: ${response.status}`);
+  const unzipped = response.body.pipeThrough(new DecompressionStream('gzip'));
+  const bytes = new Uint8Array(await new Response(unzipped).arrayBuffer());
+  const n = bytes.length / 3;
+  let i = 0;
+  const years = counts.map((count) => {
+    const keys = new Uint32Array(count);
+    let key = 0;
+    for (let j = 0; j < count; j++, i++) {
+      key += bytes[i] | (bytes[n + i] << 8) | (bytes[2 * n + i] << 16);
+      keys[j] = key;
+    }
+    return keys;
+  });
+  return {
+    years,
+    at: counts.length - 1,
+    values: all.slice(),
+    news: new Uint16Array(all.length),
+  };
+}
+// Winds a dated map forward or back to its file's year, by adding or taking
+// away the years between. Any other map is as it is.
+function turnTo(map, {dated}) {
+  if (!dated) return map;
+  const {years: state} = map;
+  const {years, values, news} = state;
+  for (const key of years[state.at]) news[key >> 1] = 0;
+  while (state.at > dated.index)
+    for (const key of years[state.at--])
+      if (!--values[key >> 1]) values[key >> 1] = key & 1 ? 0 : NO_VALUE;
+  while (state.at < dated.index)
+    for (const key of years[++state.at])
+      values[key >> 1] =
+        values[key >> 1] === NO_VALUE ? 1 : values[key >> 1] + 1;
+  for (const key of years[state.at]) news[key >> 1]++;
+  return {...map, values, news};
 }
 
 let inView = null; // the last build's blocks by value, for maps that rank them
 
 async function build({file, weights, spec, cell, main, detail, places, reach}) {
-  const map = await load(file);
   const people = weights && (await load(weights)).values;
-  const columns = blocks(map, main, spec, people, map.source);
+  const map = turnTo(await load(file), file);
+  const columns = blocks(map, main, spec, people, map.source, map.news);
   inView = spec.fit || people ? ranked(columns) : null;
 
   // Fitted, the floor and top are the view's 5th and 99.5th percentiles,
@@ -84,8 +132,8 @@ async function build({file, weights, spec, cell, main, detail, places, reach}) {
     }
   }
 
-  const finish = ({values, tint}, size, w, h) => {
-    const made = columnData(values, size, spec, colorRange, tint);
+  const finish = ({values, tint, fresh}, size, w, h) => {
+    const made = columnData(values, size, spec, colorRange, tint, fresh);
     return {...made, width: w, height: h};
   };
   const built = finish(columns, main.block * cell, main.w, main.h);
@@ -102,7 +150,7 @@ async function build({file, weights, spec, cell, main, detail, places, reach}) {
       w: detail.w * detail.scale,
       h: detail.h * detail.scale,
     };
-    const inside = blocks(map, window, spec, people, map.source);
+    const inside = blocks(map, window, spec, people, map.source, map.news);
     fine = finish(inside, detail.block * cell, window.w, window.h);
   }
   if (spec.glows) {
@@ -138,10 +186,11 @@ async function build({file, weights, spec, cell, main, detail, places, reach}) {
 // One cell's value, where its figure comes from (an index into the map's
 // sources), and the share of what's in view below it.
 async function valueAt({file, x, y}) {
-  const {values, source, width} = await load(file);
+  const {values, source, width, news} = turnTo(await load(file), file);
   const value = values[y * width + x];
   return {
     value,
+    news: news?.[y * width + x],
     source: source?.[y * width + x],
     below: inView?.total ? shareBelow(inView, value) : null,
   };
