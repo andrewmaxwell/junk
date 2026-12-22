@@ -38,6 +38,18 @@
   .help button { padding: 4px 14px; border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--halo) 75%, transparent); }
   .help button:hover { border-color: var(--ink); }
   .help [hidden] { display: none; }
+  .help { gap: 12px; }
+  .touring .help, .intro .help { display: none; }
+  .tour { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box; width: min(470px, calc(100vw - 24px)); padding: 14px 18px 10px; border-radius: 12px; font: 300 16px/1.45 Jost, sans-serif; color: var(--ink); background: color-mix(in srgb, var(--halo) 86%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
+  .tour[hidden] { display: none; }
+  .tour p { margin: 0 0 8px; }
+  .tour div { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .tour span { margin: 0 auto; opacity: 0.6; }
+  .tour button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; padding: 8px 10px; border-radius: 999px; }
+  .tour button:first-child { margin-left: -10px; opacity: 0.6; }
+  .tour button:last-child { border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent); padding: 6px 16px; }
+  .tour button:hover { opacity: 1; background: color-mix(in srgb, var(--ink) 10%, transparent); }
+  .tour button:disabled { opacity: 0.25; cursor: default; background: none; }
   .lil-gui.autoPlace { top: auto; bottom: env(safe-area-inset-bottom); right: calc(15px + env(safe-area-inset-right)); }
   @media (max-width: 700px) { .help span { display: none; } }
   /* Phones, held either way: the tabs in one row that scrolls sideways, finger-sized, with the reset button and settings side by side at the bottom. */
@@ -51,7 +63,9 @@
     .maps button { padding: 12px 10px; white-space: nowrap; flex: none; }
     .help span { display: none; } /* the caption says how to move instead */
     .help { left: calc(10px + env(safe-area-inset-left)); transform: none; bottom: calc(10px + env(safe-area-inset-bottom)); }
-    .help button { padding: 9px 16px; font-size: 14px; }
+    .touring .lil-gui { display: none; }
+    .help { gap: 6px; }
+    .help button { padding: 9px 12px; font-size: 14px; }
     .lil-gui.autoPlace { right: calc(10px + env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom)); --width: 210px; --widget-height: 30px; }
   }
   .readout { position: fixed; left: 0; top: 0; pointer-events: none; font: 300 12px/1.35 Jost, sans-serif; color: var(--ink); text-shadow: 0 0 3px var(--halo), 0 0 6px var(--halo), 0 0 9px var(--halo); white-space: nowrap; }

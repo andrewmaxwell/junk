@@ -109,16 +109,21 @@ async function build({file, weights, spec, cell, main, detail, places, reach}) {
       if (g) g.power = powerPyramid(g.data, g.width, g.height);
   }
 
-  // Each labelled place's own cell. A coastal city whose cell is sea borrows
-  // the nearest land cell.
-  const found = places.map(([cx, cy]) => {
-    let best = Infinity;
+  // Each labelled place's cell: its own (or, for a coastal city whose cell is
+  // sea, the nearest on land), or the highest within `peak` cells, for maps
+  // so spiky that a city's own cell often misses its middle.
+  const found = places.map(({x: cx, y: cy, peak}) => {
+    let best = -Infinity;
     let at = {x: cx, y: cy};
-    for (let dy = -reach; dy <= reach; dy++) {
-      for (let dx = -reach; dx <= reach; dx++) {
+    const r = peak || reach;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
         const v = map.values[(cy + dy) * map.width + cx + dx];
-        if (v !== NO_VALUE && dx * dx + dy * dy < best) {
-          best = dx * dx + dy * dy;
+        const far = dx * dx + dy * dy;
+        if (v === NO_VALUE || (peak && far > r * r)) continue;
+        const score = peak ? v : -far;
+        if (score > best) {
+          best = score;
           at = {x: cx + dx, y: cy + dy};
         }
       }

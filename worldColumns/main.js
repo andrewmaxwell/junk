@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
 import {createPathTracer} from './pathtracer.js';
+import {TOURS} from './tours.js';
 import {NO_VALUE, heightOf as columnHeight, shapeOf} from './columns.js';
 
 const [meta, layers] = await Promise.all(
@@ -88,6 +89,7 @@ const MAPS = {
     // shrinks a city to a stub among its dark neighbours, and the brightest
     // cell makes every block with a lit village tall.
     power: 2,
+    peak: true, // city labels quote the brightest cell nearby
     night: true,
     ranges: {low: [0, 100, 1], high: [100, 10]},
     settings: {low: 3, gamma: 1.5, height: 1.8},
@@ -158,6 +160,7 @@ const MAPS = {
     ramp: ['#e9e2ec', '#c3b0d8', '#8f73c2', '#5a3a9c', '#2a1260'],
     ranges: {low: [0, 500, 5], high: [50, 50]},
     power: 2, // zoomed out, root mean square, as for night lights
+    peak: true, // city labels quote the densest cell nearby
     settings: {low: 0, gamma: 0.65, height: 2.5},
   },
   travel: {
@@ -376,7 +379,10 @@ controls.addEventListener('change', () => {
   moving();
   if (dragging) setMoved(true);
 });
-controls.addEventListener('start', () => (dragging = true));
+controls.addEventListener('start', () => {
+  dragging = true;
+  stopFlight();
+});
 controls.addEventListener('end', () => ((dragging = false), refine()));
 
 // While the camera moves, trace a quick preview (a fraction of the pixels,
@@ -487,35 +493,91 @@ function homeTall(aspect) {
   return {target, position: target.clone().addScaledVector(offset, far)};
 }
 
-// Camera moves: instant, or a short eased glide that the render loop runs.
+// Camera moves: instant, or an eased flight that the render loop runs. It
+// turns around the point it looks at, and rises on the way when that point
+// goes far, like a plane. `then` runs on arrival.
 let flight = null;
-function moveTo({target, position}, seconds = 0) {
-  flight = {
-    from: {target: controls.target.clone(), position: camera.position.clone()},
-    to: {target, position},
-    start: performance.now(),
-    ms: seconds * 1000,
+let trip = 0; // counts flights, so one still being prepared can be called off
+const poseOf = ({target, position}) => {
+  const offset = position.clone().sub(target);
+  const distance = offset.length();
+  return {
+    target,
+    distance,
+    tilt: Math.acos(offset.y / distance),
+    bearing: Math.atan2(-offset.x, offset.z),
   };
-  fly();
+};
+function viewFrom({target, distance, tilt, bearing}) {
+  const offset = new THREE.Vector3(
+    -Math.sin(tilt) * Math.sin(bearing),
+    Math.cos(tilt),
+    Math.sin(tilt) * Math.cos(bearing),
+  );
+  return {
+    target,
+    position: target.clone().addScaledVector(offset, distance),
+  };
 }
-function fly() {
+const viewHere = () => ({
+  target: controls.target.clone(),
+  position: camera.position.clone(),
+});
+function moveTo(view, seconds = 0, then = null) {
+  const from = poseOf(viewHere());
+  const to = poseOf(view);
+  const turn = to.bearing - from.bearing;
+  to.bearing -= Math.round(turn / (2 * Math.PI)) * 2 * Math.PI; // the short way
+  const far = from.target.distanceTo(to.target) * 1.1;
+  const rise = Math.max(0, far - Math.max(from.distance, to.distance));
+  flight = {from, to, rise, view, start: null, ms: seconds * 1000, then};
+  if (!seconds) fly(performance.now());
+}
+function fly(now) {
   if (!flight) return;
-  const k = flight.ms
-    ? Math.min((performance.now() - flight.start) / flight.ms, 1)
-    : 1;
+  flight.start ??= now;
+  const {from, to, rise, view, ms, then} = flight;
+  const k = ms ? Math.min((now - flight.start) / ms, 1) : 1;
   const e = k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2; // ease in-out
-  controls.target.lerpVectors(flight.from.target, flight.to.target, e);
-  camera.position.lerpVectors(flight.from.position, flight.to.position, e);
+  const at =
+    k === 1
+      ? view
+      : viewFrom({
+          target: from.target.clone().lerp(to.target, e),
+          distance:
+            from.distance * (to.distance / from.distance) ** e +
+            rise * Math.sin(Math.PI * e),
+          tilt: from.tilt + (to.tilt - from.tilt) * e,
+          bearing: from.bearing + (to.bearing - from.bearing) * e,
+        });
+  controls.target.copy(at.target);
+  camera.position.copy(at.position);
   controls.update();
   moving();
   if (k === 1) {
     flight = null;
+    then?.();
     refine();
   }
 }
+// Whoever takes the controls stops the flight where it is.
+function stopFlight() {
+  trip++;
+  flight = null;
+  document.body.classList.remove('intro');
+}
+// Flies somewhere, first building columns for the whole way there.
+async function travel(view, seconds, then = null) {
+  stopFlight();
+  const mine = trip;
+  const ready = await build('scene', Math.max(seconds * 700, 400), view);
+  if (ready && mine === trip) moveTo(view, STILL ? 0 : seconds, then);
+}
 function resetView(seconds = 0) {
-  moveTo(home(), seconds);
+  endTour();
   setMoved(false);
+  if (seconds) travel(home(), seconds);
+  else moveTo(home());
 }
 
 // Day: sun and sky over a pale table. Night (the night lights map): a faint
@@ -614,6 +676,9 @@ function light() {
   u.uWaterRough.value = NIGHT.waterRough;
   tracer.bloom = NIGHT.bloom * night;
   u.uBounces.value = params.bounces;
+  // At night, previews skip bounces: aiming at the glow already lights
+  // everything, and bounces cost half the time and sparkle.
+  if (!GLIDE) tracer.previewBounces = night > 0.5 ? 0 : 1;
 }
 function setLighting() {
   tracer.forgetHistory();
@@ -685,7 +750,7 @@ const heightOf = (t) => columnHeight(t, params);
 // a margin for columns leaning in from outside it; the whole map whenever the
 // view reaches the horizon.
 const raycaster = new THREE.Raycaster();
-function viewRegion() {
+function viewRegion(camera) {
   const half = [WORLD / 2, (ny * CELL) / 2];
   const whole = [-half[0], -half[1], half[0], half[1]];
   const xs = [];
@@ -729,7 +794,7 @@ const MAX_CELLS = 6e6; // per grid, for the textures' memory
 // What the camera sees, for planning: the ground reached by rays through a
 // grid of points on the screen, clamped to the map (with the map's far
 // corners when the view reaches its edge or the horizon), with distances.
-function viewNow() {
+function viewNow(camera) {
   camera.updateMatrixWorld();
   const half = [WORLD / 2, (ny * CELL) / 2];
   const points = [];
@@ -769,7 +834,7 @@ function viewNow() {
   return {
     points,
     dist,
-    region: viewRegion(),
+    region: viewRegion(camera),
     pixelAngle:
       (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / size.y,
   };
@@ -842,6 +907,31 @@ function plan(map, view, pixels) {
   return {main, detail};
 }
 
+// The grids for a flight to a view: the whole map in coarse columns, so
+// there's land to cross, with the view's own part of it finer.
+function flightPlan(map, view, pixels) {
+  const {width: W, height: H} = map;
+  const {main, detail} = plan(map, view, pixels);
+  const covered = main.w * main.h * main.block ** 2;
+  if (covered > 0.9 * W * H) return {main, detail};
+  for (let b = (detail ?? main).block; ; b++) {
+    let block = b * 2;
+    while ((W / block) * (H / block) > 1.2e6) block += b;
+    const to = (v) => Math.ceil(v / block);
+    const x = Math.floor((main.x * main.block) / block);
+    const y = Math.floor((main.y * main.block) / block);
+    const [w, h] = [Math.floor(W / block), Math.floor(H / block)];
+    const dw = Math.min(to((main.x + main.w) * main.block), w) - x;
+    const dh = Math.min(to((main.y + main.h) * main.block), h) - y;
+    const scale = block / b;
+    if (dw * dh * scale ** 2 > 2.5e6) continue;
+    return {
+      main: {block, x: 0, y: 0, w, h},
+      detail: {block: b, scale, x, y, w: dw, h: dh},
+    };
+  }
+}
+
 // Whether grids built for plan `have` serve plan `want` as well or better:
 // they cover its windows in columns at least as fine.
 function serves(have, want) {
@@ -873,10 +963,13 @@ let viewWaits = false; // the camera settled meanwhile: look again afterwards
 // or column size: always rebuild, and morph into it over `ms`) or 'view' (the
 // camera settled: keep the columns there if they cover the view at least as
 // finely).
-async function build(why = 'scene', ms = 400) {
-  if (why === 'view' && (changing || morph)) {
+// With `going`, a view the camera is about to fly to, it builds for the
+// flight. Resolves to whether the columns are ready (rather than left to a
+// newer build).
+async function build(why = 'scene', ms = 400, going = null) {
+  if (why === 'view' && (changing || morph || flight)) {
     viewWaits = true;
-    return;
+    return false;
   }
   const ticket = ++building;
   const key = params.map;
@@ -884,8 +977,16 @@ async function build(why = 'scene', ms = 400) {
   const file = fileOf(key, params.period);
   const {width: W, height: H} = file;
   const cell = WORLD / W;
-  const view = viewNow();
-  const want = plan({width: W, height: H, cell}, view, lod.pixels);
+  const eye = camera.clone();
+  if (going) {
+    eye.position.copy(going.position);
+    eye.lookAt(going.target);
+  }
+  const want = (going ? flightPlan : plan)(
+    {width: W, height: H, cell},
+    viewNow(eye),
+    lod.pixels,
+  );
   // Fitted to the view, the floor and top follow every move.
   if (
     why === 'view' &&
@@ -893,14 +994,18 @@ async function build(why = 'scene', ms = 400) {
     grid?.file.name === file.name &&
     serves(grid, want)
   )
-    return;
+    return true;
   if (why === 'scene') changing = true;
   const {main, detail} = want;
   const size = main.block * cell;
   const left = -WORLD / 2;
   const top = (-H * cell) / 2;
   const scale = W / nx; // this map's cells per open-window cell
-  const names = Object.keys(PLACES);
+  // A tour stop's own places come first.
+  const pins = touring?.stop.pins ?? {};
+  const exact = !!touring?.stop.exact; // quoting its pins' own cells
+  const all = {...pins, ...PLACES};
+  const names = [...new Set([...Object.keys(pins), ...Object.keys(PLACES)])];
   let built;
   try {
     built = await ask('build', {
@@ -910,17 +1015,19 @@ async function build(why = 'scene', ms = 400) {
       weights: map.weighted && fileOf('population'),
       spec: columnSpec(),
       ...{cell, main, detail},
-      places: names.map((name) =>
-        toGrid(...PLACES[name]).map((v) => Math.floor(v * scale)),
-      ),
+      places: names.map((name) => {
+        const [x, y] = toGrid(...all[name]).map((v) => Math.floor(v * scale));
+        // 3 cells are about 15 km.
+        return {x, y, peak: map.peak && !(exact && pins[name]) ? 3 : 0};
+      }),
       reach: 3 * scale,
     });
   } catch (error) {
     if (ticket === building) changing = false;
     console.error(error);
-    return;
+    return false;
   }
-  if (ticket !== building) return; // a newer build started meanwhile
+  if (ticket !== building) return false; // a newer build started meanwhile
   changing = false;
   ({fitMid, colorRange} = built);
   if (params.fit) {
@@ -944,6 +1051,7 @@ async function build(why = 'scene', ms = 400) {
   const morphs = why === 'scene' && !STILL;
   // Labels start from where they are now.
   const before = new Map(labels.map((l) => [l.name, labelNow(l)]));
+  const seen = new Map(labels.map((l) => [l.name, l.shown]));
   const sameMap = grid?.key === key;
   tracer.setColumns(
     {main: built.main, detail: fine, cell: size, origin},
@@ -962,8 +1070,16 @@ async function build(why = 'scene', ms = 400) {
     if (!column) return [];
     const tip = new THREE.Vector3(column.x, column.height, column.z);
     const from = before.get(name) ?? {tip: tip.clone().setY(0), value};
-    return [{name, value, tip, from: sameMap ? from : {...from, value}}];
+    return [
+      {
+        ...{name, value, tip},
+        from: sameMap ? from : {...from, value},
+        shown: seen.get(name) ?? 0,
+        pinned: name in pins,
+      },
+    ];
   });
+  coverCheck = true;
 
   const to = map.night ? 1 : 0;
   if (morphs) morph = {ms, start: null, k: 0, from: night, to};
@@ -974,6 +1090,7 @@ async function build(why = 'scene', ms = 400) {
       setLighting();
     }
   }
+  return true;
 }
 
 // --- morphing --------------------------------------------------------------
@@ -1039,6 +1156,40 @@ function columnAt(x, z) {
     height: data[(by * main.w + bx) * 4 + 3] * size,
     size,
   };
+}
+
+// Whether columns stand between the camera and a label's place, looking
+// from the place toward the camera until above the tallest column.
+function isCovered({tip}) {
+  const toward = camera.position.clone().sub(tip).normalize();
+  const step = (grid.fine?.size ?? grid.size) * 0.75;
+  const top = heightOf(1);
+  const p = tip.clone();
+  // A slightly taller neighbour is no matter, the less so the farther off.
+  p.y += camera.position.distanceTo(tip) * 0.002;
+  for (let i = 0; i < 500 && p.y < top; i++) {
+    p.addScaledVector(toward, step);
+    const column = columnAt(p.x, p.z);
+    if (column && column.height > p.y) return true;
+  }
+  return false;
+}
+// Labels fade out behind columns and back in. Looked up again as the camera
+// moves, a few times a second.
+let coverCheck = true;
+let coverAt = 0;
+function fadeLabels(now, dt) {
+  if (now - lastMove < 200 || morph) coverCheck = true;
+  if (coverCheck && now - coverAt > 120) {
+    coverAt = now;
+    coverCheck = false;
+    for (const label of labels)
+      label.covered = !label.pinned && isCovered(label);
+  }
+  for (const label of labels) {
+    const to = label.covered ? 0 : 1;
+    label.shown = lerp(to, label.shown, Math.exp(-dt * 10));
+  }
 }
 
 // After the camera settles, rebuild if the view needs other columns, and
@@ -1270,6 +1421,7 @@ renderer.domElement.addEventListener('dblclick', (e) => {
   const offset = camera.position.clone().sub(controls.target);
   const distance = Math.max(offset.length() * 0.5, 3);
   const position = hit.clone().add(offset.setLength(distance));
+  stopFlight();
   moveTo({target: hit, position}, 0.7);
   setMoved(true);
 });
@@ -1368,7 +1520,10 @@ function drawOverlay(c, w, h) {
   // Legend, bottom left: the ramp with the floor and top it stands for. On a
   // phone it sits above the reset and settings buttons.
   let bottom = h - pad;
-  if (narrow) {
+  // Above a tour's card, where they'd meet.
+  const cardTop = touring ? card.getBoundingClientRect().top : Infinity;
+  if (touring && innerWidth < 1450) bottom = cardTop * dpr - 10 * u;
+  else if (narrow) {
     const guiTop = gui._closed
       ? gui.domElement.getBoundingClientRect().top
       : innerHeight - 50;
@@ -1452,10 +1607,14 @@ function drawOverlay(c, w, h) {
     return;
   // City labels: a dot on the column's top and a fine leader to the name,
   // skipping any whose name would overlap one already drawn.
-  const taken = [];
+  const bar = tabs.getBoundingClientRect();
+  const taken = [
+    [bar.left, bar.top, bar.right, bar.bottom].map((v) => v * dpr),
+  ];
   c.font = `300 ${12 * u}px ${FONT}`;
   for (const label of labels) {
     const {name} = label;
+    if (label.covered && label.shown < 0.05) continue;
     const {tip, value} = labelNow(label);
     projected.copy(tip).project(camera);
     if (projected.z > 1 || Math.abs(projected.x) > 1.2) continue;
@@ -1482,7 +1641,7 @@ function drawOverlay(c, w, h) {
       box[0] >= 0 &&
       box[2] <= w &&
       box[1] >= captionBottom &&
-      box[3] <= ly - 20 * u;
+      box[3] <= Math.min(ly - 20 * u, cardTop * dpr - 6 * u);
     const fit = [layout(preferred), layout(-preferred)].find(onScreen);
     if (!fit) continue;
     const {side, top, tx, box} = fit;
@@ -1490,6 +1649,7 @@ function drawOverlay(c, w, h) {
       box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3];
     if (taken.some(hits)) continue;
     taken.push(box);
+    c.globalAlpha = label.shown;
     c.strokeStyle = look().ink;
     c.lineWidth = Math.max(0.75, 0.8 * u);
     c.beginPath();
@@ -1508,6 +1668,7 @@ function drawOverlay(c, w, h) {
     c.fillText(text, tx, top + 4 * u);
     c.textAlign = 'left';
   }
+  c.globalAlpha = 1;
 }
 
 // --- map buttons -----------------------------------------------------------
@@ -1532,8 +1693,11 @@ hint.textContent =
   'Drag to turn · scroll to zoom · WASD to move · double-click to fly in';
 const resetButton = document.createElement('button');
 resetButton.textContent = 'Reset view';
-resetButton.onclick = () => (resetView(0.7), resetButton.blur());
-help.append(hint, resetButton);
+resetButton.onclick = () => (resetView(1.2), resetButton.blur());
+const tourButton = document.createElement('button');
+tourButton.textContent = '▶ Tour';
+tourButton.onclick = () => (startTour(), tourButton.blur());
+help.append(tourButton, hint, resetButton);
 
 // The open-window map's months, under the tabs: a play button that runs
 // through them, the whole year, and each month (also the space bar, and the
@@ -1586,7 +1750,7 @@ function setPeriod(period) {
   readout.hidden = true;
   saveMap();
   showActive();
-  build('scene', MONTH_MS);
+  build('scene', MONTH_MS, flight?.view);
 }
 // The month `step` after this one, round the year; from the whole year,
 // January or December.
@@ -1608,6 +1772,95 @@ function setMoved(on) {
   hint.hidden = on;
 }
 
+// --- tours -----------------------------------------------------------------
+
+// A tour flies between a few places on the map, saying something about each
+// (see tours.js), in a card at the bottom. The right and left arrow keys step
+// through it; dragging the map doesn't end it.
+let touring = null; // {stops, i, stop, map and period (where it started)}
+const card = document.createElement('div');
+card.className = 'tour';
+card.hidden = true;
+const cardText = document.createElement('p');
+cardText.setAttribute('aria-live', 'polite');
+const cardButton = (text, label, onclick) => {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.setAttribute('aria-label', label);
+  b.onclick = () => (onclick(), b.blur());
+  return b;
+};
+const backButton = cardButton('←', 'Previous stop', () => tourStep(-1));
+const nextButton = cardButton('Next →', 'Next stop', () => tourStep(1));
+const cardCount = document.createElement('span');
+const cardRow = document.createElement('div');
+cardRow.append(
+  cardButton('End tour', 'End the tour here', () => endTour()),
+  cardCount,
+  backButton,
+  nextButton,
+);
+card.append(cardText, cardRow);
+document.body.append(card);
+
+function startTour() {
+  const {map, period} = params;
+  touring = {stops: TOURS[map], i: -1, stop: {}, map, period};
+  document.body.classList.add('touring');
+  tourStep(1);
+}
+function endTour() {
+  if (!touring) return;
+  touring = null;
+  setPlaying(false);
+  card.hidden = true;
+  document.body.classList.remove('touring');
+}
+function tourStep(step) {
+  const {stops, map, period: startPeriod} = touring;
+  const i = touring.i + step;
+  if (i < 0) return;
+  if (i >= stops.length) {
+    // Back to the map it started on, from above.
+    endTour();
+    if (params.map !== map || params.period !== startPeriod)
+      chooseMap(map, startPeriod);
+    resetView(2);
+    return;
+  }
+  const stop = stops[i];
+  Object.assign(touring, {i, stop});
+  cardText.textContent = stop.text;
+  cardCount.textContent = `${i + 1} of ${stops.length}`;
+  backButton.disabled = i === 0;
+  nextButton.textContent = i === stops.length - 1 ? 'Done' : 'Next →';
+  card.hidden = false;
+  setPlaying(false);
+  const key = stop.map ?? map;
+  const period = stop.period ?? params.period;
+  if (key !== params.map || period !== params.period) chooseMap(key, period);
+  const view = stop.at ? stopView(stop) : home();
+  const far = controls.target.distanceTo(view.target);
+  setMoved(true);
+  travel(view, Math.min(2.2 + far * 0.03, 4.5), () => {
+    if (stop.play && touring?.stop === stop) setPlaying(true);
+  });
+}
+// A place seen from a distance; a narrow screen stands farther back.
+function stopView({at, distance, tilt, bearing}) {
+  const [gx, gy] = toGrid(...at);
+  return viewFrom({
+    target: new THREE.Vector3(
+      gx * CELL - WORLD / 2,
+      params.height * 0.3, // partway up the columns, so their tops fit
+      gy * CELL - (ny * CELL) / 2,
+    ),
+    distance: distance * Math.min(Math.max(1.2 / camera.aspect, 1), 2),
+    tilt: THREE.MathUtils.degToRad(tilt),
+    bearing: THREE.MathUtils.degToRad(bearing),
+  });
+}
+
 function showActive() {
   for (const [key, b] of buttons)
     b.classList.toggle('active', key === params.map);
@@ -1618,10 +1871,17 @@ function showActive() {
 
 function switchMap(key) {
   if (key === params.map) return;
+  endTour();
   setPlaying(false);
+  chooseMap(key);
+  build('scene', 1100, flight?.view);
+}
+// Makes a map (and month) the current one, for a build to show.
+function chooseMap(key, period = params.period) {
   const {low, high, gamma, height, fit} = params;
   Object.assign(current().settings, {low, high, gamma, height, fit});
   params.map = key;
+  params.period = period;
   Object.assign(params, {fit: false}, current().settings);
   fitMid = colorRange = null; // the last map's, until this one is built
   saveMap();
@@ -1629,14 +1889,13 @@ function switchMap(key) {
   readout.hidden = true;
   showActive();
   fitControllers();
-  build('scene', 1100);
 }
 
 addEventListener('keydown', (e) => {
   if (e.target.closest?.('.lil-gui') || e.metaKey || e.ctrlKey) return;
   const keys = Object.keys(MAPS);
   if (e.key >= '1' && e.key <= String(keys.length)) switchMap(keys[e.key - 1]);
-  if (e.key === 'Escape') resetView(0.7);
+  if (e.key === 'Escape') resetView(1.2);
   if (params.map === 'windows') {
     if (e.key === ' ') {
       e.preventDefault();
@@ -1647,9 +1906,15 @@ addEventListener('keydown', (e) => {
       stepMonth(e.key === '.' ? 1 : -1);
     }
   }
+  if (touring && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    e.preventDefault();
+    tourStep(e.key === 'ArrowRight' ? 1 : -1);
+    return;
+  }
   const key = e.key.toLowerCase();
   if (PAN_KEYS[key]) {
     e.preventDefault();
+    stopFlight();
     held.add(key);
     setMoved(true);
   }
@@ -1721,7 +1986,7 @@ quality
   .add(params, 'pixelRatio', 0.25, 3, 0.25)
   .name('pixel ratio')
   .onChange(() => (renderer.setPixelRatio(params.pixelRatio), resize()));
-gui.add({reset: () => resetView(0.7)}, 'reset').name('reset view');
+gui.add({reset: () => resetView(1.2)}, 'reset').name('reset view');
 gui.add({save}, 'save').name('save PNG');
 gui.close();
 
@@ -1798,16 +2063,47 @@ function glideStep(now) {
   moving();
 }
 
+// The first visit opens low over the Nile at night as the columns rise, then
+// pulls back to the whole world. Touching the map stops it there.
+const OPENING = {at: [29.5, 31.5], distance: 15, tilt: 66, bearing: -25};
+function firstVisit() {
+  try {
+    const seen = sessionStorage.worldColumnsOpened;
+    sessionStorage.worldColumnsOpened = 1;
+    return !seen;
+  } catch {
+    return true; // storage is blocked
+  }
+}
+const opens =
+  query.has('intro') ||
+  (params.map === DEFAULT_MAP && !linked && !STILL && firstVisit());
 setLighting();
-await build('scene', 1600); // the columns rise from the sea
+if (opens) {
+  document.body.classList.add('intro');
+  setMoved(true);
+  const start = stopView(OPENING);
+  moveTo(start);
+  const mine = trip;
+  await build('scene', 2200, start);
+  const closer = {...OPENING, distance: 13.5, bearing: -15};
+  const arrive = () => {
+    document.body.classList.remove('intro');
+    setMoved(false);
+  };
+  if (mine === trip)
+    moveTo(stopView(closer), 3, () => moveTo(home(), 4.5, arrive));
+} else await build('scene', 1600); // the columns rise from the sea
 renderer.setAnimationLoop(() => {
   // Idle while another window has focus, so a background tab or window
   // doesn't keep the GPU busy.
   if (!NO_PAUSE && !document.hasFocus()) return;
   const now = performance.now();
-  pan(Math.min((now - lastFrame) / 1000, 0.1));
+  const dt = Math.min((now - lastFrame) / 1000, 0.1);
+  pan(dt);
+  fadeLabels(now, dt);
   lastFrame = now;
-  fly();
+  fly(now);
   playStep(now);
   morphStep(now);
   if (glide) glideStep(now);
