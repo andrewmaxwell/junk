@@ -210,7 +210,7 @@ export const TOURS = {
   ],
   rain: [
     {
-      text: 'Watch the monsoon come and go. Mumbai was almost dry in April; in July it got more than five feet of rain.',
+      text: 'Watch the monsoon come and go. Mumbai gets almost no rain from December through April, then more than three feet in July alone.',
       at: [20, 84],
       distance: 19,
       tilt: 52,
@@ -220,7 +220,7 @@ export const TOURS = {
       pins: {Mumbai: [19.08, 72.88]},
     },
     {
-      text: 'Africa’s rain follows the sun north and south. Kano, Nigeria, had none from November through April, then its whole year’s worth.',
+      text: 'Africa’s rain follows the sun north and south. Kano, Nigeria, gets almost none from November through March, then a whole year’s worth by October.',
       at: [2, 18],
       distance: 30,
       tilt: 48,
@@ -230,8 +230,8 @@ export const TOURS = {
       pins: {Kano: [12, 8.52]},
     },
     {
-      // Weather stations: 7,328 mm, quoted by the Guardian.
-      text: 'Quibdó, Colombia, is one of the rainiest cities anywhere: about 24 feet in an average year.',
+      // Its airport's gauge, 1981-2010: 7,762 mm (GHCN-Monthly, El Caraño).
+      text: 'Quibdó, Colombia, is one of the rainiest cities anywhere: about 25 feet in an average year.',
       at: [5.5, -75.5],
       distance: 15,
       tilt: 60,
@@ -240,7 +240,7 @@ export const TOURS = {
       pins: {Quibdó: [5.69, -76.66]},
     },
     {
-      text: 'Aswan got less than a tenth of an inch all year. Its river is rain that fell far to the south, much of it on Ethiopia’s highlands.',
+      text: 'Aswan gets less than a tenth of an inch in an average year. Its river is rain that fell far to the south, much of it on Ethiopia’s highlands.',
       at: [17, 35],
       distance: 16,
       tilt: 58,
@@ -249,7 +249,7 @@ export const TOURS = {
       pins: {Aswan: [24.09, 32.9], 'Addis Ababa': [9.03, 38.74]},
     },
     {
-      text: 'New Zealand’s mountains wring out the west wind. Milford Sound gets more than four times the rain of Alexandra, 80 miles away.',
+      text: 'New Zealand’s mountains wring out the west wind. Milford Sound gets more than ten times the rain of Alexandra, 80 miles away.',
       at: [-44.6, 169.3],
       distance: 9,
       tilt: 60,
@@ -262,7 +262,7 @@ export const TOURS = {
     },
     {
       // Mawsynram's official average: 11.9 m.
-      text: 'Mawsynram, India, holds the record at about 39 feet a year. This map shows it at a third of that: its 6-mile cells are too coarse for the cliffs that catch the monsoon.',
+      text: 'Mawsynram, India, holds the record: about 39 feet of rain a year. Its cliffs are the first high ground the wet wind meets off the Bay of Bengal, and nearly all of it falls from April through October.',
       at: [26, 91.5],
       distance: 12,
       tilt: 58,

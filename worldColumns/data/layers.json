@@ -33,12 +33,14 @@
       "max": 25285
     },
     "rain": {
-      "width": 3600,
-      "height": 1582,
+      "width": 7200,
+      "height": 3164,
       "unit": "mm",
-      "note": "",
-      "max": 24839,
-      "monthMax": 4150
+      "note": "average year, 1981-2010",
+      "max": 21478,
+      "monthWidth": 3600,
+      "monthHeight": 1582,
+      "monthMax": 2639
     },
     "household": {
       "width": 7200,

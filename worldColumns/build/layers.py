@@ -17,9 +17,10 @@ since they don't depend on ERA5-Land's 9 km weather:
   travel      Nelson 2019, 30″ (layer 11): average minutes to the nearest
               city of at least 50,000 people in 2015, the definition of
               Weiss et al. 2018.
-  rain        ERA5-Land monthly means, 0.1°, Nov 2025 to Oct 2026: total
-              rain and snow in mm, on the open-window map's own grid; and
-              each month's as rain-01 to rain-12, rounded to about 3%.
+  rain        CHELSA V2.1 (Karger et al. 2017), 30″, the average of
+              1981-2010: a year's rain and snow in mm, rounded to about 2%;
+              and each month's as rain-01 to rain-12, to about 3%, on a grid
+              half as fine, since twelve are a lot to load.
   household   CORESIDENCE (Galeano et al. 2024) and UN DESA Household Size
               and Composition 2026: people per household times 100, by
               region (census tract in the US, from the ACS 2020-2024), where
@@ -35,7 +36,6 @@ becomes ../data/<name>.png: a 16-bit value, high byte in R and low byte in G,
 65535 off land, and ../data/layers.json gives each one's grid and units.
 """
 
-import calendar
 import glob
 import json
 import os
@@ -44,8 +44,8 @@ import sys
 import numpy as np
 from PIL import Image
 
-from export import A1, A2, A3, A4, DATA_DIR, M, SOUTH, equal_earth, forward, inverse
-from fetch import CHUNK_DIR, MISSING, NI, NJ
+from export import A1, A2, A3, A4, DATA_DIR, M, SOUTH, forward, inverse
+from fetch import CHUNK_DIR, NI, NJ
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = os.path.join(HERE, 'cache', 'sources')
@@ -232,29 +232,24 @@ def travel(grid):
     return mean_of(grid, image, lat, lon, lambda v: v != 65535)
 
 
-def rain_months():
-    """{month: mm}, each on ERA5-Land's 0.1° grid."""
-    import eccodes
-    if not glob.glob(os.path.join(SOURCES, 'era5land_precip_*.grib')):
-        import cdsapi
-        client = cdsapi.Client(quiet=True, progress=False)
-        for year, months in [('2025', ['11', '12']), ('2026', [f'{m:02d}' for m in range(1, 11)])]:
-            client.retrieve('reanalysis-era5-land-monthly-means', {
-                'product_type': ['monthly_averaged_reanalysis'], 'variable': ['total_precipitation'],
-                'year': [year], 'month': months, 'time': ['00:00'],
-                'data_format': 'grib', 'download_format': 'unarchived',
-            }, os.path.join(SOURCES, f'era5land_precip_{year}.grib'))
-    months = {}
-    for path in sorted(glob.glob(os.path.join(SOURCES, 'era5land_precip_*.grib'))):
-        with open(path, 'rb') as f:
-            while (gid := eccodes.codes_grib_new_from_file(f)) is not None:
-                when = eccodes.codes_get(gid, 'dataDate')
-                values = eccodes.codes_get_values(gid)
-                eccodes.codes_release(gid)
-                days = calendar.monthrange(when // 10000, when // 100 % 100)[1]
-                mm = np.where(values == MISSING, 0, values) * days * 1000  # m/day -> mm
-                months[when // 100 % 100] = mm.reshape(NJ, NI)
-    return months
+def rain_month(m):
+    """Mean rain and snow in month m (1-12), mm, on the fine grid. The files
+    hold tenths of mm, sea included, so a coastal cell averages its whole
+    square, which hardly differs."""
+    kept = os.path.join(HERE, 'cache', f'rain_{m:02d}.npy')
+    if not os.path.exists(kept):
+        image, lat, lon = tiff(f'chelsa/CHELSA_pr_{m:02d}_1981-2010_V.2.1.tif')
+        np.save(kept, (mean_of(Grid(FINE), image, lat, lon, lambda v: v < NO_DATA) / 10).astype(np.float32))
+    return np.load(kept)
+
+
+def halved(values, land):
+    """Pairs of rows and columns averaged over their land, and where at least
+    half of it is."""
+    h, w = values.shape[0] // 2, values.shape[1] // 2
+    four = lambda a: a[:h * 2, :w * 2].reshape(h, 2, w, 2).sum((1, 3))
+    count = four(land.astype(np.float32))
+    return four(np.where(land, np.nan_to_num(values), 0)) / np.maximum(count, 1), count >= 2
 
 
 def coarse(mm, share=0.03, start=20):
@@ -778,17 +773,6 @@ def main():
     if os.path.exists(info_path):
         info['layers'] = json.load(open(info_path))['layers']
 
-    if 'rain' in wanted:
-        row, col, on_land, _, _ = equal_earth(era5_land())
-        months = rain_months()
-        assert sorted(months) == list(range(1, 13))
-        info['layers']['rain'] = write('rain', sum(months.values())[row, col], on_land, NI, 'mm', '')
-        info['layers']['rain']['monthMax'] = max(
-            write(f'rain-{m:02d}', coarse(months[m])[row, col], on_land, NI, 'mm', '')['max'] for m in months)
-        save_info(info, info_path)
-        if wanted == ['rain']:
-            return
-
     grid = Grid(FINE)
     print('elevation and the land mask')
     heights, land = elevation(grid)
@@ -809,6 +793,13 @@ def main():
         if name in fine:
             make, unit, note, step = fine[name]
             info['layers'][name] = write(name, make(), land, FINE, unit, note, step)
+    if 'rain' in wanted:
+        months = {m: rain_month(m) for m in range(1, 13)}
+        rain = write('rain', coarse(sum(months.values()), 0.02), land, FINE, 'mm', 'average year, 1981-2010')
+        made = [write(f'rain-{m:02d}', coarse(v), some, FINE // 2, 'mm', '')
+                for m, mm in months.items() for v, some in [halved(mm, land)]]
+        rain.update(monthWidth=made[0]['width'], monthHeight=made[0]['height'], monthMax=max(m['max'] for m in made))
+        info['layers']['rain'] = rain
     if 'household' in wanted:
         values, source, labels = household(grid, people(), land)
         info['layers']['household'] = write('household', values, land, FINE, 'people ×100',

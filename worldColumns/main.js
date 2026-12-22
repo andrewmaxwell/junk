@@ -7,8 +7,8 @@
 // spike map's, and the picture sharpens as samples add up. The caption, labels and legend are
 // drawn on a 2D canvas over it; "save PNG" saves the map alone.
 //
-// Switching maps morphs one into the other, and the open-window map plays
-// through its months. The numbers become columns in columnsWorker.js, off the
+// Switching maps morphs one into the other, and the open-window and rain maps
+// play through their months. The numbers become columns in columnsWorker.js, off the
 // main thread.
 //
 // Columns are sized to look a few pixels wide where they stand: a finer grid
@@ -50,9 +50,6 @@ const MONTHS =
     ' ',
   );
 const monthName = (period) => MONTHS[Number(period) - 1];
-// The year a month falls in: they run from one November to the next October.
-const monthYear = (period) =>
-  +meta.start.slice(0, 4) + (period < meta.start.slice(5, 7) ? 1 : 0);
 const miles = (depth) => `${Math.round((depth * 3) / 1.609)} mi`;
 function formatDate(iso) {
   const [y, m, d] = iso.split('-').map(Number);
@@ -215,28 +212,28 @@ const MAPS = {
     monthly: true,
     kicker: (period) =>
       (period === 'all'
-        ? `Rain and snow, ${formatDate(meta.start)} – ${formatDate(meta.end)}`
-        : `Rain and snow in ${monthName(period)} ${monthYear(period)}`
+        ? 'Rain and snow in an average year, 1981 – 2010'
+        : `Rain and snow in an average ${monthName(period)}, 1981 – 2010`
       ).toUpperCase(),
     subtitle: (period) =>
       period === 'all'
-        ? 'Everything that fell in a year, snow counted as its water'
-        : 'Everything that fell in the month, snow counted as its water',
+        ? 'Everything that falls in a year, snow counted as its water'
+        : 'Everything that falls in the month, snow counted as its water',
     legend: 'HEIGHT · INCHES OF RAIN AND SNOW',
     unit: 'mm',
     format: (mm) =>
       mm > 0 && mm < 2.54 ? '< 0.1 in' : `${round2.format(mm / 25.4)} in`,
     readout: ' of rain and snow', // after the value, on hover
     cardUnit: '/yr',
-    // No place averages more than about 12 m a year (Mawsynram, India).
-    // ERA5-Land passes that only on steep slopes it gets wrong, up to 25 m in
-    // the Andes near Manizales (about 2 m in fact), so the top stops there
-    // and those columns say so.
+    // Few if any places average more than about 12 m a year (Mawsynram, India).
+    // The data passes that almost only on a stretch of Colombia's coast, up to
+    // 21 m: very wet in fact, but not known to be that wet. So the top stops
+    // there and those columns say so.
     top: 12000,
-    doubt: ' · the model overshoots here',
+    doubt: ' · probably too high',
     source: [
-      'Rain: ERA5-Land monthly means (ECMWF), 0.1°, Nov 2025 to Oct 2026. It reads',
-      'too wet on some steep tropical slopes and too dry at the very wettest spots.',
+      'Rain: CHELSA V2.1 (Karger et al. 2017), 1 km, average of 1981–2010. It reads',
+      'too dry on some of the wettest coasts and islands. In Equal Earth projection.',
     ],
     ramp: ['#e8eef4', '#a9c6e0', '#5b93c7', '#2a5f9e', '#0f2f63'],
     ranges: {low: [0, 1000, 10], high: [500, 50]},
@@ -974,11 +971,14 @@ function fileOf(key, period) {
       height: ny,
       noData: meta.encoding.noData,
     };
-  const {width, height, sources, tintUnit} = layers.layers[key];
+  const layer = layers.layers[key];
+  const {sources, tintUnit} = layer;
   const month = MAPS[key].monthly && period !== 'all';
   return {
     name: month ? `${key}-${period}` : key,
-    ...{width, height, sources: !!sources, tinted: !!tintUnit},
+    width: month ? layer.monthWidth : layer.width,
+    height: month ? layer.monthHeight : layer.height,
+    ...{sources: !!sources, tinted: !!tintUnit},
   };
 }
 
