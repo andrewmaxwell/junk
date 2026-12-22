@@ -185,11 +185,12 @@ float traceGrid(sampler2D cols, ivec2 grid, float maxH, vec3 o, vec3 d, float tL
   vec3 p = o + d * tEnter;
   ivec2 cell = clamp(ivec2(floor(p.xz)), ivec2(0), grid - 1);
   ivec2 stp = ivec2(d.x > 0.0 ? 1 : -1, d.z > 0.0 ? 1 : -1);
-  vec2 tDelta = abs(inv.xz);
-  vec2 tMax = vec2(
-    (float(cell.x + (stp.x > 0 ? 1 : 0)) - o.x) * inv.x,
-    (float(cell.y + (stp.y > 0 ? 1 : 0)) - o.z) * inv.z
-  );
+  // The next grid lines across x and z, and how far off they are: worked out
+  // from the lines each time, as adding up the steps between them gathers
+  // rounding errors, which put far-off hits inside their columns (dark arcs).
+  vec2 along = vec2(stp);
+  vec2 line = vec2(cell) + max(along, 0.0);
+  vec2 tMax = (line - o.xz) * inv.xz;
   float tCur = tEnter;
   vec3 lastN = tn.x > tn.z ? vec3(-float(stp.x), 0.0, 0.0) : vec3(0.0, 0.0, -float(stp.y));
 
@@ -213,12 +214,14 @@ float traceGrid(sampler2D cols, ivec2 grid, float maxH, vec3 o, vec3 d, float tL
     if (tMax.x < tMax.y) {
       cell.x += stp.x;
       tCur = tMax.x;
-      tMax.x += tDelta.x;
+      line.x += along.x;
+      tMax.x = (line.x - o.x) * inv.x;
       lastN = vec3(-float(stp.x), 0.0, 0.0);
     } else {
       cell.y += stp.y;
       tCur = tMax.y;
-      tMax.y += tDelta.y;
+      line.y += along.y;
+      tMax.y = (line.y - o.z) * inv.z;
       lastN = vec3(0.0, 0.0, -float(stp.y));
     }
     if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, grid))) break;
