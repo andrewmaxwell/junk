@@ -35,6 +35,14 @@ Other commands that have been tested (replies end with an int, where 1 = success
 
 Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, `2026_11_01` in slot 12, `2026_12_06` in 16, `2026_12_13` in 19, `2026_12_20` in 21, `2026_12_23` in 22; 17, 18 and 20 hold old scenes). Empty slots show `""`.
 
+## Measuring the stage wedges
+
+- The wedges are two passive Renkus-Heinz TRX81/9 (8-inch two-way, rated 80 Hz–20 kHz): MON R (bus 2) points at Ryan, the worship leader, who mostly needs the other singers and the drums.
+- `python3 wedge.py NAME --bus 2 --eq off --send -3 --level -6` plays sweeps from the Mac over Bluetooth through one wedge and records the UMIK-1. Bluetooth goes only to that bus with its EQ bypassed, and the mains, subs and other wedge are muted; every setting is put back afterwards. Aim the mic at the wedge from ear height (it uses the 0° calibration file). Those levels gave about 75 dB SPL at 8 ft with the Mac's volume at 100. `--cues` speaks instructions through the wedge and measures several spots in one run.
+- The whole recordings are in `wedges/*.wav` (local only, not in git); `--analyze NAME` reworks them without sound. `python3 wedgeEq.py NAMES...` averages spots and suggests an EQ, though its treble cuts came out heavier than wanted, so treat it as a starting point.
+- The Bluetooth adapter plays about 0.3% slow and wanders from sweep to sweep. `wedge.py` corrects each sweep for that; a plain deconvolution smears. The Mac's left channel arrives on the board's "Bluetooth R" input (2026-12-23).
+- MON R without EQ, averaged over five spots (2026-12-23): +4 dB at 160 Hz, +2 at 0.8–1.3 kHz, −5 at 2 kHz, +2 at 6–10 kHz, and a narrow dip at 500 Hz that was left alone.
+
 ## Reading .scn lines (easy to get wrong)
 
 - `/config/chlink`: 16 entries, **one per pair of channels**. Entry 9 is ch 17/18, not ch 9. `/config/auxlink`, `buslink` and the others work the same way.
