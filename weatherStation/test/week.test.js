@@ -177,3 +177,55 @@ test('a long line gives up detail, longest clause first', () => {
   );
   assert.equal(fitWeek(ways, fitsIn(10)), 'Much colder Sat · Rain Mon');
 });
+
+test("a front that already came through is not tomorrow's news", () => {
+  const yesterday = (air) => [{time: at(-1, 16), temperature_2m: air}];
+  const upcoming = hours(() => ({temperature_2m: 36}));
+  const days = flatDays([60, 36, 48, 48, 48, 48, 48]);
+  assert.equal(
+    weekSentence({history: yesterday(58), upcoming, days, now}),
+    'Dry through Mon · Warmer Sat, highs in the 40s',
+  );
+  // The current reading counts even when the hourly forecast lags the front.
+  assert.equal(
+    weekSentence({
+      history: yesterday(58),
+      upcoming: hours((time) => ({temperature_2m: time < at(0, 18) ? 50 : 36})),
+      days,
+      now,
+      airNow: 36,
+    }),
+    'Dry through Mon · Warmer Sat, highs in the 40s',
+  );
+  // Still on its way: as mild as yesterday, and colder this time tomorrow.
+  assert.equal(
+    weekSentence({
+      history: yesterday(58),
+      upcoming: hours((time) => ({temperature_2m: time < at(0, 22) ? 58 : 36})),
+      days,
+      now,
+    }),
+    'Dry through Mon · Much colder tomorrow, highs in the 30s',
+  );
+});
+
+test('a freeze before the swing comes first', () => {
+  const upcoming = hours((time) => ({
+    temperature_2m: time >= at(0, 19) && time < at(1, 9) ? 30 : 40,
+  }));
+  const ways = clauses({
+    history,
+    upcoming,
+    days: flatDays([45, 45, 58]),
+    now,
+  });
+  assert.equal(
+    fitWeek(ways, () => true),
+    'Dry through Mon · Freezing this evening · Warmer Sat, highs in the 50s',
+  );
+  // With no room for three things, the swing goes.
+  assert.equal(
+    fitWeek(ways, (text) => text.length <= 42),
+    'Dry through Mon · Freezing this evening',
+  );
+});

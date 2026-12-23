@@ -81,6 +81,17 @@
         align-items: center;
         gap: 6rem;
       }
+      /* The sky right now, in comfort's icons, drawn to match INSIDE's. */
+      #out-icon {
+        --card: var(--bg);
+        width: 22rem;
+        height: 22rem;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
       .hero {
         font-size: 86rem;
         line-height: 0.86;
@@ -282,7 +293,7 @@
     <div id="screen">
       <section id="outside" class="column">
         <div class="tag">
-          <i class="ti ti-sun" aria-hidden="true"></i>OUTSIDE
+          <svg id="out-icon" viewBox="0 0 24 24" aria-hidden="true"></svg>OUTSIDE
           <span class="age" id="out-age"></span>
         </div>
         <div id="now-outside">

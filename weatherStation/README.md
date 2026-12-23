@@ -30,7 +30,7 @@ It answers five questions at a glance: what time is it, how does it feel outside
 - **Color means something.** One temperature scale, green, amber and red for advice, and neutral for the rest.
 - **Dark and calm.** No animation, and warnings only take up space when they apply.
 - **One column per place.** Outside is on the left, reading down from now to today to this week. The house is on the right, with the actions under it and the clock in the corner.
-- **Every rain chance gets a bar**, however small, but a day's percentage only shows when it rounds to 10% or more. Days 6 to 10 are fainter because they're less certain.
+- **Every rain chance gets a bar**, however small, but a day's percentage only shows when it rounds to 10% or more. Today's percentage and icon only cover the hours left. Days 6 to 10 are fainter because they're less certain.
 - **Rain bars**: the height is the chance, the color the kind (blue rain, white snow, purple storms) and the strength the amount, solid at 6 mm (about 0.25 in) an hour. A likely drizzle stands tall but faint. The 24-hour label adds the spell's total, like "rain 8am–1pm · 0.2 in", with snow at 10 inches per inch of water.
 
 ## Temperatures
@@ -43,26 +43,26 @@ It answers five questions at a glance: what time is it, how does it feel outside
 
 ## Actions
 
-Two lines at most, ranked safety, then rain soon, then the house, then the walk. Long window lines wrap onto two lines, and there's room for one of those beside any other.
+Two lines at most, ranked safety, then rain soon, then the house, then the walk. Long window and rain lines wrap onto two lines, and there's room for one of those beside any other, so the walk lines have to fit on one.
 
 - **Rain soon**, from Open-Meteo's 15-minute forecast: rain or snow starting or stopping in the next 2 hours, like "Rain in ~20 min" or "Rain stopping around 3:45". It takes two wet or two dry slots in a row, so one stray sprinkle doesn't count, and it ranks after safety.
-- **Safety**, in the next 12 hours: freezing rain, storms, gusts of 45+ mph. Also outdoor AQI of 151+ right now.
+- **Safety**, in the next 12 hours: freezing rain, storms, gusts of 45+ mph. Also outdoor AQI of 151+ right now. One due in the current hour says "now".
 - **Open windows** when the air is between the thermostat's setpoints (68° and 80° without the Sensi), the dew point is 60° or less, AQI is 100 or less, rain chance is under 40%, it lasts at least 2 hours, and the house would end up about as close to the 75° ideal, or CO₂ is 1,000+. If the AC or furnace is running, it says to turn that off.
 - **Open windows at 2pm** when the house is more than 3° from ideal and better air is coming in the next 12 hours.
 - **Close the windows** for up to 3 hours after those conditions end.
 - **Air out the room** at CO₂ of 1,200+, unless outdoor AQI is over 100.
-- **Walk**: comfort's score now, or else the best time later today or tomorrow.
+- **Walk**: comfort's score now and when it stops being good ("Great walk till 2pm"), or else the best time later today or tomorrow, or else the next good one in the first 5 days ("Good walk Fri 2pm").
 
 NWS alerts are left out on purpose, since they already reach Andrew's phone.
 
 ## The week line
 
-One line over the 10 days, with at most two things in the order they happen, like "Rain early Sun morning · Colder Mon, highs in the 60s".
+One line over the 10 days, saying the next wet spell and the next big change in temperature in the order they happen, like "Rain early Sun morning · Colder Mon, highs in the 60s".
 
 - **Rain, snow or storms**: the next spell in the first 5 days, from hours at 40%+. Gaps under 6 hours are merged, and a lone hour under 60% is ignored.
-- **Temperature**: the biggest day-to-day change in the high over the next week, if it's 10°+ ("Much" at 20°+).
-- **Freeze**: the first drop to 32°, unless it froze in the last day.
-- **Never cut off**: the page measures the line and shortens the longest clause until it fits.
+- **Temperature**: the biggest day-to-day change in the high over the next week, if it's 10°+ ("Much" at 20°+). Colder tomorrow doesn't count if the front already came through: it's already 10°+ colder than this time yesterday, and closer to this time tomorrow.
+- **Freeze**: the first drop to 32°, unless it froze in the last day. One that comes before the temperature change gets its own clause, so the line can say three things.
+- **Never cut off**: the page measures the line and shortens the longest clause until it fits, dropping the temperature change if there are three.
 
 ## Forecast sources
 

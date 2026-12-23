@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // The week in words: one line over the 10-day chart that says what the chart
-// shows, for reading from the couch. At most two things, in the order they
-// happen: the next stretch of rain or snow, and the biggest turn warmer or
-// colder (or the first freeze). "Rain Sun afternoon into Mon night · Much
+// shows, for reading from the couch, in the order things happen: the next
+// stretch of rain or snow, and the biggest turn warmer or colder, with the
+// first freeze. "Rain Sun afternoon into Mon night · Much
 // colder Thu, freezing that night"
 // ---------------------------------------------------------------------------
 
@@ -151,10 +151,35 @@ function firstFreeze(history, upcoming, now) {
   );
 }
 
+const airAt = (rows, time) =>
+  rows.reduce((a, b) =>
+    Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a,
+  ).temperature_2m;
+
+// Tomorrow's high can be far below today's because a front already came
+// through this afternoon, which isn't news. It has if it's already much colder
+// than this time yesterday, and closer to this time tomorrow. Only for turning
+// colder: a warm-up that has arrived is already in today's high.
+function alreadyColder(history, upcoming, airNow, now) {
+  if (!history.length) return false;
+  const sinceYesterday = airNow - airAt(history, now.getTime() - 24 * HOUR);
+  const byTomorrow = airAt(upcoming, now.getTime() + 24 * HOUR) - airNow;
+  return (
+    sinceYesterday <= -SWING && Math.abs(byTomorrow) < Math.abs(sinceYesterday)
+  );
+}
+
 // `history` and `upcoming` are hourly rows (comfort's, with the 10 days' air
-// temperature), `days` the 10-day summary with each day's air `hi`, today first. Returns the clauses in time
-// order, each a list of ways to say it, longest first.
-export function weekSentence({history, upcoming, days, now}) {
+// temperature), `days` the 10-day summary with each day's air `hi`, today
+// first, and `airNow` the air temperature right now. Returns the clauses in
+// time order, each a list of ways to say it, longest first.
+export function weekSentence({
+  history,
+  upcoming,
+  days,
+  now,
+  airNow = upcoming[0].temperature_2m,
+}) {
   const clauses = [];
 
   const wetHorizon = startOfDay(now).getTime() + WET_DAYS * 24 * HOUR;
@@ -164,6 +189,8 @@ export function weekSentence({history, upcoming, days, now}) {
   let swing = null;
   for (let k = 1; k < Math.min(days.length, SWING_DAYS); k++) {
     const change = days[k].hi - days[k - 1].hi;
+    if (k === 1 && change < 0 && alreadyColder(history, upcoming, airNow, now))
+      continue;
     if (
       Math.abs(change) >= SWING &&
       (!swing || Math.abs(change) > Math.abs(swing.change))
@@ -172,6 +199,10 @@ export function weekSentence({history, upcoming, days, now}) {
   }
   const freeze = firstFreeze(history, upcoming, now);
   const freezeWhen = freeze && partOfDay(freeze.time, now);
+  const freezeClause = freeze && {
+    at: freeze.time,
+    ways: [`Freezing ${freezeWhen.words}`],
+  };
 
   if (swing) {
     const date = new Date(
@@ -185,13 +216,20 @@ export function weekSentence({history, upcoming, days, now}) {
       (swing.change < 0 ? 'colder' : 'warmer');
     const short = `${word[0].toUpperCase()}${word.slice(1)} ${day}`;
     let text = short;
+    // A freeze that comes first is its own clause, and with a third thing to
+    // say, the swing can go entirely if the line is too long.
+    const freezeFirst = freeze && freeze.time < date;
+    if (freezeFirst) clauses.push(freezeClause);
     // A freeze is news the highs below the chart don't show; the highs are.
-    if (freeze && Math.abs(freeze.time - date) < 2 * 24 * HOUR)
+    if (freeze && !freezeFirst && freeze.time - date < 2 * 24 * HOUR)
       text += `, freezing ${freezeWhen.day === day && freezeWhen.part?.endsWith('night') ? 'that night' : freezeWhen.words}`;
     else text += `, highs in the ${decade(days[swing.k].hi)}`;
-    clauses.push({at: date, ways: [text, short]});
+    clauses.push({
+      at: date,
+      ways: freezeFirst ? [text, short, ''] : [text, short],
+    });
   } else if (freeze) {
-    clauses.push({at: freeze.time, ways: [`Freezing ${freezeWhen.words}`]});
+    clauses.push(freezeClause);
   }
 
   if (!spell) {
@@ -209,7 +247,11 @@ export function weekSentence({history, upcoming, days, now}) {
 // can be said more briefly is.
 export function fitWeek(clauses, fits) {
   const pick = clauses.map(() => 0);
-  const text = () => clauses.map((ways, i) => ways[pick[i]]).join(' · ');
+  const text = () =>
+    clauses
+      .map((ways, i) => ways[pick[i]])
+      .filter(Boolean)
+      .join(' · ');
   while (!fits(text())) {
     let longest = -1;
     clauses.forEach((ways, i) => {

@@ -35,17 +35,19 @@ const DAMAGING_GUST_MPH = 45;
 const UNHEALTHY_AQI = 151;
 const ALERT_HOURS = 12;
 
-function alerts({current, upcoming}) {
+function alerts({current, upcoming, now}) {
   const found = [];
   const soon = upcoming.slice(0, ALERT_HOURS);
   const first = (test) => soon.find(test);
+  // The first row is the hour we're in, which started before now.
+  const when = (row) => (row.time <= now ? 'now' : `at ${at(row.time)}`);
 
   const ice = first((row) => ICE_CODES.has(row.weather_code));
-  if (ice) found.push({title: `Freezing rain at ${at(ice.time)}`});
+  if (ice) found.push({title: `Freezing rain ${when(ice)}`});
   const storm = first((row) => STORM_CODES.has(row.weather_code));
-  if (storm) found.push({title: `Storms at ${at(storm.time)}`});
+  if (storm) found.push({title: `Storms ${when(storm)}`});
   const gale = first((row) => (row.wind_gusts_10m ?? 0) >= DAMAGING_GUST_MPH);
-  if (gale) found.push({title: `High winds at ${at(gale.time)}`});
+  if (gale) found.push({title: `High winds ${when(gale)}`});
   if ((current.us_aqi ?? 0) >= UNHEALTHY_AQI)
     found.push({title: 'Unhealthy air outside'});
 
@@ -244,26 +246,57 @@ function windowAdvice({current, upcoming, inside, sensi, now}) {
 const WALK = ACTIVITIES.walk;
 const GOOD_WALK = 70;
 const OK_WALK = 50;
+const LAST_WALK_HOUR = 22;
+// How many days ahead to look for a good walk when there's none by tomorrow.
+const WALK_DAYS = 5;
 
 // comfort's words for its score bands, with "Tolerable" shortened so the
 // headline fits on one line.
 const walkWord = (score) => comfortVerdict(score).replace('Tolerable', 'Fair');
+
+// The hour today when walking stops being good, or undefined if it lasts into
+// the night.
+const goodWalkEnd = (upcoming, now) =>
+  upcoming.slice(1).find((row) => {
+    const {score} = scoreComfort(row, {activity: WALK});
+    return (
+      row.time.getDate() === now.getDate() &&
+      row.time.getHours() < LAST_WALK_HOUR &&
+      score !== null &&
+      score < GOOD_WALK
+    );
+  });
+
+// The best hour of the first coming day with a good walk in it.
+function nextGoodWalk(upcoming, now) {
+  for (let k = 1; k < WALK_DAYS; k++) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
+    const best = findBestWindow(
+      upcoming.filter((r) => r.time.toDateString() === day.toDateString()),
+      {now, activity: WALK, horizonHours: WALK_DAYS * 24},
+    );
+    if (best?.score >= GOOD_WALK) return best.start;
+  }
+  return null;
+}
+
 function walkAdvice({current, upcoming, now}) {
   const hour = now.getHours();
   const result = scoreComfort(current, {activity: WALK});
   if (result.score === null) return null;
   const walk = {rank: RANK.walk};
 
-  if (result.score >= GOOD_WALK && hour >= 6 && hour < 22) {
+  if (result.score >= GOOD_WALK && hour >= 6 && hour < LAST_WALK_HOUR) {
+    const end = goodWalkEnd(upcoming, now);
     return {
       ...walk,
       color: COLORS.good,
-      title: `${walkWord(result.score)} walk now`,
+      title: `${walkWord(result.score)} walk ${end ? `till ${at(end.time)}` : 'now'}`,
     };
   }
 
   // A good window later today beats a better one tomorrow.
-  const hoursLeftToday = 22 - hour;
+  const hoursLeftToday = LAST_WALK_HOUR - hour;
   const today =
     hoursLeftToday > 1 &&
     findBestWindow(upcoming, {
@@ -284,6 +317,15 @@ function walkAdvice({current, upcoming, now}) {
       ...walk,
       color: best.score >= GOOD_WALK ? COLORS.info : COLORS.warn,
       title,
+    };
+  }
+  const next = nextGoodWalk(upcoming, now);
+  if (next) {
+    const day = next.toLocaleDateString(undefined, {weekday: 'short'});
+    return {
+      ...walk,
+      color: COLORS.info,
+      title: `Good walk ${day} ${at(next)}`,
     };
   }
   return {

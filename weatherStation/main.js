@@ -140,12 +140,17 @@ function summarizeDays(rows, now) {
     const day = byDay.get(dateKey(date));
     if (!day || day.length < 12) break;
     const airs = day.map(tenDayAir);
+    // Today's icon and chance are for what's left of it: this morning's rain
+    // isn't news. The high and low still cover the whole day.
+    const left = day.filter((r) => r.time.getTime() + 3600_000 > now.getTime());
     // The day's weather is its worst daytime hour: a sunny day with an
-    // afternoon storm is a storm day.
-    const daytime = day.filter(
+    // afternoon storm is a storm day. Once today's are over, it's tonight's.
+    const daytime = left.filter(
       (r) => r.time.getHours() >= 7 && r.time.getHours() < 20,
     );
-    const code = Math.max(...daytime.map((r) => r.weather_code ?? 0));
+    const code = Math.max(
+      ...(daytime.length ? daytime : left).map((r) => r.weather_code ?? 0),
+    );
     // Three-hour blocks for the 10-day line: smooth enough that
     // the week's trend shows through the daily rise and fall.
     const blocks = [];
@@ -174,9 +179,8 @@ function summarizeDays(rows, now) {
       longName: date.toLocaleDateString(undefined, {weekday: 'long'}),
       hi: Math.max(...airs),
       lo: Math.min(...airs),
-      chance: Math.max(...day.map((r) => r.precipitation_probability ?? 0)),
-      snow: day.some((r) => SNOW_CODES.has(r.weather_code)),
-      icon: weatherIcon(code, 1),
+      chance: Math.max(...left.map((r) => r.precipitation_probability ?? 0)),
+      icon: weatherIcon(code, daytime.length ? 1 : 0),
     });
   }
   return days;
@@ -195,6 +199,7 @@ function renderOutside(now, days, {current, upcoming}) {
       : '';
   hero.innerHTML = `${round(feltNow)}°${arrow}`;
 
+  $('out-icon').innerHTML = weatherIcon(current.weather_code, current.is_day);
   const stress = thermalStress(feltNow);
   const wind = windWords(current.wind_speed_10m ?? 0);
   const sky = describeWeatherCode(current.weather_code);
@@ -234,6 +239,7 @@ function renderOutside(now, days, {current, upcoming}) {
     upcoming: upcoming.map(withTenDayAir),
     days,
     now,
+    airNow: current.temperature_2m,
   });
   week.textContent = fitWeek(clauses, (text) => {
     week.textContent = text;
