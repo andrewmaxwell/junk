@@ -82,6 +82,8 @@ window.onSensi = (state) => {
 // against the airport's readings; the default won for right now.
 const tenDayAir = (row) => row.blend_air ?? row.temperature_2m;
 const felt = (row) => feltTemperature(row);
+// How much warmer the sun has to make it before the shade gets its own number.
+const SUNNY_GAP = 5;
 
 const isFreezing = (air) => air <= FREEZING;
 
@@ -204,21 +206,40 @@ function renderOutside(now, days, {current, upcoming}) {
   const stress = thermalStress(feltNow);
   const wind = windWords(current.wind_speed_10m ?? 0);
   const sky = describeWeatherCode(current.weather_code);
-  $('sky').textContent = stress
+  const skyLine = $('sky');
+  skyLine.textContent = stress
     ? `${sky} · ${stress}`
     : wind
       ? `${sky}, ${wind}`
       : sky;
+  // Short of room, the icon already shows the sky.
+  if (stress && skyLine.scrollWidth > skyLine.clientWidth)
+    skyLine.textContent = stress[0].toUpperCase() + stress.slice(1);
   // The air temperature gets its own readable number when it differs enough
-  // from feels-like to matter; otherwise it's a footnote.
+  // from feels-like to matter; otherwise it's a footnote. So does feels-like in
+  // the shade, for sitting out of the sun, but only when there's sun to be out of.
   const air = round(current.temperature_2m);
-  const showAir = Math.abs(air - round(feltNow)) >= 3;
-  const airTemp = $('out-airtemp');
-  airTemp.hidden = !showAir;
-  airTemp.innerHTML = `${air}°<span class="unit">air</span>`;
+  const shade = feltTemperature(current, {shaded: true});
+  const numbers = [];
+  if (feltNow - shade >= SUNNY_GAP) numbers.push([round(shade), 'shade']);
+  if (Math.abs(air - round(feltNow)) >= 3) numbers.push([air, 'air']);
+  const extra = $('out-extra');
+  const showNumbers = () => {
+    extra.hidden = !numbers.length;
+    extra.innerHTML = numbers
+      .map(([t, unit]) => `<span>${t}°<span class="unit">${unit}</span></span>`)
+      .join('');
+  };
+  showNumbers();
+  // Three-digit days don't have room for both.
+  if (numbers.length > 1 && extra.scrollWidth > extra.clientWidth) {
+    numbers.pop();
+    showNumbers();
+  }
+  const airShown = numbers.some(([, unit]) => unit === 'air');
   $('out-air').innerHTML =
     `<span class="word">${describeHumidity(current.dew_point_2m)}</span> · dew ${round(current.dew_point_2m)}°` +
-    (showAir ? '' : ` · air ${air}°`);
+    (airShown ? '' : ` · air ${air}°`);
 
   const hours = upcoming.slice(0, 25).map((row, i) => ({
     time: i === 0 ? now : row.time,
