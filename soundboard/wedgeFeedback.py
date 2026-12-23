@@ -1,6 +1,7 @@
 """Find how far a vocal mic can be turned up in a wedge before it rings, and at what frequency.
 
-usage: python3 wedgeFeedback.py NAME [--ch 3] [--bus 2] [--over 8]
+usage: python3 wedgeFeedback.py NAME [--ch 3] [--bus 2] [--over 10]
+Plays a short burst of noise from the wedge at every step, to give the loop something to ring on.
 Raises the channel's send to that bus from far below its usual level to --over dB above it (using
 the bus fader once the send tops out), while the UMIK-1 listens nearby. The moment a steady tone
 builds, or the room gets loud, it mutes the channel. The mains, subs and other wedge are muted and
@@ -23,6 +24,8 @@ from wedge import SR, Board
 N, HOP = 8192, 2048  # 170 ms window, a new look every 43 ms
 TONE_SPL, PROMINENCE, FRAMES = 52, 18, 4  # a tone this loud, this far above its neighbors, this long
 LOUD_SPL = 82  # above 150 Hz, any sound
+FIRST = 31  # ignore tones below 180 Hz: the building hums near 120, and vocal mics have a low cut
+STEP_S = 1.6  # a 0.4 s burst, then listen to it die away
 
 
 class Detector:
@@ -30,7 +33,7 @@ class Detector:
         self.f = np.fft.rfftfreq(N, 1 / SR)
         self.w = np.hanning(N)
         self.near = [(i, np.r_[max(1, int(i / 1.26)):max(1, i - 3), i + 4:int(i * 1.26) + 5])
-                     for i in range(20, int(12000 * N / SR))]
+                     for i in range(FIRST, int(12000 * N / SR))]
         self.run, self.last = 0, 0
         self.lo = np.array([a[1][0] for a in self.near])
 
@@ -41,9 +44,9 @@ class Detector:
         total = 10 * np.log10(p[self.f > 150].sum() / 1.5 + 1e-20) - wedge.DBFS_AT_94 + 94
         best = (0, 0, 0)
         # only the strongest few bins need the neighborhood check
-        top = 20 + np.argsort(spl[20:20 + len(self.near)])[-12:]
+        top = FIRST + np.argsort(spl[FIRST:FIRST + len(self.near)])[-12:]
         for i in top:
-            prom = spl[i] - np.median(spl[self.near[i - 20][1]])
+            prom = spl[i] - np.median(spl[self.near[i - FIRST][1]])
             if prom > best[2]:
                 best = (float(self.f[i]), float(spl[i]), float(prom))
         hot = best[1] > TONE_SPL and best[2] > PROMINENCE
@@ -51,6 +54,47 @@ class Detector:
         self.last = best[0]
         why = 'ringing' if self.run >= FRAMES else 'too loud' if total > LOUD_SPL else None
         return why, *best
+
+
+def burst(sr, seconds=0.4):
+    """Pink noise, 150 Hz to 14 kHz, the same every time, RMS 1."""
+    n = int(sr * seconds)
+    f = np.fft.rfftfreq(n, 1 / sr)
+    ph = np.exp(2j * np.pi * np.random.default_rng(7).random(len(f)))
+    x = np.fft.irfft(np.where((f > 150) & (f < 14000), 1 / np.sqrt(np.maximum(f, 1)), 0) * ph, n)
+    x *= np.clip(np.minimum(np.arange(n), n - np.arange(n)) / (0.01 * sr), 0, 1)
+    return x / x.std()
+
+
+def loop_test(recording='monL_s5_eqnew'):
+    """Close a pretend loop through a wedge's measured response: a stable one must not trip the
+    detector, one just past the limit must."""
+    if not (wedge.OUT / f'{recording}.wav').exists():
+        return print(f'loop test skipped: no {recording}.wav')
+    x = wavfile.read(wedge.OUT / f'{recording}.wav')[1].astype(float)
+    h = wedge.impulses(x, 3)[0][0][int(0.098 * SR):int(0.5 * SR)]
+    n, delay = 1 << 16, 960
+    g = 1 / np.abs(np.fft.rfft(h, n))[int(200 * n / SR):int(12000 * n / SR)].max()
+    rms = lambda spl: 10 ** ((spl - 94 + wedge.DBFS_AT_94) / 20)
+    src = np.zeros(SR * 3)
+    b = burst(SR)
+    src[SR // 2:SR // 2 + len(b)] = b
+    k = rms(68) / np.convolve(b, h)[:len(b)].std()
+    H = np.fft.rfft(h * k, n)
+    for db, want in ((-3, False), (2, True)):
+        out = np.random.default_rng(1).normal(0, rms(40), len(src) + n)
+        for i in range(0, len(src), delay):
+            back = out[i - delay:i] * g / k * 10 ** (db / 20) if i else np.zeros(delay)
+            out[i:i + n] += np.fft.irfft(np.fft.rfft(src[i:i + delay] + back, n) * H, n)
+        d, hit = Detector(), None
+        for i in range(N, len(src), HOP):
+            r = d.look(out[i - N:i])
+            if r[0]:
+                hit = (round(i / SR - 0.5, 2), *r)
+                break
+        assert bool(hit) == want, (db, hit)
+        print(f'loop test, {db:+d} dB from the limit:', f'tripped {hit[0]} s after the burst began: {hit[1]}, {hit[2]:.0f} Hz '
+              f'at {hit[3]:.0f} dB SPL' if hit else 'did not trip')
 
 
 def self_test():
@@ -83,9 +127,10 @@ def main():
     ap.add_argument('name')
     ap.add_argument('--ch', type=int, default=3)
     ap.add_argument('--bus', type=int, default=2)
-    ap.add_argument('--over', type=float, default=8)
+    ap.add_argument('--over', type=float, default=10)
     a = ap.parse_args()
     self_test()
+    loop_test()
     if (wedge.OUT / f'{a.name}.wav').exists():
         sys.exit(f'wedges/{a.name}.wav exists already: pick another name')
     b, ch, bus = Board(), f'/ch/{a.ch:02d}/mix', f'/bus/{a.bus:02d}/mix'
@@ -93,8 +138,12 @@ def main():
     db = lambda v: v * 40 - 30 if v >= .5 else v * 80 - 50 if v >= .25 else v * 160 - 70
     usual, usual_bus = db(b.get(send)), db(b.get(busf))
     print(f'usual send {usual:+.1f} dB, bus fader {usual_bus:+.1f} dB')
-    offs = [*range(-26, -4, 2), *np.arange(-4, a.over + .1, 1)]
-    plan = [(f'/bus/{x:02d}/mix/on', 0) for x in (1, 2, 8) if x != a.bus] + [('/main/st/mix/on', 0), (f'{ch}/st', 0)]
+    a.over = min(a.over, 20 - usual - usual_bus)  # as far as the send and the bus fader go
+    offs = [*range(-20, -4, 2), *np.arange(-4, a.over + .1, 1)]
+    noise, bt_send = np.stack([burst(wedge.SR_OUT) * 10 ** (-23 / 20)] * 2, 1).astype(np.float32), -3
+    noise[:, 1] = 0
+    # Bluetooth to this wedge only, everything else muted, then the mic to this wedge only
+    plan = wedge.isolate(a.bus, None, bt_send) + [(f'{ch}/st', 0)]
     plan += [(f'{ch}/{x:02d}/on', 0) for x in range(1, 17) if x != a.bus]
     plan += [(send, wedge.fader(usual + offs[0])), (busf, b.get(busf)), (f'{ch}/{a.bus:02d}/on', 1)]
     before = [(p, b.get(p)) for p, _ in plan]
@@ -126,11 +175,21 @@ def main():
             return det.look(np.concatenate(blocks[-12:])[-N:])
         return None
 
+    pos = [len(noise)]
+
+    def on_out(data, n, *_):
+        chunk = noise[pos[0]:pos[0] + n]
+        data[:len(chunk)], data[len(chunk):] = chunk, 0
+        pos[0] += len(chunk)
+
     try:
-        with sd.InputStream(device='UMIK-1', samplerate=SR, channels=1, dtype='float32', blocksize=HOP,
+        b.set(f'{ch}/on', 0)
+        for p, v in plan:
+            b.set(p, v)
+        wedge.speak('Starting the feedback test. You will hear bursts of noise. Please stay quiet.')
+        with sd.OutputStream(device='Esinkin BT Adapter', samplerate=wedge.SR_OUT, channels=2, dtype='float32',
+                             callback=on_out), sd.InputStream(device='UMIK-1', samplerate=SR, channels=1, dtype='float32', blocksize=HOP,
                             callback=lambda d, *_: blocks.append(d[:, 0].copy())):
-            for p, v in plan:
-                b.set(p, v)
             end = time.time() + 1.5
             while time.time() < end:
                 poll()
@@ -143,11 +202,15 @@ def main():
             for off in offs:
                 s = min(usual + off, 10)
                 b.set(send, wedge.fader(s))
-                b.set(busf, wedge.fader(usual_bus + usual + off - s))
+                extra = usual + off - s  # the bus fader takes over, and the noise stays put
+                for x in ('03', '04'):
+                    b.set(f'/auxin/{x}/mix/{a.bus:02d}/level', wedge.fader(bt_send - extra))
+                b.set(busf, wedge.fader(usual_bus + extra))
+                pos[0] = 0
                 meters.clear()
                 start, heard, peak = time.time(), seen, (0, 0, 0)
                 last = start
-                while time.time() - start < 1.1 and not hit:
+                while time.time() - start < STEP_S and not hit:
                     r = poll()
                     if r:
                         last = time.time()
@@ -172,6 +235,9 @@ def main():
                     break
             else:
                 print(f'no ringing up to {a.over:+.0f} dB over usual')
+        b.set(f'{ch}/on', 0)
+        b.set(busf, wedge.fader(usual_bus))
+        wedge.speak('Feedback test finished.')
     finally:
         for _ in range(3):
             raw.sendto(mute, wedge.BOARD)

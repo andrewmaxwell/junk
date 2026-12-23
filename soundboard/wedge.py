@@ -64,7 +64,7 @@ class Board:
         tag, fmt = (b',f', '>f') if isinstance(v, float) else (b',i', '>i')
         for _ in range(5):
             self.s.sendto(self.pad(addr.encode()) + self.pad(tag) + struct.pack(fmt, v), BOARD)
-            if abs(self.get(addr) - v) < 0.002:
+            if abs(self.get(addr) - v) < 0.0035:  # send levels move in steps of 1/160
                 return
         raise RuntimeError(f'the board did not accept {addr} = {v}')
 
