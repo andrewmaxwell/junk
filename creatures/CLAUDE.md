@@ -75,6 +75,13 @@ Notes on what was learned the hard way. See README.md for what it does.
 - The current three (Dec 2026): 6 seeds ran 2.9 h each, side by side on a 10-core Mac (570-2,960 generations, since bigger bodies are slower). On 30 unseen paths the best three average 1.9, 2.1 and 2.7 m from the ball (3, 5 and 11 parts), against 6.6 for standing still and 5.2-7.2 for fresh islands. Of the other three, one was at 2.9 m, one at 5.9 m, and one broke the guard on an unseen path. In the live race at generation 7 they ran 2-5 m from the ball while every island's champion was 10-14 m away.
 - To retrain: run `node creatures/train.js <seed> 5000 > <file>` for about 6 seeds in parallel with no page open, then `node creatures/makeChampions.js <files>`, which scores each run's last 5 checkpoints on 30 unseen paths and keeps the best 3 runs.
 
+## Sumo (prototype, Dec 2026)
+
+- `sumo.html` + `sumo.js` + `match.js`: the three veterans fight in a ring, to see whether sumo is more fun to watch than the chase before evolving anything for it. Not linked from the chase page. `match.js` has the rules and no drawing, so it runs headless. Each creature senses its opponent's center of mass where the ball would be. Nothing in the simulator changed, so the physics fingerprint and saves are unaffected.
+- With the page's rules, 60 matches a pair: Tadpole (13.7 kg) beat Snowman (42.8 kg) 43-17, Scaffold (11.3 kg) beat Snowman 50-10, Tadpole against Scaffold was 30-29. So among these three the heaviest does worst. 156 of 180 ended in a ring-out, and one was stopped by the guard.
+- 39 of those 156 ring-outs were unforced (no contact in the last second), 33 of them Tadpole against Snowman: they know nothing about the ring's edge. Evolving for sumo would need a sense of where the ring is.
+- The guard budgets energy against a creature's own muscles, so a hard shove from the opponent could in principle trip it. Not seen: the few stopped matches were all phantom spin ("fighting itself").
+
 ## Working on it
 
 - `npm run dev` live-reloads on any save in the repo, which restarts evolution from scratch.
