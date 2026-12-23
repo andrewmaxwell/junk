@@ -8,7 +8,7 @@ Scene files and channel presets for the church's Behringer X32, plus a routing d
 - `presets/NNN-Name.chn` are the channel presets in the board's library, one per slot (`NNN` is the slot, 001–100). `getpresets.mjs` writes them.
 - `81626.scn` is an old copy of a weekly scene.
 - `scenes/` holds backups of the scenes that were on the board on 2026-12-23. `pushscene.mjs` can put one back.
-- `changes_2026_12_23.png` is a before/after picture of the wedge EQs and piano gate, made for the sound team.
+- `changes_2026_12_23.png` is a before/after picture of the wedge EQs and piano gate, made for the sound team. `monitor_eq_2026_12_23.png` shows the wedge EQ settings themselves, from the 2026_12_20 and 2026_12_23 scenes.
 - `current.scn` is what `getscene.mjs` writes. It's a temporary copy of the board, so don't commit it.
 
 ## Talking to the board
