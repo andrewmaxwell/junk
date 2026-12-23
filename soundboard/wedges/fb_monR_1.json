@@ -1,0 +1,263 @@
+{
+ "name": "fb_monR_1",
+ "time": "2026-12-23 09:17:37",
+ "ch": 3,
+ "bus": 2,
+ "usual_send": 5.499999523162842,
+ "usual_bus": 0.30303001403808594,
+ "stopped": null,
+ "steps": [
+  {
+   "over_usual": -26.0,
+   "t": 2.73,
+   "mic": -85.8,
+   "bus": -105.6,
+   "tone_hz": 117,
+   "tone_spl": 44.1,
+   "prominence": 26.7
+  },
+  {
+   "over_usual": -24.0,
+   "t": 3.84,
+   "mic": -85.5,
+   "bus": -108.5,
+   "tone_hz": 123,
+   "tone_spl": 43.9,
+   "prominence": 26.6
+  },
+  {
+   "over_usual": -22.0,
+   "t": 4.95,
+   "mic": -85.7,
+   "bus": -107.6,
+   "tone_hz": 117,
+   "tone_spl": 40.8,
+   "prominence": 26.2
+  },
+  {
+   "over_usual": -20.0,
+   "t": 6.06,
+   "mic": -83.6,
+   "bus": -105.8,
+   "tone_hz": 117,
+   "tone_spl": 45.5,
+   "prominence": 23.6
+  },
+  {
+   "over_usual": -18.0,
+   "t": 7.17,
+   "mic": -81.8,
+   "bus": -102.8,
+   "tone_hz": 117,
+   "tone_spl": 42.5,
+   "prominence": 23.9
+  },
+  {
+   "over_usual": -16.0,
+   "t": 8.32,
+   "mic": -85.1,
+   "bus": -97.3,
+   "tone_hz": 123,
+   "tone_spl": 43.9,
+   "prominence": 23.5
+  },
+  {
+   "over_usual": -14.0,
+   "t": 9.43,
+   "mic": -82.0,
+   "bus": -99.8,
+   "tone_hz": 117,
+   "tone_spl": 42.5,
+   "prominence": 24.4
+  },
+  {
+   "over_usual": -12.0,
+   "t": 10.54,
+   "mic": -86.7,
+   "bus": -98.4,
+   "tone_hz": 123,
+   "tone_spl": 44.6,
+   "prominence": 25.6
+  },
+  {
+   "over_usual": -10.0,
+   "t": 11.65,
+   "mic": -86.4,
+   "bus": -97.4,
+   "tone_hz": 117,
+   "tone_spl": 44.2,
+   "prominence": 24.5
+  },
+  {
+   "over_usual": -8.0,
+   "t": 12.76,
+   "mic": -84.6,
+   "bus": -94.5,
+   "tone_hz": 117,
+   "tone_spl": 43.8,
+   "prominence": 26.1
+  },
+  {
+   "over_usual": -6.0,
+   "t": 13.87,
+   "mic": -85.9,
+   "bus": -93.4,
+   "tone_hz": 123,
+   "tone_spl": 42.7,
+   "prominence": 24.1
+  },
+  {
+   "over_usual": -4.0,
+   "t": 14.98,
+   "mic": -85.9,
+   "bus": -91.5,
+   "tone_hz": 123,
+   "tone_spl": 41.6,
+   "prominence": 25.1
+  },
+  {
+   "over_usual": -3.0,
+   "t": 16.09,
+   "mic": -82.4,
+   "bus": -90.6,
+   "tone_hz": 123,
+   "tone_spl": 41.9,
+   "prominence": 28.6
+  },
+  {
+   "over_usual": -2.0,
+   "t": 17.19,
+   "mic": -85.7,
+   "bus": -90.4,
+   "tone_hz": 117,
+   "tone_spl": 44.8,
+   "prominence": 26.2
+  },
+  {
+   "over_usual": -1.0,
+   "t": 18.35,
+   "mic": -83.6,
+   "bus": -88.8,
+   "tone_hz": 117,
+   "tone_spl": 42.6,
+   "prominence": 25.3
+  },
+  {
+   "over_usual": 0.0,
+   "t": 19.46,
+   "mic": -83.5,
+   "bus": -87.6,
+   "tone_hz": 117,
+   "tone_spl": 46.8,
+   "prominence": 25.9
+  },
+  {
+   "over_usual": 1.0,
+   "t": 20.57,
+   "mic": -85.6,
+   "bus": -87.1,
+   "tone_hz": 123,
+   "tone_spl": 42.5,
+   "prominence": 26.1
+  },
+  {
+   "over_usual": 2.0,
+   "t": 21.67,
+   "mic": -85.2,
+   "bus": -84.9,
+   "tone_hz": 117,
+   "tone_spl": 43.4,
+   "prominence": 26.2
+  },
+  {
+   "over_usual": 3.0,
+   "t": 22.78,
+   "mic": -85.6,
+   "bus": -85.5,
+   "tone_hz": 123,
+   "tone_spl": 44.0,
+   "prominence": 24.7
+  },
+  {
+   "over_usual": 4.0,
+   "t": 23.89,
+   "mic": -86.6,
+   "bus": -84.6,
+   "tone_hz": 117,
+   "tone_spl": 42.7,
+   "prominence": 29.1
+  },
+  {
+   "over_usual": 5.0,
+   "t": 25.05,
+   "mic": -86.3,
+   "bus": -84.1,
+   "tone_hz": 123,
+   "tone_spl": 43.6,
+   "prominence": 25.2
+  },
+  {
+   "over_usual": 6.0,
+   "t": 26.15,
+   "mic": -86.5,
+   "bus": -84.1,
+   "tone_hz": 117,
+   "tone_spl": 44.0,
+   "prominence": 25.8
+  },
+  {
+   "over_usual": 7.0,
+   "t": 27.26,
+   "mic": -87.1,
+   "bus": -82.3,
+   "tone_hz": 123,
+   "tone_spl": 43.6,
+   "prominence": 23.5
+  },
+  {
+   "over_usual": 8.0,
+   "t": 28.37,
+   "mic": -82.4,
+   "bus": -83.1,
+   "tone_hz": 117,
+   "tone_spl": 40.1,
+   "prominence": 25.7
+  },
+  {
+   "over_usual": 9.0,
+   "t": 29.48,
+   "mic": -87.0,
+   "bus": -82.6,
+   "tone_hz": 117,
+   "tone_spl": 44.7,
+   "prominence": 29.3
+  },
+  {
+   "over_usual": 10.0,
+   "t": 30.59,
+   "mic": -85.6,
+   "bus": -83.2,
+   "tone_hz": 117,
+   "tone_spl": 45.7,
+   "prominence": 27.4
+  },
+  {
+   "over_usual": 11.0,
+   "t": 31.7,
+   "mic": -82.6,
+   "bus": -82.1,
+   "tone_hz": 123,
+   "tone_spl": 42.1,
+   "prominence": 32.6
+  },
+  {
+   "over_usual": 12.0,
+   "t": 32.81,
+   "mic": -87.7,
+   "bus": -82.7,
+   "tone_hz": 117,
+   "tone_spl": 41.5,
+   "prominence": 23.1
+  }
+ ]
+}
