@@ -39,7 +39,7 @@ cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), cau
 - **Sky**: Nishita's model of sunlight through the atmosphere.
 - **Fractal colors**: the Mandelbulb's distance tracks orbit traps, how close each iteration comes to the origin and the axis planes (`bulbTrap`), and `fractalColor` maps them through a cosine palette tinted by the object's color, paler on up-facing flats and darker deep down. It skips `detail`, so it works with surface detail off.
 - **Geometry**: teapots and big scenes use a BVH. Diamonds are the inside of 73 facet planes. Fractals are sphere traced.
-- **Sampling**: Sobol sequences. Adaptive 8×8 tiles stop once they meet the noise target.
+- **Sampling**: Sobol sequences. Adaptive 8×8 tiles stop once they meet the noise target. Big images are drawn in bands, up to 16 samples per pixel at a time, or one with photons.
 - **Denoising**: SVGF with firefly rejection, plus temporal history while moving.
 - **Display**: AgX tone mapping, automatic HDR, glow, vignette, grain, chromatic aberration and depth of field.
 
@@ -60,10 +60,14 @@ cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), cau
 ## Rules that are easy to break
 
 - Prefer simple code and single estimators. Light tracing for caustics was removed because two estimators had to agree on which paths each one counted.
+- The trace shader is compiled for what's in the scene (`sceneFeatures` in `renderer.js`, the `HAS_` overrides in `shaders/geometry.js`). Code for a new kind of object needs its own, or existing scenes pay for it in registers, even if it never runs.
+- Pixels run in lockstep groups of 32, each waiting for its slowest. In scenes with a Mandelbulb (`PAUSES`), rays march 16 steps at a time and shadow rays queue, so each pixel moves on alone: ray, bounce, then its next sample (`advancePath`). Keep that one flat loop. A loop inside it, or a `continue`, which compilers turn into one, left 9 in 10 pixels idle. In other scenes this was 10–40% slower, so there paths go straight through.
+- Bound every loop. A ray that never finished hung the page, and the GPU seemed to stay busy even after the browser closed.
+- Light too dim to see gets a shadow ray only sometimes, and counts for more when it does (`SHADOW_WORTH`), which keeps the average right.
 - The trace shader uses all 8 storage buffers, the default limit and all that phones may offer. Pack new data into spare channels or existing buffers.
 - `Params` in `shaders/common.js` must match `writeParams` in `renderer.js`, including the size, a multiple of 16 bytes.
 - WGSL reserves `filter`, `common`, `smooth` and `flat`, and its `max` takes two arguments.
-- Teapots, diamonds and fractals go last in the objects buffer and have their own loop in `intersect`. Adding them to the main loop made every scene slower.
+- Teapots, diamonds and fractals go last in the objects buffer and have their own loop in `advanceRay`. Adding them to the main loop made every scene slower.
 - Camera paths and photons split light through `causticState`, `isSmooth` and `glossyShare`. Change one side and the other must match, or check with the white furnace.
 - Photons from far lights are snapped back onto spheres and plates because of float error.
 - `box` leaves out the bottom of boxes that sit on something. Floating boxes need `floating`, or shadow rays leak in.
@@ -87,4 +91,5 @@ cornell, veach (Veach's MIS test), shafts (fog through blinds, the default), cau
 - **Speed**: with `noise=0`, compare the spp gained between two readings a few seconds apart. Alternate A, B, A, B, since the GPU slows as it warms.
 - **Correctness**: render to a fixed `spp` with `noise=0` and no denoising, glow, vignette, grain or aberration, then compare mean brightness. A faster change that shifts the mean is a bug.
 - **Materials**: in a white furnace (radius-1000 white light, `tone=clip`, `exposure=-1`, no detail), every object should match the background. Brighter means a material creates energy.
+- **Noise** in the planet scenes comes from rare, bright glints, so a few dozen samples miss most of it and make a change look better than it is. Compare 500 or more. Ending deep paths early looked twice as good with 63 samples, and lost with 1,000. (Picking points in the air by its density didn't help either: the dense air is mostly in shadow.)
 - Shader errors appear in the stats line. A blank image with no message there is a logic bug.

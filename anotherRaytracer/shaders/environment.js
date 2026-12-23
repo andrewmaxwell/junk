@@ -1,7 +1,7 @@
 export const environment = /* wgsl */ `
 // The infinite light occupies slot zero when an HDR table is present.
 fn isEnvironment(light: u32) -> bool {
-  return params.envWidth > 0u && light == 0u;
+  return HAS_ENVIRONMENT && params.envWidth > 0u && light == 0u;
 }
 
 fn envUV(d: vec3f) -> vec2f {

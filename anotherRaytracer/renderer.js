@@ -5,9 +5,12 @@ import {whiteBalance} from './photography.js';
 import {albedoTable} from './ggx.js';
 import {settings, toneCurves, view} from './settings.js';
 import {
+  DIAMOND,
   GLASS,
   LIGHT,
+  MANDELBULB,
   PLATE,
+  TEAPOT,
   isBounded,
   packHierarchy,
   packObjects,
@@ -24,7 +27,7 @@ import {
   PHOTON_MAP_SIZE,
   photonShader,
 } from './shaders/photons.js';
-import {photonEmitters} from './photons.js';
+import {isSmooth, photonEmitters} from './photons.js';
 import {packDiamond} from './diamond.js';
 import {packTeapot} from './teapot.js';
 
@@ -125,14 +128,19 @@ const compile = (code) => {
   return module;
 };
 
-/** @type {(module: GPUShaderModule, entryPoint?: string) => GPUComputePipeline} */
-const computePipeline = (module, entryPoint) =>
+/** @type {(module: GPUShaderModule, entryPoint?: string, constants?: Record<string, number>) => GPUComputePipeline} */
+const computePipeline = (module, entryPoint, constants) =>
   device.createComputePipeline({
     layout: 'auto',
-    compute: {module, entryPoint},
+    compute: {module, entryPoint, constants},
   });
-const tracePipeline = computePipeline(compile(traceShader));
-const photonPipeline = computePipeline(compile(photonShader));
+const traceModule = compile(traceShader);
+const photonModule = compile(photonShader);
+/** These two, compiled for what's in the scene; see fitPipelines */
+/** @type {GPUComputePipeline} */
+let tracePipeline;
+/** @type {GPUComputePipeline} */
+let photonPipeline;
 const tilePipeline = computePipeline(compile(tileShader));
 const displayModule = compile(displayShader);
 const displayPipeline = device.createRenderPipeline({
@@ -315,7 +323,13 @@ const bindGroup = (pipeline, buffers) =>
 
 /** Makes the bind groups, once every buffer they need exists */
 const bind = () => {
-  if (!objectBuffer || !tablesBuffer || !pairsBuffer || !pixelBuffers.sums) {
+  if (
+    !tracePipeline ||
+    !objectBuffer ||
+    !tablesBuffer ||
+    !pairsBuffer ||
+    !pixelBuffers.sums
+  ) {
     return;
   }
   const {sums, moments, tiles, small, rows, glow} = pixelBuffers;
@@ -560,6 +574,35 @@ export const setTables = (
   bind();
 };
 
+/** What's in the scene, as the overrides in shaders/geometry.js */
+const sceneFeatures = () => {
+  /** @type {(test: (o: import('./shapes.js').Shape) => boolean) => number} */
+  const has = (test) => +worldObjects.some(test);
+  return {
+    HAS_PLATES: has((o) => o.shape === PLATE),
+    HAS_TEAPOTS: has((o) => o.shape === TEAPOT),
+    HAS_DIAMONDS: has((o) => o.shape === DIAMOND),
+    HAS_BULBS: has((o) => o.shape === MANDELBULB),
+    HAS_FIELDS: has((o) => o.shape > DIAMOND && o.shape !== MANDELBULB),
+    HAS_SMOOTH: has(isSmooth),
+    HAS_PHOTONS: +(settings.photons && pairCount > 0),
+    HAS_DETAIL: +(settings.detail > 0),
+    HAS_HIERARCHY: +(objectNodes !== 0xffffffff),
+    HAS_ENVIRONMENT: +(envWidth > 0),
+  };
+};
+let fittedTo = '';
+/** Compiles the tracing shaders for what's in the scene, if that changed */
+const fitPipelines = () => {
+  const features = sceneFeatures();
+  const key = Object.values(features).join('');
+  if (key === fittedTo) return;
+  fittedTo = key;
+  tracePipeline = computePipeline(traceModule, undefined, features);
+  photonPipeline = computePipeline(photonModule, undefined, features);
+  bind();
+};
+
 let frame = 0;
 let randomSeed = 0;
 export let samplesPerPixel = 0;
@@ -737,12 +780,22 @@ const writeParams = (
   device.queue.writeBuffer(paramsBuffer, 0, paramsData);
 };
 
-// Split expensive stills into tile-aligned bands. Motion keeps its low-res
-// history and uses one dispatch to minimise interaction latency.
+// Split expensive stills into tile-aligned bands of about this many samples.
+// Motion keeps its low-res history and uses one dispatch to minimise
+// interaction latency.
+const BAND_SAMPLES = 400000;
+const isBanded = () => !navigating && width * height > BAND_SAMPLES;
 const batchRows = () =>
-  navigating
-    ? Math.ceil(height / 8)
-    : Math.max(1, Math.floor(400000 / (width * 8)));
+  isBanded()
+    ? Math.max(1, Math.floor(BAND_SAMPLES / (width * 8 * samplesPerFrame)))
+    : Math.ceil(height / 8);
+/**
+ * Samples per sweep of bands, doubling up to this. The more each pixel takes
+ * at once, the less the GPU waits for its longest paths (see main in
+ * shaders/trace.js). With photons it stays at one, since a sweep shares one
+ * photon map, and fresh ones are what smooths caustics.
+ */
+const SWEEP_SAMPLES = 16;
 
 /** Adds samples, then shows them. With trace false, only shows them. */
 const render = (
@@ -754,6 +807,7 @@ const render = (
   if (trace && rowOffset === 0) {
     sweepSeed = randomSeed++;
     sweepGeneration = restarts;
+    fitPipelines();
   }
   writeParams(v, hdr, !v.exporting);
   const encoder = device.createCommandEncoder();
@@ -924,7 +978,11 @@ export const step = (/** @type {() => FrameView} */ describe) => {
   wasStopped = stopped;
   if (framesInFlight < 2 && !stopped) {
     if (rowOffset === 0) {
-      if (moving || batchRows() * 8 < height) samplesPerFrame = 1;
+      if (moving || (isBanded() && settings.photons && pairCount)) {
+        samplesPerFrame = 1;
+      } else if (isBanded() && frame) {
+        samplesPerFrame = Math.min(2 * samplesPerFrame, SWEEP_SAMPLES);
+      }
       samplesPerFrame = Math.min(
         samplesPerFrame,
         settings.spp - samplesPerPixel,
@@ -945,12 +1003,7 @@ export const step = (/** @type {() => FrameView} */ describe) => {
       const now = performance.now();
       const ms = now - Math.max(submitted, lastDone);
       lastDone = now;
-      if (
-        wasMoving ||
-        generation !== restarts ||
-        rowOffset ||
-        batchRows() * 8 < height
-      )
+      if (wasMoving || generation !== restarts || rowOffset || isBanded())
         return;
       if (ms < 25) samplesPerFrame++;
       else if (ms > 40) samplesPerFrame = Math.max(1, samplesPerFrame - 1);

@@ -17,8 +17,17 @@ const BULB_REACH = 1.3;
 
 const BULB_ITERATIONS = 8;
 
+fn isBulb(s: Shape) -> bool {
+  return HAS_BULBS && i32(s.normalShape.w) == MANDELBULB;
+}
+
+/** Whether s is found by its distance, a step at a time */
+fn isField(s: Shape) -> bool {
+  return (HAS_BULBS || HAS_FIELDS) && i32(s.normalShape.w) >= SPONGE;
+}
+
 fn isPlanet(s: Shape) -> bool {
-  return params.atmosphere.w > 0. && i32(s.finish.z) == params.planetId && i32(s.normalShape.w) == MANDELBULB;
+  return params.atmosphere.w > 0. && i32(s.finish.z) == params.planetId && isBulb(s);
 }
 
 /**
@@ -52,7 +61,7 @@ const BULB_STEPS = 1000;
  * approaching.
  */
 fn surfaceLift(s: Shape, p: vec3f) -> f32 {
-  if (i32(s.normalShape.w) != MANDELBULB) { return EPSILON; }
+  if (!isBulb(s)) { return EPSILON; }
   return min(EPSILON, 2. * bulbHit(length(p - params.camPos), s.centerRadius.w));
 }
 
@@ -109,6 +118,11 @@ var<private> bulbInside: bool;
 /** Most halvings of a step that landed inside a Mandelbulb */
 const CROSSING_HALVINGS = 24;
 
+/** The square of x + iy */
+fn squared(c: vec2f) -> vec2f {
+  return vec2f(c.x * c.x - c.y * c.y, 2. * c.x * c.y);
+}
+
 /**
  * Distance from p to the Mandelbulb of this power, at most: the Mandelbrot
  * set's z -> z^2 + c in 3D, raising a point to a power by multiplying its
@@ -118,19 +132,31 @@ const CROSSING_HALVINGS = 24;
 fn bulbDistance(p: vec3f, power: f32) -> f32 {
   var z = p;
   var dr = 1.;
-  var r = length(z);
-  bulbTrap = vec4f(abs(z), r * r);
-  for (var i = 0; i < BULB_ITERATIONS && r <= 2.; i++) {
-    r = max(r,1e-15);
-    let theta = atan2(length(z.xz), z.y) * power;
-    let phi = atan2(z.z, z.x) * power;
-    dr = pow(r, power - 1.) * power * dr + 1.;
-    z = pow(r, power) * vec3f(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)) + p;
-    r = length(z);
-    bulbTrap = min(bulbTrap, vec4f(abs(z), r * r));
+  var r2 = dot(z, z);
+  bulbTrap = vec4f(abs(z), r2);
+  for (var i = 0; i < BULB_ITERATIONS && r2 <= 4.; i++) {
+    let r = sqrt(max(r2, 1e-30));
+    let around = length(z.xz);
+    if (power == 8.) {
+      // Squaring a complex number doubles its angle, so squaring three times
+      // multiplies both angles by 8 without the trigonometry below, which
+      // took a third of the time
+      let a = squared(squared(squared(vec2f(z.y, around))));
+      let b = squared(squared(squared(z.xz / max(around, 1e-20))));
+      dr = 8. * r2 * r2 * r2 * r * dr + 1.;
+      z = vec3f(a.y * b.x, a.x, a.y * b.y) + p;
+    } else {
+      let theta = atan2(around, z.y) * power;
+      let phi = atan2(z.z, z.x) * power;
+      dr = pow(r, power - 1.) * power * dr + 1.;
+      z = pow(r, power) * vec3f(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)) + p;
+    }
+    r2 = dot(z, z);
+    bulbTrap = min(bulbTrap, vec4f(abs(z), r2));
   }
-  bulbInside = r <= 2.;
-  return 0.5 * log(max(r,1e-15)) * r / dr;
+  bulbInside = r2 <= 4.;
+  let r = sqrt(max(r2, 1e-30));
+  return 0.5 * log(r) * r / dr;
 }
 
 
@@ -187,6 +213,10 @@ fn foldedDistance(kind: i32, p: vec3f, levels: i32) -> f32 {
 }
 
 fn boundedDistance(p: vec3f, s: Shape) -> f32 {
+  // Without others, every field is a bulb
+  if (HAS_BULBS && (!HAS_FIELDS || i32(s.normalShape.w) == MANDELBULB)) {
+    return bulbDistance(p * BULB_REACH, s.uHalf.w) / BULB_REACH;
+  }
   let kind = i32(s.normalShape.w);
   if (kind >= TETRA) {return foldedDistance(kind,p,clamp(i32(s.uHalf.w),0,18));}
   if (kind >= BOX) {
@@ -200,22 +230,42 @@ fn boundedDistance(p: vec3f, s: Shape) -> f32 {
     // A capsule is a cylinder with the rim rounded all the way to its axis.
     return length(max(q,vec2f(0.))) + min(max(q.x,q.y),0.) - b;
   }
-  if (i32(s.normalShape.w) == MANDELBULB) {
-    return bulbDistance(p * BULB_REACH, s.uHalf.w) / BULB_REACH;
-  }
   return spongeDistance(p / SPONGE_HALF, i32(s.uHalf.w)) * SPONGE_HALF;
 }
 
 
 /**
- * Where a ray from o in unit direction d first hits distance field s, if that's
- * before tMax; otherwise tMax. It steps through its ball by the distance
- * to the surface, on whichever side the ray starts, so from inside glass
- * it finds where the ray leaves. A hit is where it gets close while
- * approaching, so a ray leaving the surface at a glancing angle doesn't
- * hit where it started.
+ * A ray on its way to a distance field s, from where it enters its ball. It
+ * steps by the distance to the surface, on whichever side the ray starts,
+ * so from inside glass it finds where the ray leaves. A hit is where it gets
+ * close while approaching, so a ray leaving the surface at a glancing angle
+ * doesn't hit where it started. It's kept here so that marches can pause:
+ * see advanceRay in geometry.js.
  */
-fn intersectDistance(o: vec3f, d: vec3f, s: Shape, tMax: f32) -> f32 {
+struct March {
+  // Start and direction, in s's own space, with distances in its radii
+  start: vec3f,
+  dir: vec3f,
+  // From the ray's origin to start, and from start to where it leaves the
+  // ball or passes something closer
+  enter: f32,
+  leave: f32,
+  // How far the ray's path had come from the camera at its origin, roughly
+  behind: f32,
+  // -1 if it started inside
+  side: f32,
+  t: f32,
+  // Where the step before began, and its distance
+  before: f32,
+  last: f32,
+  // Once a step has crossed into a Mandelbulb, how far in it's known to be
+  crossed: f32,
+  steps: i32,
+}
+var<private> march: March;
+
+/** Sets march up. False if the ray misses s's ball, or only gets there after tMax. */
+fn startMarch(o: vec3f, d: vec3f, s: Shape, tMax: f32) -> bool {
   let r = s.centerRadius.w;
   let own = ownSpace(o, d, s);
   // In its own space, with a unit direction: own distances are r times
@@ -223,44 +273,52 @@ fn intersectDistance(o: vec3f, d: vec3f, s: Shape, tMax: f32) -> f32 {
   let u = own[1] * r;
   let b = dot(own[0], u);
   let det = b * b - dot(own[0], own[0]) + 1.;
-  if (det < 0.) { return tMax; }
+  if (det < 0.) { return false; }
   let enter = max(0., -b - sqrt(det));
-  let leave = min(-b + sqrt(det), tMax / r);
+  let leave = min(-b + sqrt(det), tMax / r) - enter;
   // Marching from where it enters the ball, not from o, which may be far
-  // off, so 32-bit floats keep their precision near the surface
-  let start = own[0] + u * enter;
-  let side = select(1., -1., enter == 0. && boundedDistance(start, s) < 0.);
-  let bulb = i32(s.normalShape.w) == MANDELBULB;
-  // How far the ray's path has come from the camera: from a bounce, about
-  // as far as the camera sees o, plus this ray's way
-  let behind = length(o - params.camPos);
-  let steps = select(FRACTAL_STEPS, BULB_STEPS, bulb);
-  var tolerance = select(FRACTAL_HIT, max(FRACTAL_HIT, 0.0002*r), i32(s.normalShape.w)==JULIA);
-  var t = 0.;
-  var before = 0.;
-  var last = 1e30;
-  for (var i = 0; i < steps && enter + t < leave; i++) {
-    if (bulb) { tolerance = bulbHit(behind + (enter + t) * r, r); }
-    let dist = side * boundedDistance(start + u * t, s) * r;
-    // Close up, a Mandelbulb's distance can overstate several times over,
-    // so a step can land inside it, where the distance means nothing.
-    // Halve the step back to where the ray crossed in.
-    if (bulb && bulbInside && i > 0) {
-      var outside = before;
-      var inside = t;
-      for (var k = 0; k < CROSSING_HALVINGS && (inside - outside) * r > tolerance; k++) {
-        let mid = 0.5 * (outside + inside);
-        _ = boundedDistance(start + u * mid, s);
-        if (bulbInside) { inside = mid; } else { outside = mid; }
-      }
-      return (enter + outside) * r;
+  // off, so 32-bit floats keep their precision near the surface. From a
+  // bounce, o is about as far along the path as the camera sees it.
+  march = March(own[0] + u * enter, u, enter, leave, length(o - params.camPos), 1., 0., 0., 1e30, 0., 0);
+  return leave > 0.;
+}
+
+/**
+ * Takes one step of the march toward s. True once it's over, with where it
+ * hit in march.before, or a march.crossed of 0 if it didn't.
+ */
+fn stepMarch(s: Shape) -> bool {
+  let r = s.centerRadius.w;
+  let kind = i32(s.normalShape.w);
+  let bulb = HAS_BULBS && (!HAS_FIELDS || kind == MANDELBULB);
+  let halving = march.crossed > 0.;
+  let at = select(march.t, 0.5 * (march.before + march.crossed), halving);
+  let raw = boundedDistance(march.start + march.dir * at, s) * r;
+  var tolerance = select(FRACTAL_HIT, max(FRACTAL_HIT, 0.0002 * r), kind == JULIA);
+  if (bulb) { tolerance = bulbHit(march.behind + (march.enter + march.t) * r, r); }
+  march.steps++;
+  if (halving) {
+    if (bulbInside) { march.crossed = at; } else { march.before = at; }
+  } else {
+    if (march.steps == 1 && march.enter == 0. && raw < 0.) { march.side = -1.; }
+    let dist = march.side * raw;
+    if (march.steps > 1 && bulb && bulbInside) {
+      // Close up, a Mandelbulb's distance can overstate several times over,
+      // so a step can land inside it, where the distance means nothing.
+      // Halve the step back to where the ray crossed in.
+      march.crossed = at;
+      march.steps = BULB_STEPS - CROSSING_HALVINGS;
+    } else if (march.steps > 1 && dist < tolerance && dist <= march.last) {
+      march.before = at;
+      march.crossed = at;
+    } else {
+      march.last = dist;
+      march.before = at;
+      march.t += max(dist * select(1., ${BULB_STRIDE}, bulb), tolerance) / r;
+      return march.t >= march.leave || march.steps >= select(FRACTAL_STEPS, BULB_STEPS, bulb);
     }
-    if (dist < tolerance && dist <= last && i > 0) { return (enter + t) * r; }
-    last = dist;
-    before = t;
-    t += max(dist * select(1., ${BULB_STRIDE}, bulb), tolerance) / r;
   }
-  return tMax;
+  return (march.crossed - march.before) * r <= tolerance || march.steps >= BULB_STEPS;
 }
 
 
@@ -274,7 +332,7 @@ fn distanceNormal(s: Shape, p: vec3f) -> vec3f {
   let q = ownSpace(p, vec3f(0.), s)[0];
   let r = s.centerRadius.w;
   let bulb = 0.5 * bulbHit(length(p - params.camPos), r) / r;
-  let base = select(0.5 * FRACTAL_HIT / r, bulb, i32(s.normalShape.w) == MANDELBULB);
+  let base = select(0.5 * FRACTAL_HIT / r, bulb, isBulb(s));
   let h = select(base,max(base,0.0001),i32(s.normalShape.w)==JULIA);
   // Central differences cancel the tetrahedron's directional bias at
   // extreme magnification. Don't let the stencil collapse below float noise.

@@ -332,13 +332,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       p = objects[s].centerRadius.xyz + sn * objects[s].centerRadius.w;
     } else if (isPlate(s)) {
       p -= sn * dot(p - objects[s].centerRadius.xyz, sn);
-    } else if (i32(objects[s].normalShape.w) == TEAPOT) {
+    } else if (HAS_TEAPOTS && i32(objects[s].normalShape.w) == TEAPOT) {
       sn = teapotNormal(objects[s], tri, bary, true);
       facet = teapotNormal(objects[s], tri, bary, false);
-    } else if (i32(objects[s].normalShape.w) == DIAMOND) {
+    } else if (HAS_DIAMONDS && i32(objects[s].normalShape.w) == DIAMOND) {
       sn = diamondNormal(objects[s], tri);
       facet = sn;
-    } else if (i32(objects[s].normalShape.w) >= SPONGE) {
+    } else if (isField(objects[s])) {
       sn = distanceNormal(objects[s], p);
       facet = sn;
     }

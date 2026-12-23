@@ -7,6 +7,24 @@ import {fractals} from './fractals.js';
 export const geometry = /* wgsl */ `${fractals}
 const EPSILON = 1e-3;
 
+// What the scene has. The renderer compiles the shader anew for each mix
+// (sceneFeatures in renderer.js), leaving out the code for the rest: even
+// code that never runs takes registers, and without it the planet scene is
+// 1.4 times as fast.
+override HAS_PLATES = true;
+override HAS_TEAPOTS = true;
+override HAS_DIAMONDS = true;
+override HAS_BULBS = true;
+/** Distance fields that aren't Mandelbulbs: other fractals and rounded solids */
+override HAS_FIELDS = true;
+/** Glass or smooth mirrors */
+override HAS_SMOOTH = true;
+override HAS_PHOTONS = true;
+/** Surface detail: bumps and finishes */
+override HAS_DETAIL = true;
+override HAS_HIERARCHY = true;
+override HAS_ENVIRONMENT = true;
+
 
 // Shapes
 const SPHERE = 0;
@@ -43,11 +61,11 @@ struct Shape {
 
 
 
-/** Distance to the hit found by the last call to intersect */
+/** Distance to the hit found by the last ray traced */
 var<private> hitDist: f32;
 
 /**
- * Where the last call to intersect hit, if it was a teapot: which triangle,
+ * Where the last ray traced hit, if it was a teapot: which triangle,
  * and how far toward its second and third corners. For a diamond, which
  * facet.
  */
@@ -159,7 +177,7 @@ fn ownSpace(o: vec3f, d: vec3f, s: Shape) -> array<vec3f, 2> {
   let x = s.uHalf.xyz;
   let y = s.vHalf.xyz;
   let z = s.normalShape.xyz;
-  if (i32(s.normalShape.w) == MANDELBULB && s.dimensions.w == 1.) {
+  if (isBulb(s) && s.dimensions.w == 1.) {
     let basis = transpose(mat3x3f(x,y,z));
     return array(s.dimensions.xyz + (basis * o)/r, (basis * d)/r);
   }
@@ -216,11 +234,11 @@ fn diamondNormal(s: Shape, facet: u32) -> vec3f {
 
 /** Where a ray hits ball or plate i, or 1e30 if it misses */
 fn hitSimple(i: u32, o: vec3f, d: vec3f) -> f32 {
-  if (i == 0u && params.envWidth > 0u) { return 1e30; }
+  if (HAS_ENVIRONMENT && i == 0u && params.envWidth > 0u) { return 1e30; }
   let s = objects[i];
   let p = s.centerRadius.xyz - o;
   var t: f32;
-  if (i32(s.normalShape.w) == SPHERE) {
+  if (!HAS_PLATES || i32(s.normalShape.w) == SPHERE) {
     let r = s.centerRadius.w;
     let b = dot(p, d);
     var det = b * b - dot(p, p) + r * r;
@@ -320,51 +338,107 @@ fn intersectHierarchy(o: vec3f, d: vec3f) -> i32 {
 }
 
 
-/** Index of the closest object hit by a ray, or -1. Sets hitDist. */
-fn intersect(o: vec3f, d: vec3f) -> i32 {
-  var hit = -1;
+/**
+ * The ray being traced, and the closest object it has hit so far, or -1, at
+ * hitDist. Fractals can take a ray hundreds of steps to reach, and the GPU
+ * runs pixels in groups that wait for each other, so a ray is traced a few
+ * steps at a time (advanceRay), and pixels whose rays are done can go on to
+ * their next ones meanwhile. See main in trace.js.
+ */
+var<private> rayStart: vec3f;
+var<private> rayDir: vec3f;
+var<private> rayHit: i32;
+/** The next teapot, diamond or fractal to test */
+var<private> nextBounded: u32;
+/** The fractal being marched toward, or NONE */
+var<private> marching: u32;
+
+/**
+ * Whether rays pause: only for Mandelbulbs, which are slow enough to reach
+ * for it to be worth it. Other scenes got a third slower.
+ */
+override PAUSES = HAS_BULBS;
+/** Steps toward a fractal at a time, if rays pause */
+const MARCH_STEPS = 16;
+
+/** Starts tracing a ray, testing the balls and plates */
+fn startRay(o: vec3f, d: vec3f) {
+  rayStart = o;
+  rayDir = d;
+  rayHit = -1;
   hitDist = 1e30;
-  if (params.objectNodes != NONE) {
-    hit = intersectHierarchy(o, d);
+  nextBounded = params.objectCount;
+  marching = NONE;
+  if (HAS_HIERARCHY && params.objectNodes != NONE) {
+    rayHit = intersectHierarchy(o, d);
   } else {
     for (var i = 0u; i < params.objectCount; i++) {
       let t = hitSimple(i, o, d);
       if (t < hitDist) {
         hitDist = t;
-        hit = i32(i);
+        rayHit = i32(i);
       }
     }
   }
+}
+
+/** Traces the ray further. True once rayHit and hitDist are what it hits. */
+fn advanceRay() -> bool {
+  let end = params.objectCount + params.boundedCount;
   // Teapots, diamonds and fractals, in a loop of their own: a third kind of shape in
-  // the loop above made every scene 8% slower, teapots or not.
-  for (var i = params.objectCount; i < params.objectCount + params.boundedCount; i++) {
+  // startRay's loop made every scene 8% slower, teapots or not.
+  while (marching == NONE && nextBounded < end) {
+    let i = nextBounded;
+    nextBounded++;
     let s = objects[i];
     // Each fits in its ball, so only rays that hit that, before anything
     // closer, look further
-    let p = s.centerRadius.xyz - o;
+    let p = s.centerRadius.xyz - rayStart;
     let r = s.centerRadius.w;
-    let b = dot(p, d);
+    let b = dot(p, rayDir);
     let det = b * b - dot(p, p) + r * r;
-    if (det < 0. || b + sqrt(det) <= EPSILON || b - sqrt(det) >= hitDist) { continue; }
-    var t: f32;
-    let kind = i32(s.normalShape.w);
-    if (kind == DIAMOND) {
-      t = intersectDiamond(o, d, s, hitDist);
-    } else if (kind >= SPONGE) {
-      t = intersectDistance(o, d, s, hitDist);
-    } else {
-      t = intersectTeapot(o, d, s, hitDist);
-    }
-    if (t < hitDist) {
-      hitDist = t;
-      hit = i32(i);
+    if (det >= 0. && b + sqrt(det) > EPSILON && b - sqrt(det) < hitDist) {
+      let kind = i32(s.normalShape.w);
+      if (isField(s)) {
+        if (startMarch(rayStart, rayDir, s, hitDist)) { marching = i; }
+      } else {
+        var t = hitDist;
+        if (HAS_DIAMONDS && kind == DIAMOND) {
+          t = intersectDiamond(rayStart, rayDir, s, hitDist);
+        } else if (HAS_TEAPOTS) {
+          t = intersectTeapot(rayStart, rayDir, s, hitDist);
+        }
+        if (t < hitDist) {
+          hitDist = t;
+          rayHit = i32(i);
+        }
+      }
     }
   }
-  if (hit < 0 && params.envWidth > 0u) {
+  if ((HAS_BULBS || HAS_FIELDS) && marching != NONE) {
+    let s = objects[marching];
+    var done = false;
+    for (var k = 0; (k < MARCH_STEPS || !PAUSES) && !done; k++) { done = stepMarch(s); }
+    if (!done) { return false; }
+    if (march.crossed > 0.) {
+      hitDist = (march.enter + march.before) * s.centerRadius.w;
+      rayHit = i32(marching);
+    }
+    marching = NONE;
+    if (nextBounded < end) { return false; }
+  }
+  if (HAS_ENVIRONMENT && rayHit < 0 && params.envWidth > 0u) {
     hitDist = objects[0].centerRadius.w;
-    return 0;
+    rayHit = 0;
   }
-  return hit;
+  return true;
+}
+
+/** Index of the closest object hit by a ray, or -1. Sets hitDist. */
+fn intersect(o: vec3f, d: vec3f) -> i32 {
+  startRay(o, d);
+  while (!advanceRay()) {}
+  return rayHit;
 }
 
 
@@ -385,6 +459,6 @@ fn directionAround(w: vec3f, cosA: f32, phi: f32) -> vec3f {
 
 
 fn isPlate(s: u32) -> bool {
-  return i32(objects[s].normalShape.w) == PLATE;
+  return HAS_PLATES && i32(objects[s].normalShape.w) == PLATE;
 }
 `;

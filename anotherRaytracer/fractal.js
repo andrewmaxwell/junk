@@ -1,7 +1,7 @@
 // Fractals. They have no surface to solve
 // for, only a distance estimate: how far a point is from the fractal, at
 // most. A ray steps forward by that much until it's nearly touching
-// (sphere tracing). The shader traces them as `intersectDistance` in
+// (sphere tracing). The shader traces them as `stepMarch` in
 // shaders/fractals.js; this is the same, for picking.
 
 import {dot} from './vec.js';

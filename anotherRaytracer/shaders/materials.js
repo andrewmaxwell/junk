@@ -21,6 +21,7 @@ const LIGHT = 3;
  * tilted at random.
  */
 fn isSmooth(s: u32) -> bool {
+  if (!HAS_SMOOTH) { return false; }
   let material = i32(objects[s].colorMaterial.w);
   return material == GLASS || (material == MIRROR && objects[s].surface.y == 0.);
 }
@@ -28,11 +29,11 @@ fn isSmooth(s: u32) -> bool {
 
 /**
  * Glass plates: thin panes. Light goes straight through flat ones, so
- * shadow rays see through them too (lightVisibility). Rough ones are wavy,
+ * shadow rays see through them too (finishShadow). Rough ones are wavy,
  * like old glass, and bend it (paneSlope).
  */
 fn isPane(s: u32) -> bool {
-  return i32(objects[s].colorMaterial.w) == GLASS && isPlate(s);
+  return HAS_SMOOTH && isPlate(s) && i32(objects[s].colorMaterial.w) == GLASS;
 }
 
 

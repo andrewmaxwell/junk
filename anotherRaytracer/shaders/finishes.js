@@ -70,7 +70,7 @@ fn surfaceAt(s: u32, p: vec3f, n: vec3f, v: vec3f, depth: i32) -> Surface {
   // Mandelbulbs' colors are their shape's, not surface detail, so they
   // don't need it
   if (kind == FINISH_FRACTAL) {
-    if (i32(obj.normalShape.w) == MANDELBULB) {
+    if (isBulb(obj)) {
       surf.color = fractalColor(obj, p, n);
       if (planet && params.minerals > 0.) {
         // Read the orbit left by fractalColor. Pale, matte outcrops
@@ -85,7 +85,7 @@ fn surfaceAt(s: u32, p: vec3f, n: vec3f, v: vec3f, depth: i32) -> Surface {
     }
     return surf;
   }
-  if (params.detail <= 0.) { return surf; }
+  if (!HAS_DETAIL || params.detail <= 0.) { return surf; }
   if (kind == FINISH_PLAIN) {
     if (depth < 2 && i32(obj.colorMaterial.w) == DIFFUSE) { surf.normal = bumpNormal(n,p); }
     return surf;

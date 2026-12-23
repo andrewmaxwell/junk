@@ -133,7 +133,7 @@ struct Params {
   photonRadius: f32,
   /** One photon's power, roughly: all their power over how many there are */
   photonPower: f32,
-  /** How many glass plates there are, which shadow rays see through (lightVisibility) */
+  /** How many glass plates there are, which shadow rays see through (finishShadow) */
   paneCount: u32,
   /** How many of a path's scatters gather photons (Scene.gathers in scenes.js) */
   gathers: u32,
