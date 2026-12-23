@@ -1,0 +1,17 @@
+{
+ "name": "mid_1_lr",
+ "time": "2026-12-23 10:41:54",
+ "order": [
+  "left",
+  "right"
+ ],
+ "level_db": -15,
+ "note": "middle seat, same mic position as mid_1",
+ "flags": [],
+ "lead": 2.0,
+ "gap": 2.0,
+ "f1": 22.0,
+ "f2": 20000.0,
+ "dur": 4.0,
+ "cal": "7209979.txt"
+}
