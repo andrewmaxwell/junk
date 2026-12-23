@@ -4,7 +4,7 @@
 /preamp +0.0 OFF OFF 24  66
 /gate OFF GATE -80.0 60.0 1  502  983 0
 /gate/filter OFF 3.0 990.9
-/dyn ON COMP PEAK LIN -35.5 3.0 2 0.00 8 0.05   9 POST 0 100 OFF
+/dyn ON COMP PEAK LIN -35.5 3.0 2 0.00 8 0.05  124 POST 0 100 OFF
 /dyn/filter OFF 3.0 1k66
 /eq ON
 /eq/1 VEQ 120.5 +3.00 0.7

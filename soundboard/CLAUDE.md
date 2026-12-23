@@ -49,6 +49,8 @@ The X32 is at **10.0.0.100** (X32-03-4A-B5, firmware 4.00), OSC over UDP port 10
 
 Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As of 2026-12-23: `2026_12_13` in slot 0, `2026_12_20` in 1, `2026_12_23` in 2.
 
+**Not on the board yet (changed in the files on 2026-12-23, after the last push):** ch 14's compressor release in `master.scn`, and presets 001–004, 037 and 041. Write those presets with `putpresets.mjs` before running `getpresets.mjs`, which would overwrite them with the board's old ones. Delete this paragraph once they're on.
+
 ## Reading .scn lines (easy to get wrong)
 
 - `/config/chlink`: 16 entries, **one per pair of channels**. Entry 9 is ch 17/18, not ch 9. `auxlink`, `buslink` and the others work the same way.
@@ -95,7 +97,7 @@ Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As 
 - The vocal delay adds depth without more wash: 135 ms, 16% feedback, 196 Hz to 5 kHz. It hasn't been tuned by ear on the stream yet.
 
 ### Channels
-- **Speech mics (ch 1/2):** the deep EQ cuts came from an October 2026 ring-out and have been made shallower by hand since. Leave them unless voices sound thin.
+- **Speech mics (ch 1/2):** the deep EQ cuts came from an October 2026 ring-out and have been made shallower by hand since. Leave them unless voices sound thin. Every speaker's compressor comes after the EQ, so the frequencies being cut don't set it off.
 - **Piano (ch 12/13):**
   - Gains are +27.5 and +32. At +34/+40.5 they fed back as soon as they were unmuted.
   - Both gates only quiet the room between pieces: −62, 12 dB, 1.5 s release. More range or a faster release cuts off held chords.
@@ -103,6 +105,7 @@ Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As 
   - Piano High has a 101 Hz low cut, because bass is what it picks up most from the speakers. Piano Low covers the low notes and has none.
 - **Cello (ch 11):** gain +35. The gate (−60.5) is deliberate, for room noise. The −4.75 dB shelf at 5.57 kHz was set by Ryan and the team; an old boost overwrote it once by mistake.
 - **Violin (ch 10):** the low cut is 149 Hz, below its open G (196 Hz).
+- **Bass (ch 14):** the compressor's release is 124 ms in master and every bass preset. At 9 ms it was shorter than one cycle of a low E, which can add grit.
 - **LP-Guitar (ch 17):** gain +4, down from +30 on 2026-12-20.
 
 ## Presets

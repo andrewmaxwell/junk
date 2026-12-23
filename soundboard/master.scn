@@ -456,7 +456,7 @@
 /ch/14/preamp +0.0 OFF OFF 24  66
 /ch/14/gate OFF GATE -80.0 60.0 1  502  983 0
 /ch/14/gate/filter OFF 3.0 990.9
-/ch/14/dyn ON COMP PEAK LIN -35.5 3.0 2 0.00 8 0.05   9 POST 0 100 OFF
+/ch/14/dyn ON COMP PEAK LIN -35.5 3.0 2 0.00 8 0.05  124 POST 0 100 OFF
 /ch/14/dyn/filter OFF 3.0 1k66
 /ch/14/insert OFF POST OFF
 /ch/14/eq ON

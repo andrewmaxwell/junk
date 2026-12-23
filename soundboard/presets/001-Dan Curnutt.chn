@@ -4,7 +4,7 @@
 /preamp +0.0 OFF ON 24  92
 /gate OFF GATE -73.5 35.0 8  399  983 0
 /gate/filter ON LC12 112.5
-/dyn ON COMP PEAK LOG -40.5 3.0 3 0.50 35 1.00  151 PRE 0 75 ON
+/dyn ON COMP PEAK LOG -40.5 3.0 3 0.50 35 1.00  151 POST 0 75 ON
 /dyn/filter OFF 3.0 158.9
 /eq ON
 /eq/1 PEQ 133.7 -6.00 2.4
