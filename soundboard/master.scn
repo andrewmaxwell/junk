@@ -1456,12 +1456,12 @@
 /bus/01/dyn/filter OFF 3.0 990.9
 /bus/01/insert OFF PRE OFF
 /bus/01/eq ON
-/bus/01/eq/1 LShv 56.4 -15.0 2.0
-/bus/01/eq/2 PEQ 116.4 -1.00 2.0
-/bus/01/eq/3 PEQ 532.1 +0.25 2.0
-/bus/01/eq/4 PEQ 1k97 +0.00 2.0
-/bus/01/eq/5 PEQ 5k02 +0.00 2.0
-/bus/01/eq/6 HShv 10k02 +0.00 2.0
+/bus/01/eq/1 LCut 79.6 +0.00 2.0
+/bus/01/eq/2 PEQ 143.2 -1.50 1.4
+/bus/01/eq/3 PEQ 339.6 +2.50 1.4
+/bus/01/eq/4 PEQ 863.0 -3.00 1.6
+/bus/01/eq/5 PEQ 1k84 +1.50 1.8
+/bus/01/eq/6 PEQ 7k60 -2.50 0.9
 /bus/01/mix ON   0.0 OFF +0 OFF   -oo
 /bus/01/mix/01 OFF   -oo +0 POST 0
 /bus/01/mix/02 OFF   -oo
