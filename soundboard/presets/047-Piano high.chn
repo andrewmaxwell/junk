@@ -1,7 +1,7 @@
 #4.0# 47 "Piano high" 0 %0011111100101001 1
 /config "Piano High" 27 WH
 /delay OFF   0.3
-/preamp +0.0 OFF OFF 24 101
+/preamp +0.0 OFF ON 24 101
 /gate ON GATE -62.0 12.0 1  502 1468 0
 /gate/filter OFF 3.0 3k55
 /dyn ON COMP RMS LIN -28.0 2.0 2 0.00 25 10.0  173 POST 0 100 OFF

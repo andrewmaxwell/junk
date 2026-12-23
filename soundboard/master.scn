@@ -421,7 +421,7 @@
 /ch/12/automix OFF -12.0
 /ch/13/config "Piano High" 27 WH 14
 /ch/13/delay OFF   0.3
-/ch/13/preamp +0.0 OFF OFF 24 101
+/ch/13/preamp +0.0 OFF ON 24 101
 /ch/13/gate ON GATE -62.0 12.0 1  502 1468 0
 /ch/13/gate/filter OFF 3.0 3k55
 /ch/13/dyn ON COMP RMS LIN -28.0 2.0 2 0.00 25 10.0  173 POST 0 100 OFF
