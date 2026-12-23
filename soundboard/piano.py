@@ -9,6 +9,7 @@ muted, and every setting is put back afterwards. --test says one sentence and pl
 """
 
 import argparse
+import contextlib
 import json
 import socket
 import subprocess
@@ -30,6 +31,12 @@ STEPS = [
     ('Now play loud. Hit handfuls of keys, low, then middle, then high.', 15),
     ('Hold the right pedal down, play a few keys, and let them fade all the way out. Do that twice.', 24),
     ('Last one. Play anything you like, at a normal volume.', 20),
+]
+
+
+CLIPS = [
+    ('Play loud, all over the keyboard, until the next beeps.', 13),
+    ('Play normally, all over the keyboard, until the next beeps.', 13),
 ]
 
 
@@ -55,6 +62,19 @@ def say(text):
     env = np.sqrt(np.convolve(y ** 2, np.ones(1500) / 1500, 'same')) + 0.03 * np.abs(y).max()
     y = np.tanh(0.45 * y / env)
     play(y / np.abs(y).max())
+
+
+def get_text(b, addr):
+    b.s.sendto(b.pad(addr.encode()), wedge.BOARD)
+    end = time.time() + 1
+    while time.time() < end:
+        try:
+            m = b.s.recv(4096)
+        except socket.timeout:
+            continue
+        if m.split(b'\0')[0] == addr.encode():
+            return m[(len(addr) // 4 + 1) * 4 + 4:].split(b'\0')[0].decode()
+    return None
 
 
 def watch(stop, log, t0):
@@ -86,9 +106,10 @@ def main():
     ap.add_argument('--test', action='store_true')
     ap.add_argument('--voice', type=float, default=0, help='Bluetooth send to the wedges, dB')
     ap.add_argument('--steps', type=int, nargs='+', help='only these steps, counting from 1')
+    ap.add_argument('--clip', type=int, choices=(1, 2), help='a short file holding only the playing: 1 loud, 2 normal')
     a = ap.parse_args()
     OUT.mkdir(exist_ok=True)
-    assert not (OUT / f'{a.name}.wav').exists(), 'pick another name'
+    assert not (OUT / f'{a.name}.json').exists(), 'pick another name'
     b = Board()
     assert b.get('/-stat/usbmounted') == 1, 'no USB stick in the board'
     assert b.get('/-stat/tape/state') == STOP, 'the USB recorder is busy'
@@ -103,18 +124,27 @@ def main():
         plan.append((f'/config/tape/{g}', 0.2))  # 0 dB; it's normally +7, which could clip loud playing
     before = [(p, b.get(p)) for p, _ in plan]
     print('recorder settings before:', before[-6:])
+    has_mic = any('UMIK-1' in d['name'] for d in sd.query_devices())
+    mic = sd.InputStream(device='UMIK-1', samplerate=SR, channels=1, dtype='float32', latency='high',
+                         callback=lambda d, *_: blocks.append(d.copy())) if has_mic else contextlib.nullcontext()
     blocks, log, marks, stop, t0 = [], [], [], threading.Event(), time.time()
     th = threading.Thread(target=watch, args=(stop, log, t0))
     steps = [('Testing the piano recorder. One, two, three.', 1)] if a.test else [STEPS[i - 1] for i in a.steps] if a.steps else STEPS
+    usb = None
     try:
         for p, v in plan:
             b.set(p, v)
         th.start()
-        with sd.InputStream(device='UMIK-1', samplerate=SR, channels=1, dtype='float32', latency='high',
-                            callback=lambda d, *_: blocks.append(d.copy())):
+        with mic:
+            if a.clip:  # talk first, so the file starts with the playing
+                steps = []
+                text, seconds = CLIPS[a.clip - 1]
+                play(beeps(1400, 1400))
+                say(text)
+                play(beeps(700))
             b.set('/-stat/tape/state', RECORD)
             marks.append(['record', round(time.time() - t0, 2)])
-            time.sleep(1)
+            time.sleep(seconds if a.clip else 1)
             for text, seconds in steps:
                 play(beeps(1400, 1400))
                 time.sleep(1.2)  # let the last notes stop before talking
@@ -124,11 +154,15 @@ def main():
                 time.sleep(seconds)
             b.s.sendto(b.pad(b'/-stat/tape/state') + b.pad(b',i') + b'\0\0\0\0', wedge.BOARD)
             marks.append(['stop', round(time.time() - t0, 2)])
-            if not a.test:
+            if a.clip:
+                play(beeps(1400, 1400))
+            elif not a.test:
                 play(beeps(1400, 1400))
                 say('All done. Thank you.')
         time.sleep(1)
         print('recorder state after stopping:', b.get('/-stat/tape/state'))
+        usb = get_text(b, '/-stat/tape/file')
+        print('recorded', usb)
         if a.test:
             b.set('/-stat/tape/state', PLAY)
             marks.append(['play', round(time.time() - t0, 2)])
@@ -142,7 +176,7 @@ def main():
         if blocks:
             wavfile.write(OUT / f'{a.name}.wav', SR, np.concatenate(blocks)[:, 0])
         (OUT / f'{a.name}.json').write_text(json.dumps(dict(
-            name=a.name, time=time.strftime('%Y-%m-%d %H:%M:%S'), marks=marks,
+            name=a.name, usb=usb, time=time.strftime('%Y-%m-%d %H:%M:%S'), marks=marks,
             columns='ch: t, low in/gate/comp, high in/gate/comp; usb: t, L, R', log=log)))
 
 
