@@ -41,7 +41,8 @@ Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, 
 - `python3 wedge.py NAME --bus 2 --eq off --send -3 --level -6` plays sweeps from the Mac over Bluetooth through one wedge and records the UMIK-1. Bluetooth goes only to that bus with its EQ bypassed, and the mains, subs and other wedge are muted; every setting is put back afterwards. Aim the mic at the wedge from ear height (it uses the 0° calibration file). Those levels gave about 75 dB SPL at 8 ft with the Mac's volume at 100. `--cues` speaks instructions through the wedge and measures several spots in one run.
 - The whole recordings are in `wedges/*.wav` (local only, not in git); `--analyze NAME` reworks them without sound. `python3 wedgeEq.py NAMES...` averages spots and suggests an EQ, though its treble cuts came out heavier than wanted, so treat it as a starting point.
 - The Bluetooth adapter plays about 0.3% slow and wanders from sweep to sweep. `wedge.py` corrects each sweep for that; a plain deconvolution smears. The Mac's left channel arrives on the board's "Bluetooth R" input (2026-12-23).
-- MON R without EQ, averaged over five spots (2026-12-23): +4 dB at 160 Hz, +2 at 0.8–1.3 kHz, −5 at 2 kHz, +2 at 6–10 kHz, and a narrow dip at 500 Hz that was left alone.
+- MON R without EQ, averaged over five spots (2026-12-23): +4 dB at 160 Hz, +2 at 0.8–1.3 kHz, −5 at 2 kHz, +2 at 6–10 kHz, and a narrow dip at 500 Hz that was left alone. Its EQ in master corrects that: low cut 80 Hz, −4 at 164, −2.5 at 1.06k, +3 at 2.11k, −2.5 at 7.6k. Andrew compared it with the old one by ear on music, with the mains off, and preferred it. Not yet tried with the mains on or with a live vocal mic (feedback).
+- `python3 wedgeCompare.py --bus 2` plays the Mac's audio through one wedge, switching every 15 s between master's EQ ("old") and the board's ("new").
 
 ## Reading .scn lines (easy to get wrong)
 
