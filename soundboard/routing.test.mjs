@@ -24,7 +24,7 @@ test('P16s keep the assigned channels and follow mute independently of fader', (
       /Muted/,
     );
   }
-  const plain = load('81626.scn').outputs.find(
+  const plain = load('scenes/10-81626.scn').outputs.find(
     (o) => o.kind === 'p16' && o.tap === '<-EQ',
   );
   assert.equal(
@@ -37,7 +37,7 @@ test('Crowd Mic is intentionally pre-fader with fader down', () => {
   assert.equal(blocked(s, s.sends[4].tap, true), '');
   assert.match(blocked(s, 'POST', false), /∞/);
   assert.deepEqual(auxChecks(master), []);
-  assert.ok(auxChecks(load('81626.scn')).length > 0);
+  assert.ok(auxChecks(load('scenes/10-81626.scn')).length > 0);
 });
 test('Aux Mix feeds both recorder tracks, USB 1–2 and analog outs post fader', () => {
   for (const [kind, numbers] of [

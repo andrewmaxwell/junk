@@ -1,120 +1,115 @@
 # soundboard
 
-Scene files and channel presets for the church's Behringer X32, plus a routing diagram page. It never goes on the homepage, so don't add a README.md or image.png.
+Scenes and channel presets for the church's Behringer X32, tools that talk to it, and a page that draws a scene's signal flow. It never goes on the homepage, so don't add a README.md or image.png.
 
-- `index.html` + `main.js` draw a zoomable SVG diagram of a scene (http://localhost:3000/soundboard/). Each input is a row of processing blocks, left to right. The name block shows the input jack. The preamp block shows the gain and 48V, which are stored with the jack. The preamp block also gives the low cut's frequency as text, readable once zoomed in. Stages that are switched off aren't drawn (the bare wire shows nothing's there), and columns no strip uses disappear (`layout()`). A linked stereo pair whose processing matches (`sameProcessing`) is drawn as one row, e.g. "1–2 Projection L/R", with pan shown as L/R. Only the mute box turns red when a strip is muted. The column headers stick to the top and the name column to the left while panning (`sticky`, set in `apply()`). The page opens at reading size at the top left, and the settings panel starts folded at the bottom right. Mute and fader share one block: the mute on the left, the pre-fader tap after it, then the fader, with mute-group and DCA badges (red when they're muting the strip). Gate and comp blocks draw a transfer curve (input → output level, dot at the threshold, makeup included) and a timing sketch: what the stage does through a 200 ms burst, on a square-root time scale. The comp's soft knee is drawn as about 2 dB per knee step, which is a guess. The fader has ticks at −30, −10 and 0 dB. Next comes a direct-outs column: chips for the physical outputs each input feeds directly (Out 1–16, aux outs, P16, AES, USB), bordered in their tap color. To the right is a send grid with one column per mix (main LR, mono, each used bus, matrices), headed by the mix's name and where it ends up. Each dot is a send, colored by its tap and sized by its level. Under each input row a thin line per tap runs from its triangle on the wire to every dot and chip fed from it, so routing reads without hovering. Each column runs down into its own mix strip at the bottom, drawn vertically (comp, EQ, fader), with the outputs it feeds as chips beneath and its sends to matrices. An FX bus's strip ends in its FX unit, and a pink loop runs from it along the bottom and up the left margin into its pair of FX return rows. Hovering a strip traces where its signal goes, following it on through the mixes it feeds (bus → outputs, FX bus → FX unit → returns → main), and hovering a column traces what feeds it and where it goes. Clicking pins the trace so you can pan around it; click it again, click empty space or press Escape to let go. `DESTINATIONS` in `main.js` labels what's plugged into each output; it's empty until the user says. The "Mutes" setting greys out what the scene loads muted (its own mute, engaged mute groups, DCAs). The page reads `master.scn` as it is, so it needs no update when master changes. Its scene menu also lists the other scenes on the board, from `scenes/` (as of 2026-12-23; the older backups are left out on purpose). Drop any `.scn` file onto the page to view it. `scn.js` parses a scene into a model and `eq.js` computes EQ curves. Hovering a block or dot shows the scene lines behind it. The tap positions are an assumption from the X32 block diagram: mute comes before the pre-fader tap, `<-EQ` comes after a pre-EQ compressor, and `GRP` is drawn as post-fader. USB card outputs are worked out through `/config/userrout/out`, assuming values 169–184 mean Outputs 1–16: USB 1–2 carry Out 7, the Aux Mix. Still to come: DCAs and the remaining settings, and a scene diff.
+Keep this file to rules, current settings with their reasons, and commands. Measurements go in `MEASUREMENTS.md` (wedges, piano mics, mains, room, and the Python scripts); the Shure wireless mics are in `WIRELESS.md`. `/soundboard-sync` walks through the weekly sync.
 
-- `master.scn` is the scene to start each week from. When it changes, push it to the board and save it as that week's scene (see below).
-- `presets/NNN-Name.chn` are the channel presets in the board's library, one per slot (`NNN` is the slot, 001–100). `getpresets.mjs` writes them.
-- `81626.scn` is an old copy of a weekly scene.
-- `scenes/` holds backups of the scenes that were on the board on 2026-12-23. `pushscene.mjs` can put one back.
-- `changes_2026_12_23.png` is a before/after picture of the wedge EQs and piano gate, made for the sound team. `monitor_eq_2026_12_23.png` shows the wedge EQ settings themselves, from the 2026_12_20 and 2026_12_23 scenes.
-- `current.scn` is what `getscene.mjs` writes. It's a temporary copy of the board, so don't commit it.
+## Files
+
+- `master.scn`: the scene each week starts from. When it changes, push it to the board and save it as that week's scene.
+- `presets/NNN-Name.chn`: the board's channel library, one file per slot (001–100).
+- `scenes/NN-name.scn`: all 23 scenes that were on the board on 2026-12-23, by the slot they were in then. Most have since been deleted from the board.
+- `current.scn`: a temporary copy of the board from `getscene.mjs`. Don't commit it.
+- `index.html`, `main.js`, `scn.js` (parses a scene), `eq.js` (EQ curves), `routing.js` (what feeds what): the page. Test with `node --test routing.test.mjs`.
+
+## Signal flow page
+
+http://localhost:3000/soundboard/ draws `master.scn` as it is, so it needs no update when master changes. The scene menu also lists the other scenes on the board; the older backups are left out on purpose. Any `.scn` file can be dropped onto the page.
+
+- Each input is a row of blocks from left to right, then its direct outputs, then a grid of dots for its sends. Mixes run down the columns to their own strips and outputs at the bottom. Bypassed stages and unused strips aren't drawn, and a matching stereo pair shares one row.
+- Clicking a strip pins its trace; Signal path lists its branches. A button appears when a channel's Aux Mix send isn't what's described below (`auxChecks`). The Guide explains the rest.
+- **Assumptions, not checked on the board:** mute comes before the pre-fader tap, `<-EQ` comes after a pre-EQ compressor, `GRP` is post-fader, and each knee step is about 2 dB. USB card outputs assume values 169–184 in `/config/userrout/out` mean Outputs 1–16.
 
 ## Talking to the board
 
-The X32 is at **10.0.0.100** on the LAN (X32-03-4A-B5, firmware 4.00). It speaks OSC over UDP port 10023. If the address has changed, broadcast `/xinfo` to `10.0.0.255:10023` and the board replies with its IP.
+The X32 is at **10.0.0.100** (X32-03-4A-B5, firmware 4.00), OSC over UDP port 10023. If the address has changed, broadcast `/xinfo` to `10.0.0.255:10023` and it replies with its IP.
 
-- `node getscene.mjs [ref.scn] [out.scn]` saves the board's live state to a file. It asks for every line that `ref.scn` contains, using `/node ,s <path>`, and the board answers in the same text format as a `.scn` file. The defaults are `master.scn` → `current.scn`. Only reads.
-- `node pushscene.mjs [file.scn]` sets the board to match a scene. It sends each line as `/ ,s "<scene line>"`, and the board echoes back every line it accepts, which the script checks. **This changes the live mix immediately**, so get the user's explicit go-ahead first; auto mode blocks it otherwise. Only push when nobody is relying on the sound. Before pushing, pull the board and diff it against master, so you don't overwrite changes the user made on the board.
-- After a push, read the board back with `getscene.mjs` into a scratch file and diff it against master. Faders move in fixed steps, so expect small rounding like −9.9 for −10.0. The main LR fader stayed at −oo after most pushes (it did move on 2026-12-13), even though the board echoes the line; `node osc.mjs /main/st/mix/fader ,f 0.5` sets it to −10.0. Set it before saving the scene. (`osc.mjs` sends `,f` args as floats since 2026-11-29; before that they went out as strings and the board ignored them.)
-- `node getpresets.mjs` replaces every file in `presets/` with the board's library. Only ch 26 and input jack 26 change while it runs, and it blanks both again from master afterwards.
-- `node putpresets.mjs <files...>` saves those preset files into their slots on the board, then loads each back and checks it. Same ch 26 caveat.
+- `node getscene.mjs [ref.scn] [out.scn]` saves the live state (defaults `master.scn` → `current.scn`). Only reads.
+- `node pushscene.mjs [file.scn]` sets the board to match a scene. **It changes the live mix immediately:** get Andrew's explicit go-ahead, only push when nobody is relying on the sound, and diff the board against master first so his changes on it aren't lost.
+  - Read the board back afterwards and diff it. Faders move in fixed steps, so −9.9 for −10.0 is fine.
+  - The main LR fader usually stays at −oo after a push, even though the board echoes the line. `node osc.mjs /main/st/mix/fader ,f 0.5` sets it to −10.0. Do that before saving the scene.
+- `node getpresets.mjs` replaces every file in `presets/` with the board's library. `node putpresets.mjs <files...>` writes files into their slots and checks each. Both use ch 26 and input jack 26, and blank them afterwards.
+- `node osc.mjs <address> [,types] [args...]` sends one message and prints the replies. Tested messages (a final 1 means success):
 
-- `node osc.mjs <address> [,types] [args...]` sends one message and prints the replies, for the commands below. For example: `node osc.mjs /load ,si scene 12`.
-- `/soundboard-sync` (`.claude/skills/soundboard-sync/`) walks through the whole periodic sync.
+| Task | Message |
+| --- | --- |
+| Current scene number | `/node ,s -show/prepos/current` |
+| Name of a scene slot (empty is `""`) | `/node ,s -show/showfile/scene/NNN` |
+| Save the live state as a scene | `/save ,siss scene <slot> <name> ""` |
+| Load a scene | `/load ,si scene <slot>` |
+| Copy a stored scene, leaving the live mix alone | `/copy ,sii scene <from> <to>` |
+| Delete a scene | `/delete ,si scene <slot>` |
+| Preset name and flags | `/node ,s -libs/ch/NNN` |
+| Load a preset onto a channel | `/load ,siii libchan <slot-1> <channel-1> <scope>` |
+| Save a channel as a preset | `/save ,sisi libchan <slot-1> <name> <channel-1>` |
+| Set a preset's flags | `/-libs/ch/NNN/flags ,i <int>` |
+| Delete a preset | `/delete ,si libchan <slot-1>` |
 
-Other commands that have been tested (replies end with an int, where 1 = success):
-- Save the live state as a scene: `/save ,siss "scene" <slot> "<name>" ""`
-- Load a scene, which also makes it the current scene: `/load ,si "scene" <slot>`
-- **Two protections keep a scene load from changing everything** (found 2026-12-23): `/-prefs/safe_masterlevels` is 1, so loads leave the main LR fader where it is, and `/-show/showfile/show/chan32` is 128, so loads leave ch 24 alone, except some of its send tap points. To read stored scenes accurately, set both to 0 with the amps off, load and pull each one, then load the current scene and set them back to 1 and 128.
-- Current scene number: `/node ,s -show/prepos/current`
-- Scene slot names: `/node ,s -show/showfile/scene/NNN`
-- Channel preset library entries: `/node ,s -libs/ch/NNN` gives `<n> "Name" 0 %flags 1`. There's no way to read a preset's settings directly, so load it onto a channel and read that.
-- Load a preset onto a channel: `/load ,siii "libchan" <slot-1> <channel-1> <scope>`. With scope 0 nothing loads; 255 loads everything.
-- Save a channel as a preset: `/save ,sisi "libchan" <slot-1> "<name>" <channel-1>`. It always writes flags `%0011111100110000`, so set them afterwards with `/-libs/ch/NNN/flags ,i <int>`.
-- Delete a preset: `/delete ,si "libchan" <slot-1>`. The slot then reads `""`.
-- Copy a stored scene to an empty slot, without touching the live mix: `/copy ,sii "scene" <from> <to>`
-- Delete a scene: `/delete ,si "scene" <slot>` (scene indexes are the slot number itself, unlike presets; tested 2026-12-13).
+**Two protections limit what a scene load changes. Leave them on.** `/-prefs/safe_masterlevels` (1) keeps the main LR fader where it is. `/-show/showfile/show/chan32` (128) leaves ch 24 alone, except some of its send tap points. To read stored scenes accurately, get the amps turned off, set both to 0, load and pull each scene, then load the current one again and set them back to 1 and 128.
 
-Weekly scenes are named by date with underscores. On 2026-12-23 Andrew had all 23 scenes backed up to `scenes/NN-name.scn` (NN is the slot it was in then), the old ones deleted from the board, and the rest moved to the top: `2026_12_13` in slot 0, `2026_12_20` in 1 and `2026_12_23` in 2. New ones go in the next slot down. Empty slots show `""`.
-
-## Measuring the stage wedges
-
-- The wedges are two passive Renkus-Heinz TRX81/9 (8-inch two-way, rated 80 Hz–20 kHz): MON R (bus 2) points at Ryan, the worship leader, who mostly needs the other singers and the drums.
-- `python3 wedge.py NAME --bus 2 --eq off --send -3 --level -6` plays sweeps from the Mac over Bluetooth through one wedge and records the UMIK-1. Bluetooth goes only to that bus with its EQ bypassed, and the mains, subs and other wedge are muted; every setting is put back afterwards. Aim the mic at the wedge from ear height (it uses the 0° calibration file). Those levels gave about 75 dB SPL at 8 ft with the Mac's volume at 100. `--cues` speaks instructions through the wedge and measures several spots in one run.
-- The whole recordings are in `wedges/*.wav` (local only, not in git); `--analyze NAME` reworks them without sound. `python3 wedgeEq.py NAMES...` averages spots and suggests an EQ, though its treble cuts came out heavier than wanted, so treat it as a starting point.
-- The Bluetooth adapter plays about 0.3% slow and wanders from sweep to sweep. `wedge.py` corrects each sweep for that; a plain deconvolution smears. The Mac's left channel arrives on the board's "Bluetooth R" input (2026-12-23).
-- MON R without EQ, averaged over five spots (2026-12-23): +4 dB at 160 Hz, +2 at 0.8–1.3 kHz, −5 at 2 kHz, +2 at 6–10 kHz, and a narrow dip at 500 Hz that was left alone. Its EQ in master corrects that: low cut 80 Hz, −4 at 164, −2.5 at 1.06k, +3 at 2.11k, −2.5 at 7.6k. Andrew compared it with the old one by ear on music, with the mains off, and preferred it. With Ryan's mic (ch 3) on a stand at his spot, everything else muted, it didn't ring up to 12 dB above his usual send.
-- MON L without EQ, averaged over five spots (2026-12-23): +2.5 dB at 0.8–1 kHz, +2 at 6–10 kHz, −3 at 1.6 kHz, and a −4 to −5 dip at 250–400 Hz that MON R doesn't have, so it's probably the wedge's position on stage; measure again if it moves. Its EQ in master: low cut 80 Hz, −1.5 at 143, +2.5 at 340, −3 at 863, +1.5 at 1.84k, −2.5 at 7.6k. Andrew kept it without an old/new comparison. With Ryan's mic (ch 3) at the singer's spot, everything else muted, it didn't ring up to 10 dB above the usual +9.3 send, which is as far as the send and bus fader go. It measured about 3.5 dB louder than MON R at the same settings, though the mic distance may have differed.
-- `python3 wedgeFeedback.py NAME --ch 3 --bus 2` plays a noise burst from a wedge, raises a live mic in it by a step, and repeats, muting the mic as soon as the UMIK-1 hears a tone build. The wedge announces the start and end. (The first MON R run, `fb_monR_1`, had no noise bursts.) The room must be quiet. The building has a steady hum near 120 Hz. A wireless mic that's on reads about −88 dB on the board in a quiet room, and one that's off about −98.
-- With music in the mains and subs too, Andrew compared wedge low cuts of 80, 100 and 120 Hz at both wedges (2026-12-23) and both sounded fine, so they stay at 80. If the stage gets muddy with a full band, raise that first.
-- Andrew has never had feedback from the wedges or the wireless SM58s, so the exact feedback limit wasn't worth finding.
-- `python3 wedgeCompare.py --bus 2` plays the Mac's audio through one wedge, switching every 15 s between master's EQ ("old") and the board's ("new").
+Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As of 2026-12-23: `2026_12_13` in slot 0, `2026_12_20` in 1, `2026_12_23` in 2.
 
 ## Reading .scn lines (easy to get wrong)
 
-- `/config/chlink`: 16 entries, **one per pair of channels**. Entry 9 is ch 17/18, not ch 9. `/config/auxlink`, `buslink` and the others work the same way.
-- `/ch/NN/config "name" icon color source`: the last field is the input jack number.
-- `/ch/NN/preamp trim invert lowcut-on slope lowcut-freq`. **This line holds the low-cut filter, not gain or phantom power.**
-- `/headamp/NNN gain phantom`: input jack N is `/headamp/(N-1)`. So gain lives with the jack, not the channel; look up the channel's source.
-- `/ch/NN/eq/B type freq gain Q`. Types: LCut, LShv, PEQ, VEQ, HShv, HCut. `/ch/NN/eq ON|OFF` turns the whole EQ on or off. A band only matters while the EQ is ON.
-- `/ch/NN/mix on fader main-LR-on pan mono mono-level`. The first field `ON` means **unmuted** and `OFF` means muted. The pan here is the main LR pan.
-- `/ch/NN/mix/MM on level [pan tap]`: the send to bus MM. Even-numbered buses show no pan field. Buses aren't linked, so the pan on a send does nothing.
-- `/ch/NN/grp %dca8 %mute6`: DCA and mute-group bits. The rightmost bit is group 1, so `%000010` = mute group 2.
-- `/outputs/*/NN source tap`: source 0 is off, 1/2 Main L/R, 4–19 buses 1–16, 20–25 matrices, 26–57 direct outs of ch 1–32, 58–65 aux in 1–8. For example, 8 = bus 5 (Aux Mix) and 43 = ch 18.
-- `/config/mute` shows which mute groups are switched on.
+- `/config/chlink`: 16 entries, **one per pair of channels**. Entry 9 is ch 17/18, not ch 9. `auxlink`, `buslink` and the others work the same way.
+- `/config/mute`: which mute groups are switched on.
+- `/headamp/NNN gain phantom`: input jack N is `/headamp/(N-1)`. Gain belongs to the jack, not the channel, so look up the channel's source.
+- `/ch/NN/config "name" icon color source`: the last field is the input jack.
+- `/ch/NN/preamp trim invert lowcut-on slope lowcut-freq`: **the low cut, not gain or phantom power.**
+- `/ch/NN/eq/B type freq gain Q`: LCut, LShv, PEQ, VEQ, HShv or HCut. Bands only matter while `/ch/NN/eq` is ON.
+- `/ch/NN/mix on fader main-LR-on pan mono mono-level`: `ON` means **unmuted**. The pan is the main LR pan.
+- `/ch/NN/mix/MM on level [pan tap]`: the send to bus MM. Even buses list no pan or tap; they share the odd one's. Buses aren't linked, so the pan does nothing.
+- `/ch/NN/grp %dca8 %mute6`: the rightmost bit is group 1, so `%000010` is mute group 2.
+- `/outputs/*/NN source tap`: 0 is off, 1/2 Main L/R, 4–19 buses 1–16, 20–25 matrices, 26–57 direct outs of ch 1–32, 58–65 aux in 1–8. So 8 is the Aux Mix and 43 is ch 18.
+- `/fx/N/par` for PLAT, HALL and VREV: field 6 is output level, 7 low cut, 8 high cut. For DLY: mix, time, mode, factor L, factor R, offset, low cut, high cut, feed low cut, feed L, feed R, feed high cut.
 
-## How this board is run (decisions made with the user)
+## How this board is run (decided with Andrew)
 
-- **Most channels are muted when the scene loads**, and the operator unmutes whoever is on.
-- **Mute groups change every week** depending on who's playing, so don't preserve them or flag them as problems. **Mute group 6 is the FX:** the FX send buses (13–16) are muted on purpose, and the operator switches them on only during singing. Since 2026-12-03 the FX returns (1–8) are not in the group and load unmuted, so the group alone switches the FX on and off: muting it stops new input but lets reverb and delay tails ring out instead of cutting them off.
-- **Every in-use channel sends 0.0 POST to the Aux Mix (bus 5).** The Aux Mix feeds the hallway, the stream and the 2-track USB recording. Crowd Mic (ch 25) is deliberately PRE at −16.5: on 2026-11-29 a drifted +5.0 made it ring and buzz through the Aux Mix (the hallway speakers), and the user lowered it to −16.5 on 2026-11-30. When copying settings from the board into master, set any Aux Mix send that has drifted back to 0.0.
-- **FX send levels set how much effect each source gets:** vocals −15 (FX1 plate) and −20 (FX4 vocal delay, bus 16), acoustic instruments −8.5 (FX2 hall), drums −18/−24 (FX3 vintage reverb), choir −20. Speech, bass, electric guitar (LP-Guitar) and keys stay dry, on the assumption that the keys patches and guitar pedals carry their own reverb; check that before changing it.
-- **The reverb is mainly for the Aux Mix.** The sanctuary has plenty of natural reverb, but the hallway and livestream (both Aux Mix) sound very dry (user, 2026-12-03). Even so, the user chose to keep the FX returns feeding the main LR and the Aux Mix equally (both 0.0) rather than favoring the Aux Mix, so don't suggest that again unless asked.
-- **Reverb settings (2026-12-03, on the board 2026-12-05):** low cuts at 196 Hz (vocal plate) and 155 Hz (hall, drum reverb) to keep mud out (the board snaps to these steps). The drum reverb's high cut can't go below 10 kHz, so it's at 10k and the Drum FX returns' EQ is on (−4 dB shelf above 4.85 kHz) to darken the e-kit cymbal tails. Hall output level 0 dB (it was +9.5 dB, which made up for −18 sends and risked overloading the effect), with the acoustic sends raised from −18 to −8.5 to match. In the `/fx/N/par` lines for PLAT, HALL and VREV, field 6 is the output level, 7 the low cut and 8 the high cut (checked against the FX2 screen on 2026-12-05).
-- **Vocal delay (added 2026-12-03, on the board 2026-12-05):** a short echo under the vocal plate, for depth on the dry Aux Mix without more wash. Singers send −20 to bus 16 (Vocal Delay), which feeds FX4, a Stereo Delay (DLY); its returns 7/8 (Vox Delay L/R) go to the main LR and 0.0 POST to the Aux Mix like the reverbs. Settings: mix 100%, time 135 ms, mode ST, factors 1/1, offset L/R 15 ms, low cut 196 Hz, high cut 5 kHz, feedback 16% each side, filtered at 196 Hz and 4.1 kHz. `/fx/4/par` fields in order: mix, time, mode, factor L, factor R, offset, low cut, high cut, feed low cut, feed L, feed R, feed high cut. Not yet tuned by ear on the stream; adjust on the board and read it back.
-- **Changes from week to week, so don't copy them into master unless asked:** who's on which vocal channel, faders, monitor sends, mute groups, the bass player's settings.
-- **Things that belong in master:** a mic's EQ when the user has tuned it on the board (they EQ by hand; pull it from the board afterwards), channel layout changes, new instruments, cleanups.
-- Bus names: 1 MON L, 2 MON R (separate wedge mixes, not a stereo pair), 5 Aux Mix, 8 Sub Woofers, 13–15 Vocal/Music/Drum FX, 16 Vocal Delay. The rest are blank.
-- **Some jacks are dead, so some inputs have been moved:** Cello comes in on input 31 and Bass on 32 (so ch 31/32 are labelled "DO NOT USE", have no input jack (source 0) and aren't assigned to the main LR, so an accidental unmute can't double them), and Piano High is on input 14. Inputs 11 and 13 are unused.
-- LP-Guitar is now one mono channel on ch 17, and ch 18 is blank. Its input gain (jack 17) went from +30 to +4 on the board on 2026-12-20, kept in master and its preset. Djembe is on ch 23.
-- **Personal monitors are Behringer P16s**, fed from the P16 (Ultranet) outputs. P16 output changes made on the board belong in master. They replaced the Aviom system, which the user retired on 2026-12-21: its buses (3 PIANO AVIOM, 4 DRUMS AVIOM, 9 Vocal Aviom) were blanked, every send to them was cleared in master and the presets, and the XLR outs that fed its AN-16i (Out 3, 4, 5, 8, 9, 10, 11, 12) were switched off. Leave the P16 blocks in the AES50 routing alone. All 16 P16 feeds tap `<-EQ+M` (2026-12-21): pre-EQ, and they follow the channel mute, so a muted channel drops out of the musicians' P16s too. Plain `<-EQ` would keep them while muted, if that turns out to be annoying.
-- Cello's high shelf is a −4.75 dB cut at 5.57 kHz, which Ryan (the worship leader) and the team set on the board on Sunday 2026-11-01. On 2026-11-02 master's stale +9.5 boost (lowered to +3) overwrote it by mistake. On 2026-11-03 it was restored in master and the Cello preset, and on 2026-11-29 on the board too (scene 13 and preset 038). EQ the team set on the board during a service is deliberate tuning, so ask before overwriting it. Piano Low has no low cut. Piano High's was switched off on the board on 2026-11-29 and back on on 2026-12-23 (see below). That day the piano gains went up to +34/+40.5, but they fed back as soon as the piano mics were unmuted, so on 2026-11-30 master and the Piano high preset went down to Piano Low +27.5, Piano High +32. The user plans to try different mic placement the next time there's a pianist. On 2026-12-13 the Cello gain was turned down on the board from +40 to +35 and the user kept it in master and the Cello preset. Violin's low cut is 149 Hz, below its open G (196 Hz).
-- **Piano Low and High share one gentle compressor** (threshold lowered 2026-12-23): RMS, 2:1 at −28, no makeup gain. At −20 it did almost nothing at the current gains. At −28 it takes up to about 4 dB off the hardest hits and under 1 dB off normal playing.
-- **Piano mics tuned 2026-12-23** from recordings of Andrew playing (two SM137s, lid opened further and the high mic moved that day). Gain stayed at +27.5/+32: his loudest hit peaked at −13 dBFS. EQ is off. Played back through the mains, he heard no difference between the old and new gate and compressor, or between no EQ, −4 dB at 221 Hz and −4 dB at 2.8 kHz, so he left the choice to Claude.
-- `python3 piano.py NAME --clip 1` (loud) or `--clip 2` (normal) records 13 s of the dry piano mics to the board's USB stick, with spoken instructions; without `--clip` it runs a longer set of steps. `python3 pianoListen.py` replays the clips through ch 12/13 and out of the mains with different settings. Its versions are listed at the top of the file.
-- **Piano High's 101 Hz low cut is on (2026-12-23), at Andrew's OK:** bass is what the piano mics pick up most from the mains and subs, and Piano Low covers the low notes. It had been switched off in the 2026_11_22 scene, for reasons not recorded.
-- **Piano mic feedback and spill (2026-12-23, `python3 pianoFeedback.py NAME`, `piano/fb_piano_1.json`):** both mics open into the mains and subs, gates and compressors off, lid opened further, empty room: no ringing up to +6 dB over the usual faders (−6.4/−6.8, main −10). The mains' sound comes back through each piano mic about 17–20 dB down at 40–150 Hz, 25 down at 150–600 Hz and 35–40 down above that. 262 and 331 Hz rose 2–3 dB near the top, so they may be the first to ring. Estimated from the noise: stage sound of 80 dB SPL per band at the piano reads about −39 to −47 on these mics, against a median of −36 for Andrew's normal playing.
-- The USB player loads a file by name with `/-stat/tape/file ,s "/R_….wav"`. `/-stat/tape/state` is 0 stop, 2 play, 4 record, 5 fast-forward. Fast-forward lands unpredictably (the same burst landed 40 s apart), so replay short files instead of seeking. As a channel source, 39 and 40 are USB L and R.
-- **Gates on Piano Low/High and Cello are deliberate:** those are condenser mics, and the gates silence room noise between pieces. Their thresholds are about −60 with ~1 s release, so they close only near silence. Since 2026-12-23 both piano gates match (−62, 1 ms attack, 502 ms hold, 1.5 s release) and turn the mics down 12 dB instead of 40, because the low one was shutting off held chords about 9 s into the fade.
-- **The drums are electronic (Roland TD-27KV2):** ch 15 is the kit's drum output and ch 16 its cymbal output, both line level, so they need no low cut or bleed handling.
-- **The subwoofer amp's crossover is in the London DSP**, so bus 8 needs no high cut on the board. Only low sources send to it; Piano High and Cymbals don't.
-- **Mains and subs measured from seven seats (2026-12-23, `python3 house.py`, `house/*.json`): nothing needs changing.** Both mains work. With mains and subs together, seats differ by about ±2 dB from 160 Hz to 10 kHz (±1.2 dB overall from 500 Hz to 4 kHz; front left gets 3 dB more above 10 kHz). Bass varies more, as rooms do: around 63–112 Hz, front right is about 4.5 dB over the average and back right 6 under. The subs carry everything below about 90 Hz. Flipping their polarity (output 14) helped some seats near 100 Hz and hurt others, about zero on average, so it was left alone.
-- **Room decay, empty (2026-12-23, `python3 decay.py NAME ...` on the `house.py` sweeps, ten seats):** RT60 averages 1.5 s at 250–500 Hz, 1.3 at 1 kHz, 1.2 at 2 kHz, 1.1 at 4 kHz and 0.7 at 8 kHz, nearly the same at every seat. 125 Hz (1.2 s) and 63 Hz (1.65 s) are less certain. Clarity (C50) is about 0 dB at 125–500 Hz and +2 to +4 at 1–4 kHz. No strong separate echoes; the nearest are arrivals 41–50 ms late and 6–10 dB down at mid_1, middle_right and back_left. The sound came from the mains, so echoes of sounds made on stage weren't tested.
-- **The sanctuary is an octagon about 80 ft across with 86 painted, hard, foam-like panels, about 2×4 ft and 2 in thick** (Andrew, 2026-12-23), mostly on the wall opposite the stage. That's about 690 sq ft, roughly 4% of the room's surfaces. The ceiling is vaulted, about 25 ft at the walls and 40 in the middle (Andrew's rough estimates), so about 30 on average. Sabine's formula then says the low mids need about 1,400 more sq ft of 4-inch panel to reach 1.2 s. A damaged panel shows stiff yellow foam with tiny bubbles inside (Andrew looked, 2026-12-23), so not fiberglass; it probably absorbs little in the low mids. Its make and fire rating aren't known. `house/decay.html` shows the decay, clarity and reflections by seat, with a panel calculator; `decayData.py` extracts its data.
-- **The main LR EQ stays off (Andrew, 2026-12-23).** On average downstairs, 125–500 Hz measured about 3–6 dB above the 1 kHz area and 2–6 kHz about 2–4 dB below it. He compared no EQ, −3 dB at 200 Hz (Q 0.8), and that plus +2 dB at 3 kHz (Q 1.2) on his own music from a seat, twice each, and they all sounded the same to him.
-- **Balconies (left, right, rear; 2026-12-23):** compared with the downstairs average, all three are 2–3 dB quieter from 500 Hz to 4 kHz and about 4–6 dB quieter from 2.5 to 10 kHz, so a bit less crisp. The rear also has less bass (about 10 dB down at 90–112 Hz; a wall is right behind its one row), and few people sit there. The board has one feed for the whole room, so a balcony-only fix would have to be made in the DSP. A faint sweep Andrew heard from the sound room during subs-only sweeps didn't show in any recording; it's probably the headphones, whose source on the board is the main LR.
-- **The mains' left and right are the right way round:** board left is 4–6 dB louder than board right above 1 kHz in the front-left and middle-left seats (facing the stage), and the reverse on the right. It's the Mac's Bluetooth that is swapped: its left arrives on Bluetooth R.
-- **Bluetooth L/R (aux 3/4) are a linked pair:** turning one off the main LR turns both off, so pick left or right main by the Mac's channel instead (the Mac's left arrives on Bluetooth R).
-- The speech mics' (ch 1/2) deep, wide EQ cuts came from the October 2026 ring-out. Leave them unless the user says voices sound thin. On 2026-11-29 Sergei's (ch 2) were made shallower on the board (340 Hz −14.2, 1.72 kHz −5.25, 3.94 kHz −5.0) and the user kept that in master and his preset. On 2026-12-06 they were retuned on the board again (340 Hz −13.5; 1.84 kHz −7.5, Q 3.4; 3.94 kHz −2.25) and kept in master and his preset. On 2026-12-20 the Elders Mic's (ch 1) were made shallower on the board too (182 Hz −6.5; 390 Hz −8.25; 1.6 kHz −4.75, Q 1.7; 4.22 kHz −2.5, Q 1.5) and kept in master and its preset.
-- Unused FX 5–8 and matrices have leftover settings but feed nothing. Clearing them wouldn't change the sound, so it isn't worth doing unless they get in the way.
-- USB card routing block 3 is set to `UIN17-24`, which looks odd, but nobody knows whether it matters. Leave it alone.
-- Unused channels and buses should be fully blank: copy them from an untouched one such as ch 26 or bus 10.
+### Master and the week
+- **Changes weekly, so don't copy into master unless asked:** who's on which vocal channel, faders, monitor sends, mute groups, the bass player's settings.
+- **Belongs in master:** EQ tuned by hand on the board, layout changes, new instruments, P16 outputs, cleanups.
+- EQ the team set during a service is deliberate. Ask before overwriting it.
+- Most channels load muted, and the operator unmutes whoever is on.
 
-## Wireless mics (Shure SLX-D)
+### Layout
+- Buses: 1 MON L, 2 MON R (separate wedge mixes, not a stereo pair), 5 Aux Mix, 8 Sub Woofers, 13–15 Vocal/Music/Drum FX, 16 Vocal Delay. The rest are blank.
+- Some jacks are dead, so inputs were moved: Cello is on jack 31, Bass on 32 and Piano High on 14. Ch 31/32 are labelled "DO NOT USE", with no jack and no main LR, so unmuting one can't double them. Jacks 11 and 13 are unused.
+- Ch 7 "Dave" is Dave Powell. LP-Guitar is mono on ch 17, and Djembe is on ch 23.
+- The drums are electronic (Roland TD-27KV2): ch 15 is the drum output and 16 the cymbals, both line level, so no low cut or bleed handling.
+- Bluetooth L/R (aux 3/4) are linked, so turning one off the main LR turns off both. The Mac's left arrives on Bluetooth R; use the Mac's channels to pick a side.
+- Keep unused channels and buses fully blank, copied from ch 26 or bus 10.
+- **Leave alone:** the P16 blocks in the AES50 routing, USB card block 3 (`UIN17-24`, odd but unexplained), and leftover settings in FX 5–8 and the matrices, which feed nothing.
 
-- Five receivers on the LAN, reached only through Shure's apps (their ESTA/ACN protocol; TCP 2202 is closed): SLXD4+ "Pastor" (G57, 10.0.0.195) and four SLXD4D (G58): 10.0.0.158 3 Ryan / 4 White, 10.0.0.156 5 Blue / 6 Red, 10.0.0.197 7Yellow / 8Orange, 10.0.0.180 9Guitar / 10Violin. All on group 1 frequencies.
-- 2026-11-30: firmware updated with Shure Update Utility (SUU) to the Feb 2026 release: SLXD4+ 2.0.25.1 → 2.0.38.9 (Wireless Workbench 7.9 had rejected the old one), SLXD4D 1.1.2.0 → 1.4.7.0. Names and frequencies survived. The user picked the February release over one released that same day. The SLXD4D receivers host the 1.4.7.0 transmitter firmware, and the user updated the SLXD2 handhelds over IR from each receiver (Device Configuration → Advanced Options → Tx Firmware Update). Workbench can't show a transmitter's firmware version; the transmitter's own About screen does.
-- The Pastor pack is an SLXD1+ (SN 6FA12609886) on 2.0.25.2 and stays there for now; it links fine with the receiver on 2.0.38.9 (same 2.0 major.minor). G57 is the receiver's native SLX-D+ band (G58/H55/J52 are the legacy SLX-D bands it can switch to), so the band isn't the problem. SUU 2.8.18 only knows how to host legacy SLX-D transmitter firmware ("SLX-DTx") on an SLXD4+: its log sets the SLXD4+ hosted-firmware key to empty, and the only file it offers is the legacy 1.4.7.0. At 15:29 on 2026-11-30 that legacy file was sent, so the receiver now hosts SLX-DTx 1.4.7.0 and answers an SLXD1+ update with "Fail Firmware Mismatch" (before that: "No hosted firmware"). That's harmless and would only be used by a legacy SLXD1/SLXD2 pack. SUU's log is in ~/Documents/Shure/LogFiles/SUULog_*. Ask Shure support how to get SLXD1+ firmware (downloaded as 2.0.38.3 "SLXDeTx-REV2") onto the receiver.
-- Wireless Workbench and SUU fight over discovery: only one of them sees the receivers at a time, so quit one before using the other. SUU's network interface must be en0. Both apps ignore background clicks, so driving them needs full-screen control.
-- 10.0.0.101/.102 are Epson projectors.
+### Aux Mix, monitors and subs
+- **Every in-use channel sends 0.0 POST to the Aux Mix (bus 5),** which feeds the hallway, the stream and the 2-track USB recording. Set drifted sends back to 0.0. Crowd Mic (ch 25) is deliberately PRE at −16.5, because at +5.0 it rang in the hallway speakers.
+- Personal monitors are Behringer P16s, all fed `<-EQ+M`: before the EQ, and silent when the channel is muted. Plain `<-EQ` would keep muted channels, if that ever turns out to be annoying. The old Aviom system is gone.
+- MON R points at Ryan, the worship leader, who mostly needs the other singers and the drums. Both wedges' EQs correct measured problems, so don't flatten them.
+- The subs' crossover is in the London DSP, so bus 8 needs no high cut. Only low sources feed it, not Piano High or Cymbals.
+- The main LR EQ stays off, and the subs' polarity stays as it is. Both were tested.
+
+### Effects
+- **Mute group 6 is the FX.** It mutes the send buses (13–16), and the operator opens them only during singing. The returns aren't in the group, so tails ring out.
+- Send levels: vocals −15 (FX1 plate) and −20 (FX4 delay), acoustic instruments −8.5 (FX2 hall), drums −18/−24 (FX3 vintage), choir −20. Speech, bass, LP-Guitar and keys stay dry, assuming the keys and pedals bring their own reverb; check that before changing it.
+- The reverb is mainly for the Aux Mix, which is very dry; the sanctuary has plenty of its own. Andrew still wants the returns feeding the main LR and Aux Mix equally (0.0), so don't suggest otherwise.
+- Low cuts at 196 Hz (plate) and 155 Hz (hall, drums) keep mud out. The drum reverb's high cut can't go below 10 kHz, so its returns have a −4 dB shelf at 4.85 kHz for the e-kit's cymbal tails. Keep the hall's output at 0 dB; it was +9.5, which risked overloading the effect.
+- The vocal delay adds depth without more wash: 135 ms, 16% feedback, 196 Hz to 5 kHz. It hasn't been tuned by ear on the stream yet.
+
+### Channels
+- **Speech mics (ch 1/2):** the deep EQ cuts came from an October 2026 ring-out and have been made shallower by hand since. Leave them unless voices sound thin.
+- **Piano (ch 12/13):**
+  - Gains are +27.5 and +32. At +34/+40.5 they fed back as soon as they were unmuted.
+  - Both gates only quiet the room between pieces: −62, 12 dB, 1.5 s release. More range or a faster release cuts off held chords.
+  - Both compressors are 2:1 at −28 with no makeup. EQ is off.
+  - Piano High has a 101 Hz low cut, because bass is what it picks up most from the speakers. Piano Low covers the low notes and has none.
+- **Cello (ch 11):** gain +35. The gate (−60.5) is deliberate, for room noise. The −4.75 dB shelf at 5.57 kHz was set by Ryan and the team; an old boost overwrote it once by mistake.
+- **Violin (ch 10):** the low cut is 149 Hz, below its open G (196 Hz).
+- **LP-Guitar (ch 17):** gain +4, down from +30 on 2026-12-20.
 
 ## Presets
 
-- In the `/load` scope argument, the low 6 bits pick sections: 1 input gain and low cut, 2 config (name, icon, color), 4 gate (probably; untested), 8 compressor, 16 EQ, 32 sends. Whether a preset's stored flags use the same bits is unknown: Sydney's are `%…010100`, yet loading her preset on the board sets the channel name. Most presets have `%0011111100110100`. Keep each preset's flags when rewriting it.
-- The gain always loads with a preset, onto the channel's input jack. Files say `/headamp/025` because they're read through ch 26.
-- "empty" presets fill most unused slots; slot 29 is truly empty (a duplicate Peter was deleted). Slot 7 is John, a new singer on 2026-12-06, saved from Dave Powell's settings until his own get tuned.
-- Ch 7 "Dave" is Dave Powell (preset 013).
-- When master changes a channel, update the matching preset's gain, low cut, gate, compressor, EQ and Aux Mix send to match (names, faders and monitor sends stay per person). Every preset sends 0.0 to the Aux Mix.
-- Loading a preset sets the channel's mute and fader from the preset's `/mix` line (seen 2026-11-29: Liberty's muted preset loaded muted). **Singer presets are saved unmuted** (`/mix ON`), so a singer is live as soon as they're loaded; the user decided this on 2026-11-29. The scene itself still loads with channels muted. Mark Bass was saved muted like the rest of master.
+- When master changes a channel, update the matching preset's gain, low cut, gate, compressor, EQ and Aux Mix send (always 0.0). Names, faders, monitor sends and flags stay as they are.
+- **Singer presets are saved unmuted,** so a singer is live as soon as they're loaded. Loading a preset sets the channel's mute and fader. Mark Bass is saved muted.
+- Gain always loads too, onto the channel's jack. Files say `/headamp/025` because they're read through ch 26.
+- There's no way to read a preset directly, only by loading it onto a channel.
+- `/load` scope bits: 1 gain and low cut, 2 name, icon and color, 4 gate (probably), 8 compressor, 16 EQ, 32 sends; 255 loads everything and 0 nothing. It's unknown whether a preset's stored flags use the same bits. Saving always writes `%0011111100110000`, so set the flags again afterwards; most presets have `%0011111100110100`.
+- "empty" presets fill most unused slots, and slot 29 is truly empty. Slot 7 (John) is a copy of Dave Powell's until his own gets tuned.
