@@ -1,6 +1,7 @@
 """Measure the main speakers and subs from a seat, separately and together.
 
 usage: python3 house.py NAME [--rounds 2] [--configs mains subs both flipped left right]
+       python3 house.py NAME NAME ... --seats 'front left' 'front right' ... [--move 30]   (says where to go)
        python3 house.py --analyze NAME
 Point the UMIK-1 at the main speakers (midway between them), at ear height: this uses the 0 degree
 calibration file. The mains hang about 45 degrees up and forward from the middle seats.
@@ -121,7 +122,9 @@ def self_test():
 def main():
     import sounddevice as sd
     ap = argparse.ArgumentParser()
-    ap.add_argument('name')
+    ap.add_argument('names', nargs='+')
+    ap.add_argument('--seats', nargs='+', help='one per NAME; the first starts right away')
+    ap.add_argument('--move', type=float, default=30)
     ap.add_argument('--analyze', action='store_true')
     ap.add_argument('--rounds', type=int, default=2)
     ap.add_argument('--configs', nargs='+', default=[*CONFIGS], choices=[*CONFIGS])
@@ -129,10 +132,11 @@ def main():
     ap.add_argument('--note', default='')
     a = ap.parse_args()
     if a.analyze:
-        return analyze(a.name)
+        return [analyze(n) for n in a.names]
+    assert len(a.names) == 1 or len(a.seats or []) == len(a.names), 'give one seat per name'
     self_test()
     OUT.mkdir(exist_ok=True)
-    assert not (OUT / f'{a.name}.json').exists(), 'pick another name'
+    assert not any((OUT / f'{n}.json').exists() for n in a.names), 'pick another name'
     b, order = Board(), a.configs * a.rounds
     plan = [(f'/bus/{n}/mix/on', 0) for n in ('01', '02', '05')]
     for x in ('03', '04'):
@@ -145,6 +149,31 @@ def main():
     for i, c in enumerate(order):
         k = int((LEAD + i * STEP) * SR_OUT)
         out[k:k + len(s)] = s[:, None] * (CONFIGS[c][4], CONFIGS[c][3])
+    try:
+        for p, v in plan:
+            b.set(p, v)
+        if not a.seats:
+            wedge.speak('Measuring the main speakers. Please stay quiet and away from the microphone.')
+        for i, name in enumerate(a.names):
+            if a.seats:
+                if i:
+                    wedge.speak(f'Next, move to {a.seats[i]}.')
+                    time.sleep(max(0, a.move - 10))
+                    wedge.speak(f'Ten seconds. {a.seats[i]}.')
+                    time.sleep(8)
+                wedge.speak(f'Measuring {a.seats[i]}. Quiet please.')
+            sweeps(b, sd, name, order, out, a)
+        for p, v in zip(PATHS, CONFIGS['mains']):
+            b.set(p, v)
+        wedge.speak('All finished. Thank you.')
+    finally:
+        for p, v in reversed(before):
+            b.set(p, v)
+    for n in a.names:
+        analyze(n)
+
+
+def sweeps(b, sd, name, order, out, a):
     blocks, flags, pos = [], [], [0]
 
     def on_in(d, n, t, status):
@@ -157,37 +186,32 @@ def main():
         d[:len(c)], d[len(c):] = c, 0
         pos[0] += n
 
-    try:
-        for p, v in plan:
+    def switch(c):
+        for p, v in zip(PATHS, CONFIGS[c]):
             b.set(p, v)
-        wedge.speak('Measuring the main speakers. Please stay quiet and away from the microphone.')
-        for p, v in zip(PATHS, CONFIGS[order[0]]):
-            b.set(p, v)
-        with sd.InputStream(device='UMIK-1', samplerate=SR, channels=1, dtype='float32', latency='high', callback=on_in), \
-                sd.OutputStream(device='Esinkin BT Adapter', samplerate=SR_OUT, channels=2, dtype='float32', latency='high', callback=on_out):
-            for i, c in enumerate(order):
-                # 1.2 s after the last sweep left the Mac: it has arrived and died away by then
-                while i and pos[0] / SR_OUT < LEAD + i * STEP - 0.8:
-                    time.sleep(0.01)
-                for p, v in zip(PATHS, CONFIGS[c]):
-                    b.set(p, v)
-                late = pos[0] / SR_OUT - (LEAD + i * STEP)
-                if late > 0:
-                    flags.append(f'{c} switched {late:.2f} s late')
-            while pos[0] < len(out):
-                time.sleep(0.05)
-            time.sleep(1.2)
-        for p, v in zip(PATHS, CONFIGS['mains']):
-            b.set(p, v)
-        wedge.speak('Finished.')
-    finally:
-        for p, v in reversed(before):
-            b.set(p, v)
-    wavfile.write(OUT / f'{a.name}.wav', SR, np.concatenate(blocks)[:, 0])
-    (OUT / f'{a.name}.json').write_text(json.dumps(dict(
-        name=a.name, time=time.strftime('%Y-%m-%d %H:%M:%S'), order=order, level_db=a.level, note=a.note, flags=flags,
+
+    switch(order[0])
+    with sd.InputStream(device='UMIK-1', samplerate=SR, channels=1, dtype='float32', latency='high', callback=on_in), \
+            sd.OutputStream(device='Esinkin BT Adapter', samplerate=SR_OUT, channels=2, dtype='float32', latency='high', callback=on_out):
+        for i, c in enumerate(order):
+            # 1.2 s after the last sweep left the Mac: it has arrived and died away by then
+            while i and pos[0] / SR_OUT < LEAD + i * STEP - 0.8:
+                time.sleep(0.01)
+            switch(c)
+            late = pos[0] / SR_OUT - (LEAD + i * STEP)
+            if late > 0:
+                flags.append(f'{c} switched {late:.2f} s late')
+        while pos[0] < len(out):
+            time.sleep(0.05)
+        time.sleep(1.2)
+    switch('mains')
+    x = np.concatenate(blocks)[:, 0]
+    wavfile.write(OUT / f'{name}.wav', SR, x)
+    note = f'{a.note} {a.seats[a.names.index(name)]}'.strip() if a.seats else a.note
+    (OUT / f'{name}.json').write_text(json.dumps(dict(
+        name=name, time=time.strftime('%Y-%m-%d %H:%M:%S'), order=order, level_db=a.level, note=note, flags=flags,
         lead=LEAD, gap=GAP, f1=wedge.F1, f2=wedge.F2, dur=wedge.DUR, cal=CAL.name), indent=1))
-    analyze(a.name)
+    print(name, 'saved,', round(len(x) / SR), 's, peak', round(20 * np.log10(np.abs(x).max()), 1), 'dBFS, flags', flags or 'none', flush=True)
 
 
 if __name__ == '__main__':

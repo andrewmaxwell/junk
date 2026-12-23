@@ -1,0 +1,21 @@
+{
+ "name": "middle_left",
+ "time": "2026-12-23 10:48:05",
+ "order": [
+  "mains",
+  "subs",
+  "both",
+  "flipped",
+  "left",
+  "right"
+ ],
+ "level_db": -15,
+ "note": "mic aimed at the mains, middle left",
+ "flags": [],
+ "lead": 2.0,
+ "gap": 2.0,
+ "f1": 22.0,
+ "f2": 20000.0,
+ "dur": 4.0,
+ "cal": "7209979.txt"
+}
