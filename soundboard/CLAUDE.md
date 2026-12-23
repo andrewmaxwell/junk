@@ -33,7 +33,7 @@ Other commands that have been tested (replies end with an int, where 1 = success
 - Delete a preset: `/delete ,si "libchan" <slot-1>`. The slot then reads `""`.
 - Delete a scene: `/delete ,si "scene" <slot>` (scene indexes are the slot number itself, unlike presets; tested 2026-12-13).
 
-Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, `2026_11_01` in slot 12, `2026_12_06` in 16, `2026_12_13` in 19, `2026_12_20` in 21; 17, 18 and 20 hold old scenes). Empty slots show `""`.
+Weekly scenes are named by date with underscores (e.g. `2026_10_09` in slot 11, `2026_11_01` in slot 12, `2026_12_06` in 16, `2026_12_13` in 19, `2026_12_20` in 21, `2026_12_23` in 22; 17, 18 and 20 hold old scenes). Empty slots show `""`.
 
 ## Reading .scn lines (easy to get wrong)
 
