@@ -1845,6 +1845,7 @@ for (const [id, fn] of Object.entries({
   };
 }
 let request = 0;
+let shown = $('file').options[0];
 async function load(name, file) {
   const id = ++request;
   try {
@@ -1855,20 +1856,20 @@ async function load(name, file) {
     show(name, txt);
     $('file').querySelector('[data-drop]')?.remove();
     if (file) {
-      const option = new Option(name, '');
-      option.dataset.drop = '';
-      $('file').add(option);
+      shown = new Option(name, '');
+      shown.dataset.drop = '';
+      $('file').add(shown);
+    } else {
+      shown = [...$('file').options].find((o) => o.value === name);
     }
-    $('file').selectedIndex = file ? 2 : name === 'master.scn' ? 0 : 1;
+    shown.selected = true;
     $('status').textContent = '';
     fit();
   } catch (err) {
     if (id !== request) return;
     console.error(err);
     $('status').textContent = 'Could not open scene';
-    $('file').selectedIndex = [...$('file').options].findIndex(
-      (o) => o.text === params.scene,
-    );
+    shown.selected = true;
   }
 }
 $('file').onchange = (e) => load(e.target.value);
