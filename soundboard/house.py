@@ -37,8 +37,8 @@ PATHS = ('/main/st/mix/on', '/bus/08/mix/on', '/outputs/main/14/invert')
 F = np.geomspace(25, 18000, 48 * 9)
 
 
-def split(x, order):
-    """One impulse response per sweep, 100 ms before arrival to 900 ms after."""
+def split(x, order, seconds=1.0):
+    """One impulse response per sweep, from 100 ms before it arrives."""
     n = 1 << int(np.ceil(np.log2(len(x) + wedge.DUR * SR * 1.1)))
     X, ff = np.fft.rfft(x, n), np.fft.rfftfreq(n, 1 / SR)
     hi = (ff > 1500) & (ff < 12000)
@@ -61,7 +61,7 @@ def split(x, order):
     k, c = np.polyfit(list(at), list(at.values()), 1)
     y = dec(e)
     pos = [at.get(i, int(k * i + c)) for i in range(len(order))]
-    return [y[max(0, p - SR // 10):][:SR] for p in pos], pos, e
+    return [y[max(0, p - SR // 10):][:int(seconds * SR)] for p in pos], pos, e
 
 
 def level(ir, octaves=1 / 6):
