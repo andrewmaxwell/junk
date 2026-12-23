@@ -26,16 +26,17 @@ The X32 is at **10.0.0.100** on the LAN (X32-03-4A-B5, firmware 4.00). It speaks
 Other commands that have been tested (replies end with an int, where 1 = success):
 - Save the live state as a scene: `/save ,siss "scene" <slot> "<name>" ""`
 - Load a scene, which also makes it the current scene: `/load ,si "scene" <slot>`
-- **Two protections keep a scene load from changing everything** (found 2026-12-23): `/-prefs/safe_masterlevels` is 1, so loads leave the main LR fader where it is, and `/-show/showfile/show/chan32` is 128, so loads leave ch 24 alone. To read stored scenes accurately, set both to 0 with the amps off, load and pull each one, then load the current scene and set them back to 1 and 128.
+- **Two protections keep a scene load from changing everything** (found 2026-12-23): `/-prefs/safe_masterlevels` is 1, so loads leave the main LR fader where it is, and `/-show/showfile/show/chan32` is 128, so loads leave ch 24 alone, except some of its send tap points. To read stored scenes accurately, set both to 0 with the amps off, load and pull each one, then load the current scene and set them back to 1 and 128.
 - Current scene number: `/node ,s -show/prepos/current`
 - Scene slot names: `/node ,s -show/showfile/scene/NNN`
 - Channel preset library entries: `/node ,s -libs/ch/NNN` gives `<n> "Name" 0 %flags 1`. There's no way to read a preset's settings directly, so load it onto a channel and read that.
 - Load a preset onto a channel: `/load ,siii "libchan" <slot-1> <channel-1> <scope>`. With scope 0 nothing loads; 255 loads everything.
 - Save a channel as a preset: `/save ,sisi "libchan" <slot-1> "<name>" <channel-1>`. It always writes flags `%0011111100110000`, so set them afterwards with `/-libs/ch/NNN/flags ,i <int>`.
 - Delete a preset: `/delete ,si "libchan" <slot-1>`. The slot then reads `""`.
+- Copy a stored scene to an empty slot, without touching the live mix: `/copy ,sii "scene" <from> <to>`
 - Delete a scene: `/delete ,si "scene" <slot>` (scene indexes are the slot number itself, unlike presets; tested 2026-12-13).
 
-Weekly scenes are named by date with underscores. On 2026-12-23 Andrew had all 23 scenes backed up to `scenes/NN-name.scn` (NN is the slot) and the 19 old ones deleted from the board. Left: `Default` in slot 0, `2026_12_13` in 19, `2026_12_20` in 21 and `2026_12_23` in 22. Empty slots show `""`.
+Weekly scenes are named by date with underscores. On 2026-12-23 Andrew had all 23 scenes backed up to `scenes/NN-name.scn` (NN is the slot it was in then), the old ones deleted from the board, and the rest moved to the top: `2026_12_13` in slot 0, `2026_12_20` in 1 and `2026_12_23` in 2. New ones go in the next slot down. Empty slots show `""`.
 
 ## Measuring the stage wedges
 
