@@ -134,6 +134,9 @@ def main():
     if a.analyze:
         return [analyze(n) for n in a.names]
     assert len(a.names) == 1 or len(a.seats or []) == len(a.names), 'give one seat per name'
+    names = [d['name'] for d in sd.query_devices()]
+    for d in ('UMIK-1', 'Esinkin BT Adapter'):
+        assert d in names, f'{d} is not connected to the Mac'
     self_test()
     OUT.mkdir(exist_ok=True)
     assert not any((OUT / f'{n}.json').exists() for n in a.names), 'pick another name'
