@@ -35,7 +35,7 @@ It answers five questions at a glance: what time is it, how does it feel outside
 
 ## Temperatures
 
-- **Outside now and the 24 hours:** feels-like (UTCI in the shade). When the air temperature is 3° or more away from it, the air temperature sits beside it as a second, smaller number marked "air", big enough to read from the couch. Otherwise it's a footnote in the dew line. `thermal.js` halves the wind going in, because the forecast's 10 m open-ground wind is about twice what reaches you in the yard, and unscaled a breezy 68° morning read 53°.
+- **Outside now and the 24 hours:** feels-like (UTCI out in the open, the same as the walk score). It counts air temperature, humidity, wind, direct sun, cloud cover and the ground's warmth. Rain and gusts aren't in UTCI, so they aren't in the number. When the air temperature is 3° or more away from it, the air temperature sits beside it as a second, smaller number marked "air", big enough to read from the couch. Otherwise it's a footnote in the dew line. `thermal.js` halves the wind going in, because the forecast's 10 m open-ground wind is about twice what reaches you in the yard, and unscaled a breezy 68° morning read 53°.
 - **Inside:** the actual temperature, from the thermostat so it's central and out of the sun, or from the Aranet4 without it. A feels-like model stayed within a degree or two and didn't match the thermostat.
 - **Dew point:** from the Aranet4, since moisture is close to the same across the house.
 - **The 10 days:** air temperature, because UTCI can sit 20° under the air on a breezy night, which read as a freeze that wasn't coming.

@@ -74,13 +74,14 @@ window.onSensi = (state) => {
 
 // --- Outside ----------------------------------------------------------------
 
-// Feels-like in the shade, for the hero and the 24 hours. The 10 days are air
+// Feels-like out in the open, for the hero and the 24 hours: air temperature,
+// humidity, wind, sun, cloud and the ground's warmth. The 10 days are air
 // temperature, like any other forecast: UTCI can sit 20° under the air on a
 // breezy night, which reads as a freeze that isn't coming. They come from NOAA's
 // National Blend, which beat Open-Meteo's default from two days out by about 2°
 // against the airport's readings; the default won for right now.
 const tenDayAir = (row) => row.blend_air ?? row.temperature_2m;
-const felt = (row) => feltTemperature(row, {shaded: true});
+const felt = (row) => feltTemperature(row);
 
 const isFreezing = (air) => air <= FREEZING;
 
