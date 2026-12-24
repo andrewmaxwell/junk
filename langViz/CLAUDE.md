@@ -2,6 +2,12 @@
 
 - Timing in the desktop app's built-in browser pane is meaningless while the pane is hidden (it runs as a background page: a knockout toggle measured 400ms there vs 37ms headless). Measure performance with Playwright.
 - Knockout keys are shared by `model.forward(ids, off)`, the block panels' mute buttons and the URL: `a{b}` attention branch, `m{b}` MLP, `a{b}h{h}` one head. Mean-ablation from `ablation_means.json`; the branch still computes so the viz has activations. Re-run `npm run means` after any retrain (the page checks a fingerprint of `ln_f.w` and falls back to zero-ablation). Zero-ablation overstated every branch but block 0's MLP by 20-100% (README table), so don't switch back.
+- After a retrain run `npm run means`, `lens`, `corpus` and `labels`. All but the labels carry `ln_f.w` as a fingerprint.
+- The river reads checkpoints through a trained tuned lens (`lens.bin`), because the plain output layer mostly echoed the input token (37.7 bits from the final answer vs 1.8). Lens numbers are estimates. Only the last checkpoint is the model's output.
+- `corpus.bin.gz` leaves out the 5% held out of training, so “in its Bible” means text the model read. Word a match as “is in the book”, never “was copied from”.
+- `gen.ids` already contains the sampled token while it is still being computed on screen. Anything that shows the text has to wait for `t` to reach the end.
+- `#strip` is a fixed-size box and its `#context` parent must not get a `transform` (it would become the containing block and move the text).
+- Tried and dropped: steering the model by adding a concept vector or a sparse-autoencoder feature. It only repeats the word (“gold gold gold”) at any strength that shows.
 - `tools/node-model.mjs` loads the real model in Node; measuring knockouts over held-out text is slow (~4s per knockout per 40 windows), so keep sweeps small.
 - `gen.restep()` recomputes the current step under a new knockout set by popping the last token and re-producing it with `force`, so toggling never resamples. `gen.records[i]` is what the model predicted at position i (null for the first token).
 - On toggle, the network updates first and the whole-window re-score (`gen.rescore`, one extra forward + per-position unembedding) runs in a later task.
