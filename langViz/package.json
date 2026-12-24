@@ -11,6 +11,8 @@
     "labels": "python3 neuron_labels.py",
     "shot": "node tools/shot.mjs",
     "means": "node tools/means.mjs",
+    "lens": "python3 tools/lens.py",
+    "corpus": "node tools/corpus.mjs",
     "test": "node --test tools/*.test.mjs"
   },
   "private": true

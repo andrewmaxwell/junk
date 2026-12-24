@@ -197,12 +197,14 @@
   <main id="journey">
     <header><strong>lang<span>Viz</span></strong><small>TINY GPT · KJV</small>
       <button id="tourOpen">Tour</button>
-      <button id="learn" aria-expanded="false">Show math</button>
-      <button id="whyOpen" aria-expanded="false">Why this word?</button>
+      <button id="learn" aria-expanded="false" data-short="Math">Show math</button>
+      <button id="copyOpen" aria-expanded="false" data-short="Copying?">Is it copying?</button>
+      <button id="whyOpen" aria-expanded="false" data-short="Why?">Why this word?</button>
     </header>
     <div id="context"></div>
     <aside id="guide" hidden><article id="lesson"></article></aside>
     <aside id="why" aria-label="What led to this word" hidden></aside>
+    <aside id="copying" aria-label="Is it copying?" hidden></aside>
     <nav id="camera" aria-label="Zoom">
       <button id="minus" aria-label="Zoom out">−</button>
       <button id="home">Fit</button>

@@ -4,13 +4,14 @@
 
 import {loadLens, loadModel} from './weights.js';
 import {makeTokenizer, showToken} from './tokenizer.js';
-import {makeModel} from './model.js';
+import {makeModel, topOf} from './model.js';
 import {makeGenerator} from './generate.js';
 import {makeRenderer} from './renderer.js';
 
 import {makeGuide} from './guide.js';
 import {makeTour} from './tour.js';
 import {makeWhy} from './why.js';
+import {makeCopying} from './copying.js';
 
 const DEFAULT_PROMPT = 'And it came to';
 // Offered while the prompt box has focus: a text, and why it is worth a look.
@@ -144,10 +145,8 @@ async function init() {
   let hasStep = false; // the strip ends in a produced token (vs. bare prompt)
   gen.reset(prompt, off);
 
-  // The text strip shows the model's actual input WINDOW (what it can see) plus
-  // the token it just produced, highlighted. Each window token span is tagged
-  // with its window position so the renderer can draw attention arcs aligned to
-  // the real words. Built here because the tokenizer owns spacing/word-pieces.
+  // The text so far, ending in the token just produced. The renderer draws
+  // attention curves from its words.
   const strip = document.getElementById('strip');
   const esc = (s) =>
     s.replace(
@@ -157,10 +156,6 @@ async function init() {
   const glyph = (tok) =>
     tok.startsWith('##') ? tok.slice(2) : tok === '<UNK>' ? '◌' : tok;
 
-  // windowTokens = the model's input; sampledTok = the token just produced (or
-  // null on reset); windowStartAbs = absolute index of windowTokens[0], used to
-  // colour the prompt (gold) vs generated tokens still inside the window.
-  //
   // Every word is tinted by how SURPRISED the model was to see it there (bits
   // = -log2 p, from gen.records), and carries its absolute index so clicking it
   // can open the inspector.
@@ -176,51 +171,80 @@ async function init() {
     );
     return t > 0 ? ` style="--s:${t.toFixed(2)}"` : '';
   }
-  function setStrip(windowTokens, sampledTok, windowStartAbs) {
-    const promptLen = gen.promptLength;
-    let html = '';
-    for (let i = 0; i < windowTokens.length; i++) {
-      const tok = windowTokens[i];
-      const space = tokenizer.needsSpaceBefore(
-        i > 0 ? windowTokens[i - 1] : null,
-        tok,
-      )
-        ? ' '
-        : '';
-      const a = windowStartAbs + i;
-      const rec = gen.records[a];
-      const cls =
-        (a < promptLen ? 'p' : 'g') +
-        (rec && rec.chosen ? ' chosen' : '') +
-        (tok.startsWith('##') ? ' piece' : '');
-      const origin = sampledTok != null && i === windowTokens.length - 1;
-      html += `${space}<span class="${cls}${origin ? ' query' : ''}" data-w="${i}" data-a="${a}"${surpriseAttr(a)}${origin ? ' data-origin="1"' : ''}>${esc(glyph(tok))}</span>`;
-    }
-    if (sampledTok != null) {
-      const prev = windowTokens.length
-        ? windowTokens[windowTokens.length - 1]
-        : null;
-      const space = tokenizer.needsSpaceBefore(prev, sampledTok) ? ' ' : '';
-      const a = windowStartAbs + windowTokens.length;
-      const rec = gen.records[a];
-      html += `${space}<span class="n${rec && rec.chosen ? ' chosen' : ''}${sampledTok.startsWith('##') ? ' piece' : ''}" data-a="${a}">${esc(glyph(sampledTok))}</span>`;
-    }
-    strip.innerHTML = html;
-    syncInspector();
-    // Let long windows wrap instead of shrinking or hiding the sampled token.
-    strip.scrollLeft = strip.scrollWidth;
-  }
-  // The strip shows the window the model last read, plus what it produced.
+  // All of the text is shown, so its lines never reflow as the window slides.
+  // Words the model can no longer see are dimmed. `data-w` is a word's place in
+  // the window, `data-a` its place in the text.
   function renderStrip() {
-    const end = hasStep ? gen.length - 1 : gen.length;
+    const end = hasStep ? gen.length - 1 : gen.length; // what the model read
     const start = Math.max(0, end - model.config.block_size);
-    const tok = (id) => tokenizer.idToToken(id);
-    setStrip(
-      gen.ids.slice(start, end).map(tok),
-      hasStep ? tok(gen.ids[end]) : null,
-      start,
+    const tokens = gen.ids.map((id) => tokenizer.idToToken(id));
+    let patchEnd = -1;
+    strip.innerHTML = tokens
+      .map((tok, a) => {
+        const rec = gen.records[a];
+        const cls = [
+          a === end ? 'n' : a < gen.promptLength ? 'p' : 'g',
+          rec?.chosen && 'chosen',
+          tok.startsWith('##') && 'piece',
+          a < start && 'past',
+          hasStep && a === end - 1 && 'query',
+        ];
+        const seen = a >= start && a < end ? ` data-w="${a - start}"` : '';
+        const tint = a === end ? '' : surpriseAttr(a);
+        const space = tokenizer.needsSpaceBefore(tokens[a - 1] ?? null, tok);
+        // while “Is it copying?” is open, the pieces it found
+        const patch = copying.patch(a);
+        const open = patch
+          ? `<span class="patch${patch.cls}" style="${patch.style}">`
+          : '';
+        if (patch) patchEnd = patch.end;
+        const close = a + 1 === patchEnd ? '</span>' : '';
+        return `${space ? ' ' : ''}${open}<span class="${cls.filter(Boolean).join(' ')}"${seen} data-a="${a}"${tint}>${esc(glyph(tok))}</span>${close}`;
+      })
+      .join('');
+    // large and centered until it needs the room
+    strip.classList.remove('long');
+    strip.classList.toggle(
+      'long',
+      tokens.length > 16 || strip.scrollHeight > strip.clientHeight,
     );
+    strip.classList.toggle('over', strip.scrollHeight > strip.clientHeight + 2);
+    syncInspector();
+    showEnd();
   }
+  // keep the newest words in view, whichever way the strip overflows
+  const showEnd = () => strip.scrollTo(strip.scrollWidth, strip.scrollHeight);
+
+  // ---- “Is it copying?” ----
+  // The model's opinion of what follows `ids`, as it is now (knockouts too).
+  const probsAfter = (ids) =>
+    model
+      .forward(ids.slice(-model.config.block_size), off)
+      .activations.checkpoints.at(-1).probs;
+  let asked = {}; // the last text asked about, since every row asks about it
+  const after = (ids) => {
+    const key = ids.join() + '|' + [...off].join();
+    if (asked.key !== key) asked = {key, probs: probsAfter(ids)};
+    return asked.probs;
+  };
+  const copying = makeCopying({
+    root: document.getElementById('copying'),
+    loaded,
+    tokenizer,
+    chance: (p) => fmtP(p),
+    // not the word still being predicted
+    text: () => (hasStep && elapsed < end ? gen.ids.slice(0, -1) : gen.ids),
+    typed: () => gen.promptLength,
+    guesses: (ids) => topOf(after(ids), 1, 3).map((o) => o.id),
+    // a word it has to spell is as likely as all of its pieces in a row
+    odds: (ids, word) =>
+      word.reduce(
+        (p, id, i) =>
+          p * (i ? probsAfter([...ids, ...word.slice(0, i)]) : after(ids))[id],
+        1,
+      ),
+    redraw: () => renderStrip(),
+  });
 
   // ---- word inspector: what did the model expect here? ----
   // Hover (or tap) a word for the probability the model gave it and what it
@@ -321,7 +345,7 @@ async function init() {
   }
   strip.addEventListener('pointerover', (e) => {
     const span = e.target.closest('[data-a]');
-    if (span && e.pointerType === 'mouse' && !inspecting)
+    if (span && e.pointerType === 'mouse' && !inspecting && !copying.ready)
       showInspector(+span.dataset.a, false);
   });
   strip.addEventListener('pointerout', (e) => {
@@ -336,7 +360,8 @@ async function init() {
     const span = e.target.closest('[data-a]');
     if (!span) return;
     const a = +span.dataset.a;
-    if (inspecting && tipAbs === a) hideInspector();
+    if (copying.ready) copying.choose(a);
+    else if (inspecting && tipAbs === a) hideInspector();
     else showInspector(a, true);
   });
   tip.addEventListener('click', (e) => {
@@ -442,7 +467,7 @@ async function init() {
     heads: renderer.heads,
     refreshHeads: renderer.refreshHeads,
     onToggle: (open) => {
-      if (open) showWhy(false);
+      if (open) showPanel(null);
       renderer.refit(true);
     },
   });
@@ -452,17 +477,27 @@ async function init() {
     chance: fmtP,
     toggle: (key) => toggleKnockout(key),
   });
-  function showWhy(open) {
-    if ($('why').hidden !== open) return;
-    $('why').hidden = !open;
-    $('whyOpen').setAttribute('aria-expanded', open);
-    $('whyOpen').textContent = open ? 'Close ×' : 'Why this word?';
-    if (open) {
-      if (!$('guide').hidden) $('learn').click();
-      why.open();
-      pause();
-      seek(end); // the question is about a finished word
+  // At most one panel is open at the side: null, 'why', 'copying' or the guide.
+  const panels = {
+    why: {button: $('whyOpen'), view: why},
+    copying: {button: $('copyOpen'), view: copying},
+  };
+  const panelOpen = () =>
+    Object.keys(panels).find((name) => !$(name).hidden) ?? null;
+  function showPanel(name) {
+    if (name === panelOpen()) return;
+    hideInspector();
+    for (const [key, {button}] of Object.entries(panels)) {
+      $(key).hidden = key !== name;
+      button.setAttribute('aria-expanded', key === name);
     }
+    if (name) {
+      if (!$('guide').hidden) $('learn').click();
+      pause();
+      seek(end); // the questions are about finished words
+      panels[name].view.open();
+    }
+    renderStrip(); // the patchwork comes and goes with its panel
     renderer.refit(true);
   }
   let headEnd = null;
@@ -479,16 +514,23 @@ async function init() {
   $('home').onclick = () => renderer.resetView(true);
   $('plus').onclick = () => renderer.zoom(1.6);
   $('minus').onclick = () => renderer.zoom(1 / 1.6);
-  $('whyOpen').onclick = () => showWhy($('why').hidden);
+  for (const [name, {button}] of Object.entries(panels))
+    button.onclick = () => showPanel(panelOpen() === name ? null : name);
   let snapshot,
     lastStage = -1;
   function updatePlayback(t, stage = headEnd) {
     renderer.seek(t, end - 1);
     why.seek(t);
     $('scrub').value = t;
-    document.body.classList.toggle('pending', t < end);
+    if (document.body.classList.contains('pending') !== t < end) {
+      document.body.classList.toggle('pending', t < end);
+      if (copying.ready) {
+        copying.update();
+        renderStrip();
+      }
+    }
     if (t === end) tour.arrived();
-    if (t === end) strip.scrollLeft = strip.scrollWidth;
+    if (t === end) showEnd();
     // the operation being computed: t runs from i - 1 to i while it happens
     const i = stage ?? Math.ceil(t);
     if (i === lastStage) return;
@@ -590,9 +632,9 @@ async function init() {
     why.load(snap, off, end);
     lastStage = -1;
     seek(finished ? end : 0);
+    copying.update();
     renderStrip();
-    strip.scrollLeft = strip.scrollWidth;
-    setPaused(!$('guide').hidden || !$('why').hidden || finished);
+    setPaused(!$('guide').hidden || !!panelOpen() || finished);
   }
   function replay() {
     seek(0);
@@ -624,7 +666,7 @@ async function init() {
     if (tour.active && e.key === 'Escape') return tour.close();
     if (e.key === 'Escape' || e.key === '0') {
       if (!$('guide').hidden) $('learn').click();
-      else if (!$('why').hidden) showWhy(false);
+      else if (panelOpen()) showPanel(null);
       else renderer.resetView(true);
       return;
     }
@@ -778,7 +820,7 @@ async function init() {
   });
   $('tourOpen').onclick = () => {
     if (!$('guide').hidden) $('learn').click();
-    showWhy(false);
+    showPanel(null);
     tour.open();
   };
   // Greet a first visit with it, unless the link asks for something specific.

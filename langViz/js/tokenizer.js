@@ -33,6 +33,7 @@ export function needsSpaceBefore(prevTok, tok) {
   if (typeof tok === 'string' && tok.startsWith('##')) return false; // continuation glues on
   if (NO_SPACE_BEFORE.has(tok)) return false;
   if (NO_SPACE_AFTER.has(prevTok)) return false;
+  if (prevTok === "'" && tok === 's') return false; // father's
   return true;
 }
 

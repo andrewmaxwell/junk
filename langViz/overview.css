@@ -39,7 +39,7 @@
 #viz {
   background: radial-gradient(ellipse at center, #182231, #0a101b 80%);
 }
-#journey :is(button, input, label, select, #guide, #why) {
+#journey :is(button, input, label, select, aside) {
   pointer-events: auto;
 }
 #hint,
@@ -147,9 +147,6 @@
   overflow: auto;
   scrollbar-width: thin;
   padding: 4px;
-}
-#journey #strip:has([data-a]:nth-child(10)) {
-  font-size: clamp(19px, 2.3vw, 32px);
 }
 #journey #strip :is(.p, .g) {
   color: #f6f3eb;
@@ -481,15 +478,6 @@
 #guide .choices button {
   padding: 6px 9px;
 }
-#journey #strip {
-  white-space: nowrap;
-  overflow: auto;
-  scrollbar-width: none;
-  direction: ltr;
-}
-#journey #strip:has([data-a]:nth-child(10)) {
-  font-size: 22px;
-}
 #journey #context {
   width: min(46vw, 520px);
 }
@@ -503,16 +491,44 @@
 #journey #promptBar #prompt {
   cursor: text;
 }
+/* Up to three lines of text, in a box that keeps its size as the text grows so
+   the network under it never moves. Older lines scroll off the top. */
 #journey #strip {
+  --lines: 3;
   position: fixed;
-  top: 51px;
-  left: 5vw;
-  width: 90vw;
-  padding-bottom: 12px;
-  mask-image: linear-gradient(to right, transparent, black 3%);
+  top: 54px;
+  left: max(3vw, calc(50vw - 560px));
+  width: min(94vw, 1120px);
+  box-sizing: border-box;
+  height: calc(30px * var(--lines) + 12px);
+  max-height: none;
+  padding: 4px 4px 8px;
+  white-space: normal;
+  overflow: hidden auto;
+  align-content: center;
+}
+#journey #strip.long {
+  font-size: 21px;
+  line-height: 30px;
+  text-align: left;
+  align-content: start;
+}
+#journey #strip.over {
+  mask-image: linear-gradient(transparent, black 14px);
+}
+#strip .past {
+  opacity: 0.45;
 }
 #journey #io {
-  height: 95px;
+  height: 146px;
+}
+@media (min-width: 821px) and (max-height: 760px) {
+  #journey #strip {
+    --lines: 2;
+  }
+  #journey #io {
+    height: 116px;
+  }
 }
 @media (max-width: 820px) {
   #journey header small,
@@ -530,8 +546,11 @@
     margin-top: -31px;
   }
   #journey #strip {
-    position: static;
-    transform: translateX(calc(25vw * -1 + 5vw));
+    --lines: 2;
+    position: relative; /* so the cursor scrolls with the text */
+    inset: auto;
+    width: 90vw;
+    transform: translateX(-25vw);
     font-size: 24px;
     margin-top: 8px;
   }
@@ -586,8 +605,8 @@ body {
   box-shadow: none;
 }
 #journey > aside {
-  top: 100px;
-  bottom: 130px;
+  top: calc(var(--areaTop) + 8px);
+  bottom: calc(var(--areaBottom) + 8px);
 }
 #worldInner .wl-desc {
   background: #0d1626e8;
@@ -621,7 +640,7 @@ body {
 }
 
 /* ---- tour: takes over the footer, and hides what a newcomer doesn't need ---- */
-.touring :is(#learn, #whyOpen, #tourOpen, #promptBar),
+.touring :is(#learn, #whyOpen, #copyOpen, #tourOpen, #promptBar),
 .touring footer > :not(#tour) {
   display: none !important;
 }
@@ -738,7 +757,7 @@ body {
 }
 #journey #why {
   bottom: auto;
-  max-height: calc(100vh - 245px);
+  max-height: calc(100vh - var(--areaTop) - var(--areaBottom) - 50px);
 }
 #journey .whyRow {
   display: grid;
@@ -833,7 +852,7 @@ body {
   touch-action: manipulation;
   cursor: pointer;
 }
-.stacked #journey :is(#why, #guide) {
+.stacked #journey > aside {
   inset: calc(var(--areaTop) + 4px) 8px calc(var(--areaBottom) + 6px);
   width: auto;
   max-height: none;
@@ -878,4 +897,145 @@ body {
   #journey #context {
     max-width: 30vw;
   }
+}
+
+/* ---- the header's panel buttons ---- */
+#journey header [aria-expanded='true'] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+@media (min-width: 1101px) {
+  /* left of center, clear of the three buttons */
+  #journey #context {
+    width: 400px;
+    position: relative; /* not a transform: the text inside is position: fixed */
+    left: -85px;
+  }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+  #journey #context {
+    position: relative;
+    left: -11vw;
+  }
+}
+@media (max-width: 980px) {
+  #journey header button[data-short] {
+    font-size: 0;
+  }
+  #journey header button[data-short]::after {
+    content: attr(data-short);
+    font-size: 13px;
+  }
+}
+
+/* ---- is it copying? ---- */
+.patch {
+  background: var(--patch);
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  padding: 2px 3px;
+  margin: 0 -1px;
+}
+.patch.unknown {
+  outline: 1px dashed #ffffff70;
+}
+.patch.chosenPatch {
+  outline: 2px solid #ffffffd0;
+}
+/* one meaning for color at a time */
+#journey #strip .patch [data-a] {
+  background: none;
+  box-shadow: none;
+  color: #f6f3eb;
+  text-shadow: none;
+}
+#copying .pieceNav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 13px;
+}
+#copying button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+#copying blockquote {
+  margin: 10px 0;
+  padding: 10px 14px;
+  background: var(--patch);
+  border-radius: 8px;
+  font:
+    19px/1.4 Georgia,
+    serif;
+}
+#copying table {
+  width: 100%;
+  border-spacing: 0 5px;
+  font-size: 13px;
+  table-layout: fixed;
+}
+#copying :is(thead, .fine, h3) {
+  color: var(--muted);
+}
+#copying th {
+  text-align: left;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#copying thead th {
+  font-weight: 400;
+  white-space: nowrap;
+}
+#copying tbody td {
+  position: relative;
+  height: 20px;
+  background: #ffffff0c;
+  border-right: 8px solid #0e1624;
+}
+#copying tbody i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  opacity: 0.45;
+}
+#copying .book {
+  background: #82dedd;
+}
+#copying .model {
+  background: var(--gold);
+}
+#copying tbody span {
+  position: relative;
+  padding-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+#copying :is(.picked th, p b) {
+  color: var(--gold);
+}
+#copying h3 {
+  font-size: 13px;
+  font-weight: 500;
+  margin: 16px 0 4px;
+}
+#copying ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font:
+    14px/1.45 Georgia,
+    serif;
+  color: #aeb9cb;
+}
+#copying li {
+  padding: 7px 0;
+  border-top: 1px solid var(--edge);
+}
+#copying mark {
+  background: none;
+  color: #fff;
+}
+#journey #copying .fine {
+  font-size: 12px;
 }
