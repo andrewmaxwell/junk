@@ -74,6 +74,73 @@
         font-weight: 800;
         line-height: 1.1;
       }
+      #stables {
+        position: fixed;
+        border-spacing: 0;
+        left: calc(12px + env(safe-area-inset-left));
+        bottom: calc(12px + env(safe-area-inset-bottom));
+        padding: 8px 12px;
+        background: rgb(20 17 15 / 0.7);
+        font-size: 13px;
+      }
+      #stables caption {
+        padding: 0 0 4px;
+        text-align: left;
+        white-space: nowrap;
+        font-weight: 700;
+      }
+      #stables th {
+        text-align: left;
+        font-weight: 400;
+        opacity: 0.7;
+      }
+      #stables td,
+      #stables th {
+        padding: 1px 12px 1px 0;
+      }
+      #stables .number {
+        padding-right: 0;
+        text-align: right;
+      }
+      #stables .who::before {
+        content: '';
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        margin-right: 7px;
+        border-radius: 50%;
+        background: var(--color);
+      }
+      #stables svg {
+        display: block;
+        width: 110px;
+        height: 22px;
+        overflow: visible;
+      }
+      #stables svg * {
+        fill: none;
+        vector-effect: non-scaling-stroke;
+      }
+      #stables line {
+        stroke: rgb(246 236 220 / 0.25);
+      }
+      #stables polyline {
+        stroke: var(--color);
+        stroke-width: 2;
+        stroke-linejoin: round;
+      }
+      @media (max-width: 700px) {
+        /* Above the closed settings panel. */
+        #stables {
+          bottom: calc(44px + env(safe-area-inset-bottom));
+        }
+      }
+      #error {
+        position: fixed;
+        inset: auto 0 0;
+        padding: 10px 16px;
+        background: #7a2018;
+      }
       /* Out of the scoreboard's way. */
       .lil-gui.lil-root {
         top: auto;
@@ -105,6 +172,34 @@
       <div class="big"></div>
       <div class="small"></div>
     </div>
+    <table id="stables">
+      <caption>
+        Wins against the six originals
+      </caption>
+      <thead>
+        <tr>
+          <th>Stable</th>
+          <th class="number">Gen</th>
+          <th></th>
+          <th class="number">Wins</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <template id="row">
+      <tr>
+        <td class="who"></td>
+        <td class="number gen"></td>
+        <td>
+          <svg viewBox="0 0 100 30" preserveAspectRatio="none">
+            <line x1="0" y1="15" x2="100" y2="15" />
+            <polyline />
+          </svg>
+        </td>
+        <td class="number share"></td>
+      </tr>
+    </template>
+    <div id="error" hidden></div>
     <script type="module" src="sumo.js"></script>
   </body>
 </html>

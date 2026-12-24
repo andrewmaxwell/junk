@@ -1,7 +1,7 @@
 // One creature's world: terrain, body, senses and brain. The evolution
 // workers and the live display both use this, each passing in its own RAPIER.
 
-import {BODY_SENSES, HIDDEN, randomGenome} from './genome.js';
+import {BODY_SENSES, HIDDEN, RING_SENSES, randomGenome} from './genome.js';
 import {
   DENSITY,
   add,
@@ -168,6 +168,7 @@ export class Target {
 // ground the physics has. (Blending the four corners smoothly was up to 9cm
 // off on the sharper bumps.)
 export const groundHeight = (terrain, x, z) => {
+  if (!terrain) return 0;
   const {x0, x1, z0, z1, cell} = TERRAIN;
   if (x <= x0 || x >= x1 || z <= z0 || z >= z1) return 0;
   const {nz, heights} = terrain;
@@ -185,11 +186,21 @@ export const groundHeight = (terrain, x, z) => {
         (1 - v) * (h(i + 1, j) - h(i + 1, j + 1));
 };
 
+// Without a terrain the ground is one flat slab, which is a third quicker.
 export const createWorld = (RAPIER, terrain) => {
   const world = new RAPIER.World({x: 0, y: -9.81, z: 0});
   world.timestep = DT;
   world.numSolverIterations = SOLVER_ITERATIONS;
   world.integrationParameters.numInternalPgsIterations = PGS_ITERATIONS;
+  if (!terrain) {
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(40, 1, 40)
+        .setTranslation(0, -1, 0)
+        .setFriction(1)
+        .setCollisionGroups(groundGroups),
+    );
+    return world;
+  }
   const {x0, x1, z0, z1} = TERRAIN;
   const {nx, nz, heights} = terrain;
   // Rapier's heightfield has rows along z and columns along x, stored column
@@ -248,7 +259,7 @@ const EDGE = 1.5;
 // at most 0.01, champions never above 0), but a light part squeezed between
 // a heavy one and the ground can be launched by the solver: one landing
 // gained 21 J/kg in a single step.
-const MAX_FREE_ENERGY = 1;
+export const MAX_FREE_ENERGY = 1;
 // Part of the saved-progress fingerprint, since a new or changed limit leaves
 // most scores alone but can disqualify a saved champion. List new limits here.
 export const GUARD_LIMITS = [
@@ -339,7 +350,9 @@ export const bodyProblem = (RAPIER, genome) => {
 export class Creature {
   // `at` is where on the flat middle it starts, `facing` the way its root's
   // front (+x) points, in radians from +x toward +z, and `target` what it
-  // chases: anything with x and z, usually a Target.
+  // chases: anything with x and z, usually a Target. `ringRadius` is the size
+  // of the sumo ring around the middle, for wrestlers. An opponent can shove
+  // a wrestler, giving it energy, so match.js checks the pair's together.
   constructor(
     RAPIER,
     world,
@@ -350,10 +363,15 @@ export class Creature {
       at = {x: 0, z: 0},
       facing = 0,
       target = {x: 0, z: 0},
+      ringRadius = 1,
+      wrestling = false,
     } = {},
   ) {
     this.world = world;
     this.target = target;
+    this.ringRadius = ringRadius;
+    this.wrestling = wrestling;
+    this.gained = 0; // J beyond what its muscles could do, at the last check
     this.terrain = terrain;
     this.genome = genome;
     this.plan = plan;
@@ -489,7 +507,8 @@ export class Creature {
     // matrix: one row per hidden neuron, one column per sense.
     const J = this.joints.length;
     const T = this.sensors.length;
-    const inputs = J + T + BODY_SENSES;
+    const ringSenses = genome.ring ? RING_SENSES : 0;
+    const inputs = J + T + BODY_SENSES + ringSenses;
     this.numInputs = inputs;
     this.weightsIn = new Float32Array(HIDDEN * inputs);
     for (let h = 0; h < HIDDEN; h++) {
@@ -502,6 +521,10 @@ export class Creature {
       );
       for (let k = 0; k < BODY_SENSES; k++) {
         this.weightsIn[row + J + T + k] = genome.body[h * BODY_SENSES + k];
+      }
+      for (let k = 0; k < ringSenses; k++) {
+        this.weightsIn[row + J + T + BODY_SENSES + k] =
+          genome.ring[h * RING_SENSES + k];
       }
     }
     this.memory = Float32Array.from(genome.memory);
@@ -586,6 +609,18 @@ export class Creature {
     inputs[k++] = Math.sin(phase);
     inputs[k++] = Math.cos(phase);
     inputs[k++] = 1;
+    if (this.genome.ring) {
+      // The way back to the middle of the ring, 1 long at the edge.
+      const {x, z} = this.poses[0].p;
+      const home = unrotate(q, {
+        x: -x / this.ringRadius,
+        y: 0,
+        z: -z / this.ringRadius,
+      });
+      inputs[k++] = home.x;
+      inputs[k++] = home.y;
+      inputs[k++] = home.z;
+    }
     this.up = -down.y;
   }
 
@@ -720,10 +755,10 @@ export class Creature {
       }
     }
     const energy = this.energy();
-    const gained = energy - this.energyBefore - this.muscleWork;
+    this.gained = energy - this.energyBefore - this.muscleWork;
     this.energyBefore = energy;
     this.muscleWork = 0;
-    if (gained > MAX_FREE_ENERGY * this.mass) {
+    if (!this.wrestling && this.gained > MAX_FREE_ENERGY * this.mass) {
       this.broken = 'it gained energy from nowhere';
       return;
     }

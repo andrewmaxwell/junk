@@ -20,6 +20,9 @@ export const HIDDEN = 16;
 // tilt (3), speed (3), spin (3), target direction (3) and distance (1),
 // clock (2), constant (1)
 export const BODY_SENSES = 16;
+// Wrestlers (genomes with a `ring`) also sense which way the middle of the
+// sumo ring is and how far, as one vector (3).
+export const RING_SENSES = 3;
 export const SHAPES = ['box', 'capsule', 'ball', 'cylinder'];
 export const MAX_PARTS = 20; // counting every copy
 export const MAX_REPEAT = 5;
@@ -137,6 +140,13 @@ export const randomGenome = (random, canBuild) => {
   return genome;
 };
 
+// A chaser's genome turned into a wrestler's: it can sense the ring, but
+// ignores it until evolution finds a use for it.
+export const toWrestler = (genome) => ({
+  ...genome,
+  ring: Array(HIDDEN * RING_SENSES).fill(0),
+});
+
 // The same body with a fresh random brain. Islands start from one body this
 // way.
 export const rewire = (genome, random) => {
@@ -175,6 +185,7 @@ export const mutateNumbers = (genome, random) => {
   }
   const clock = [genome.clock];
   lists.push([clock], [genome.body, true], [genome.memory, true]);
+  if (genome.ring) lists.push([genome.ring, true]);
   const total = lists.reduce((sum, [list]) => sum + list.length, 0);
   const changes = Math.floor(Math.exp(random() * Math.log(MAX_CHANGES + 1)));
   for (let c = 0; c < changes; c++) {
@@ -337,6 +348,7 @@ export const check = (genome) => {
   if (!genome?.root) throw new Error('no body');
   numbers(genome.body, HIDDEN * BODY_SENSES);
   numbers(genome.memory, HIDDEN * HIDDEN);
+  if (genome.ring) numbers(genome.ring, HIDDEN * RING_SENSES);
   numbers([genome.clock], 1);
   for (const {part} of allParts(genome)) {
     if (!SHAPES.includes(part.shape)) throw new Error('bad shape');

@@ -34,24 +34,30 @@ export const randomPopulation = (RAPIER, random) => {
 };
 
 // A mutated copy of a parent whose body can be built, or the parent's own
-// body with a mutated brain if that keeps failing.
-const breed = (RAPIER, parent, random) => {
+// body with a mutated brain if that keeps failing. `problem` says what's wrong
+// with a body, if anything.
+const breed = (RAPIER, parent, random, problem) => {
   for (let tries = 0; tries < TRIES; tries++) {
     const child = mutateNumbers(structuredClone(parent), random);
     if (random() < STRUCTURE_RATE) changeShape(child, random);
-    if (!bodyProblem(RAPIER, child)) return child;
+    if (!problem(RAPIER, child)) return child;
   }
   return structuredClone(parent);
 };
 
 // scored: [{genome, fitness}], any order
-export const nextGeneration = (RAPIER, scored, random) => {
+export const nextGeneration = (
+  RAPIER,
+  scored,
+  random,
+  problem = bodyProblem,
+) => {
   const ranked = [...scored].sort((a, b) => b.fitness - a.fitness);
   const next = ranked.slice(0, ELITES).map((s) => s.genome);
   while (next.length < POPULATION) {
     const parents = Math.min(PARENTS, ranked.length);
     const parent = ranked[Math.floor(random() * parents)].genome;
-    next.push(breed(RAPIER, parent, random));
+    next.push(breed(RAPIER, parent, random, problem));
   }
   return next;
 };

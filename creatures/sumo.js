@@ -1,15 +1,17 @@
-// Prototype: the three veterans of the chase, sumo wrestling. Nothing evolves
-// here. They were only ever bred to chase a ball, and each one senses its
-// opponent where the ball would be, so they charge each other.
+// Sumo: six stables of creatures, each bred in its own worker by fighting the
+// others, while their current champions meet in the ring. Every third match is
+// "then and now", a champion against the creature its stable started from.
 
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-simd-compat@0.21.0/dist/rapier.mjs';
 import {veterans} from './champions.js';
-import {decode} from './genome.js';
+import {decode, describe} from './genome.js';
 import {RULES, distances, startMatch, stepMatch} from './match.js';
-import {DT, makeTerrain} from './sim.js';
+import {makeRandom} from './random.js';
+import {DT, makeTerrain, physicsFingerprint} from './sim.js';
+import {makeFounders} from './sumoEvolve.js';
 
 const $ = (selector) => document.querySelector(selector);
 const [clock, big, small] = ['#clock', '#banner .big', '#banner .small'].map($);
@@ -18,34 +20,164 @@ const sides = [...document.querySelectorAll('.side')];
 const settings = {
   speed: 1,
   radius: RULES.radius,
-  seconds: RULES.seconds,
   next: () => nextMatch(),
+  startOver: () => startOver(),
 };
 const INTRO = 1.5; // seconds they face off before the match
 const OUTRO = 4; // seconds from the decision to the next match
 const SLOW = 0.3; // speed of the first moments after a ring-out
 const SLOW_SECONDS = 2;
 
-await RAPIER.init();
-const terrain = makeTerrain();
-const looks = [
-  {name: 'Tadpole', color: '#5ec8e5'},
-  {name: 'Snowman', color: '#f4a63a'},
-  {name: 'Scaffold', color: '#e2607f'},
-];
-const wrestlers = await Promise.all(
-  veterans.map(async ({genome}, k) => ({
-    ...looks[k],
-    genome: await decode(genome),
-    wins: 0,
-    losses: 0,
-  })),
+const showError = (message) => {
+  $('#error').textContent = message;
+  $('#error').hidden = false;
+};
+addEventListener('error', (e) => showError(`Something broke: ${e.message}`));
+addEventListener('unhandledrejection', (e) =>
+  showError(`Something broke: ${e.reason?.message ?? e.reason}`),
 );
-const PAIRS = [
-  [0, 1],
-  [1, 2],
-  [2, 0],
+
+await RAPIER.init();
+
+// ---------- Stables ----------
+
+const LOOKS = [
+  ['Tadpole', '#338ced'],
+  ['Snowman', '#e76624'],
+  ['Scaffold', '#00a888'],
+  ['Newt', '#d28e05'],
+  ['Boulder', '#e24d8b'],
+  ['Thistle', '#8b6fe0'],
 ];
+const SMOOTHING = 0.1; // of each generation's exam, for the chart
+const CHART_POINTS = 400; // after which every other one is dropped
+
+const founders = makeFounders(
+  RAPIER,
+  await Promise.all(veterans.map((v) => decode(v.genome))),
+  makeRandom(1),
+);
+const newStable = (key) => ({
+  key,
+  name: LOOKS[key][0],
+  color: LOOKS[key][1],
+  generation: 0,
+  genome: founders[key], // its current champion
+  parents: undefined, // what its next generation is bred from
+  ancestors: [], // {genome, generation}, further and further apart
+  strength: undefined, // smoothed share of wins against the founders
+  history: [], // {generation, strength}
+  wins: 0,
+  losses: 0,
+});
+let stables = founders.map((_, key) => newStable(key));
+
+// Progress is kept in this browser. Creatures bred under other physics or
+// rules are dropped, since a gait only works in the simulation it grew up in.
+const physics = `${physicsFingerprint(RAPIER, makeTerrain())} ${JSON.stringify(RULES)}`;
+const db = new Promise((resolve, reject) => {
+  const request = indexedDB.open('creatures-sumo', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('saves');
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+const store = async (mode, use) => {
+  const tx = (await db).transaction('saves', mode);
+  const request = use(tx.objectStore('saves'));
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = resolve;
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+  return request.result;
+};
+const save = async () => {
+  if (!stables.some((s) => s.parents)) return;
+  // Everything but the worker, which can't be stored.
+  const list = stables.map((s) => ({...s, worker: undefined}));
+  try {
+    await store('readwrite', (s) => s.put({physics, stables: list}, 'sumo'));
+  } catch (error) {
+    showError(`Progress can't be saved: ${error?.message ?? error}`);
+  }
+};
+setInterval(save, 15000);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) save();
+});
+
+const onGeneration = (stable, {generation, genome, parents, exam}) => {
+  Object.assign(stable, {generation, genome, parents});
+  stable.strength ??= exam;
+  stable.strength += (exam - stable.strength) * SMOOTHING;
+  stable.history.push({generation, strength: stable.strength});
+  if (stable.history.length > CHART_POINTS) {
+    stable.history = stable.history.filter((_, k) => k % 2 === 0);
+  }
+  // Keep generations 10, 20, 40, 80 and so on.
+  const last = stable.ancestors.at(-1)?.generation ?? 5;
+  if (generation >= last * 2) stable.ancestors.push({generation, genome});
+  for (const {worker} of stables) {
+    worker.postMessage({stable: stable.key, genome});
+  }
+  showStable(stable);
+};
+
+const launch = () => {
+  const champions = stables.map((s) => s.genome);
+  const past = stables.flatMap((s) => s.ancestors.map((a) => a.genome));
+  for (const stable of stables) {
+    stable.worker = new Worker('./sumoWorker.js', {type: 'module'});
+    stable.worker.onmessage = ({data}) => onGeneration(stable, data);
+    stable.worker.onerror = (e) =>
+      showError(`${stable.name} stopped: ${e.message ?? 'failed to load'}`);
+    stable.worker.postMessage({
+      stable: stable.key,
+      seed: (Math.random() * 2 ** 31) | 0,
+      founders,
+      champions,
+      past,
+      parents: stable.parents,
+      generation: stable.parents ? stable.generation + 1 : 0,
+    });
+  }
+};
+
+const startOver = async () => {
+  if (!confirm('Send all six stables back to generation 0?')) return;
+  for (const {worker} of stables) worker.terminate();
+  stables = founders.map((_, key) => newStable(key));
+  await store('readwrite', (s) => s.delete('sumo'));
+  stables.forEach(showStable);
+  launch();
+  bouts = 0;
+  nextMatch();
+};
+
+// One row each: its name, a small chart of its wins against the founders from
+// 0 to 100% with a line at half, where they all start, and the latest number.
+const rows = LOOKS.map(([name, color]) => {
+  const row = $('#row').content.firstElementChild.cloneNode(true);
+  row.style.setProperty('--color', color);
+  row.querySelector('.who').textContent = name;
+  $('#stables tbody').append(row);
+  return row;
+});
+const showStable = ({key, generation, strength, history, genome}) => {
+  const row = rows[key];
+  row.title = `Generation ${generation}: ${describe(genome)}`;
+  row.querySelector('.gen').textContent = generation;
+  row.querySelector('.share').textContent =
+    strength === undefined ? '–' : `${Math.round(strength * 100)}%`;
+  const span = Math.max(10, history.at(-1)?.generation ?? 0);
+  row
+    .querySelector('polyline')
+    .setAttribute(
+      'points',
+      history
+        .map((p) => `${(p.generation / span) * 100},${29 - p.strength * 28}`)
+        .join(' '),
+    );
+};
 
 // ---------- Scene ----------
 
@@ -100,13 +232,10 @@ const flat = (geometry, color, y) => {
   return mesh;
 };
 scene.add(flat(new THREE.CircleGeometry(30, 48), '#4a372a', -0.01));
-// The ring and its straw edge, a unit wide and scaled to the rules' radius.
-const ring = new THREE.Group();
-ring.add(
-  flat(new THREE.CircleGeometry(1, 96), '#c79a63', 0),
-  flat(new THREE.RingGeometry(0.99, 1.05, 96), '#f3dfae', 0.004),
-);
-scene.add(ring);
+// The clay, and the straw edge that closes in on it. Both a unit wide.
+const clay = flat(new THREE.CircleGeometry(1, 96), '#c79a63', 0);
+const edge = flat(new THREE.RingGeometry(0.99, 1.05, 96), '#f3dfae', 0.004);
+scene.add(clay, edge);
 
 const geometryFor = (shape) => {
   switch (shape.kind) {
@@ -152,7 +281,7 @@ const marker = (color) => {
 // ---------- Matches ----------
 
 let match;
-let pair; // the two wrestlers
+let pair; // the two wrestlers: {stable, genome, generation, color}
 let stage; // everything drawn for this match
 let bouts = 0;
 let intro; // seconds of facing off left
@@ -173,17 +302,49 @@ let after;
 
 const showBoard = () =>
   sides.forEach((side, k) => {
-    const {name, color, wins, losses} = pair[k];
+    const {stable, color, generation} = pair[k];
+    const facts = [
+      `Gen ${generation}`,
+      `${Math.round(match.creatures[k].mass)} kg`,
+    ];
+    if (!thenAndNow()) facts.push(`${stable.wins}–${stable.losses}`);
     side.style.setProperty('--color', color);
-    side.querySelector('.name').textContent = name;
-    side.querySelector('.facts').textContent =
-      `${wins}–${losses} · ${Math.round(match.creatures[k].mass)} kg`;
+    side.querySelector('.name').textContent = stable.name;
+    side.querySelector('.facts').textContent = facts.join(' · ');
   });
 
 const say = (headline, detail = '', color = '') => {
   big.textContent = headline;
   big.style.color = color;
   small.textContent = detail;
+};
+
+const thenAndNow = () => pair[0].stable === pair[1].stable;
+const enter = (
+  stable,
+  {genome, generation} = stable,
+  color = stable.color,
+) => ({
+  stable,
+  genome,
+  generation,
+  color,
+});
+// Champions go round in pairs, everyone meeting everyone; every third match
+// is a champion against its stable's founder, once there's been time to change.
+const PAIRS = LOOKS.flatMap((_, a) => LOOKS.slice(0, a).map((_, b) => [b, a]));
+const draftPair = () => {
+  bouts++;
+  if (bouts % 3 === 0) {
+    const oldest = [...stables].sort((a, b) => b.generation - a.generation);
+    const stable = oldest[(bouts / 3 - 1) % oldest.length];
+    if (stable.generation >= 5) {
+      const founder = {genome: founders[stable.key], generation: 0};
+      return [enter(stable), enter(stable, founder, '#a39a8f')];
+    }
+  }
+  // 7 and 15 share no factor, so this visits every pair, well mixed.
+  return PAIRS[(bouts * 7) % PAIRS.length].map((k) => enter(stables[k]));
 };
 
 const nextMatch = () => {
@@ -195,17 +356,16 @@ const nextMatch = () => {
       o.material?.dispose();
     });
   }
-  pair = PAIRS[bouts++ % PAIRS.length].map((k) => wrestlers[k]);
-  const {radius, seconds} = settings;
+  pair = draftPair();
+  const {radius} = settings;
   const start = (radius * RULES.start) / RULES.radius;
   match = startMatch(
     RAPIER,
-    terrain,
     pair.map((w) => w.genome),
     Math.random() * Math.PI * 2,
-    {radius, seconds, start},
+    {...RULES, radius, start},
   );
-  ring.scale.set(radius, 1, radius);
+  clay.scale.setScalar(radius * 1.05);
   stage = new THREE.Group();
   stage.userData = {
     groups: match.creatures.map((c, k) => draw(c, pair[k].color)),
@@ -218,7 +378,12 @@ const nextMatch = () => {
   since = 0;
   owed = 0;
   showBoard();
-  say(`${pair[0].name} vs ${pair[1].name}`);
+  if (thenAndNow()) {
+    say(
+      `${pair[0].stable.name}, then and now`,
+      `generation ${pair[0].generation} against the one it started from`,
+    );
+  } else say(`${pair[0].stable.name} vs ${pair[1].stable.name}`);
 };
 
 const finish = ({winner, how}) => {
@@ -226,10 +391,15 @@ const finish = ({winner, how}) => {
     say('No contest', how.replace('no contest: ', ''));
     return;
   }
-  pair[winner].wins++;
-  pair[1 - winner].losses++;
+  const {stable, generation, color} = pair[winner];
+  if (thenAndNow()) {
+    say(`Generation ${generation} wins`, how, color);
+    return;
+  }
+  stable.wins++;
+  pair[1 - winner].stable.losses++;
   showBoard();
-  say(`${pair[winner].name} wins`, how, pair[winner].color);
+  say(`${stable.name} wins`, how, color);
 };
 
 const advance = (seconds) => {
@@ -245,7 +415,7 @@ const advance = (seconds) => {
       return;
     }
   }
-  const slow = match.result?.how === 'ring out' && since < SLOW_SECONDS;
+  const slow = match.result && since < SLOW_SECONDS;
   owed += seconds * settings.speed * (slow ? SLOW : 1);
   while (owed >= DT) {
     owed -= DT;
@@ -277,6 +447,7 @@ const render = () => {
       .lerpVectors(before.centers[k], after.centers[k], t)
       .setY(0.01);
   });
+  edge.scale.setScalar(Math.max(0.01, match.radius));
   // Drift a little toward the action, but keep the ring in view.
   focus
     .addVectors(after.centers[0], after.centers[1])
@@ -298,9 +469,18 @@ const render = () => {
 const gui = new GUI({title: 'Match'});
 gui.add(settings, 'speed', 0.1, 4).name('Speed');
 gui.add(settings, 'radius', 1.2, 3, 0.1).name('Ring radius (next match)');
-gui.add(settings, 'seconds', 10, 60, 5).name('Time limit (next match)');
 gui.add(settings, 'next').name('Next match');
+gui.add(settings, 'startOver').name('Start evolution over');
 if (innerWidth < 700) gui.close();
+
+try {
+  const saved = await store('readonly', (s) => s.get('sumo'));
+  if (saved?.physics === physics) stables = saved.stables;
+} catch (error) {
+  showError(`Progress can't be saved: ${error?.message ?? error}`);
+}
+stables.forEach(showStable);
+launch();
 
 nextMatch();
 let last = performance.now();

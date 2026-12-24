@@ -1,25 +1,31 @@
 // A sumo match: two creatures in one physics world, each sensing the other
 // where it would sense the ball in the chase. The first whose center of mass
-// leaves the ring loses. When time runs out, whoever is closer to the middle
-// wins. No drawing here, so matches can also run headless.
+// leaves the ring loses. After a while the ring starts to shrink, down to
+// nothing, so somebody always does and nobody can win by hiding. No drawing
+// here, so matches can also run headless.
 
-import {Creature, DT, createWorld} from './sim.js';
+import {Creature, DT, MAX_FREE_ENERGY, createWorld} from './sim.js';
 
-// Picked by running the 3 pairs of veterans 40 times each: at a 1.6 m radius
-// 98 of 120 matches ended in a ring-out, typically after 10-15 s, against 72,
-// 67 and 55 at 2, 2.5 and 3 m. The field is flat for 4 m around the middle.
+// The radius was picked by running the 3 pairs of veterans 40 times each, 30 s
+// in a ring that didn't shrink: at 1.6 m 98 of 120 matches ended in a ring-out,
+// against 72, 67 and 55 at 2, 2.5 and 3 m.
 export const RULES = {
   radius: 1.6, // m
   start: 0.96, // m from the middle, where each one starts
-  seconds: 30,
+  hold: 6, // seconds before the ring starts to shrink
+  seconds: 20, // when there's nothing left of it
 };
+
+// The ring's radius that many seconds into a match.
+export const ringRadius = ({radius, hold, seconds}, time) =>
+  radius * Math.min(1, Math.max(0, (seconds - time) / (seconds - hold)));
 
 const track = (target, {x, z}) => Object.assign(target, {x, z});
 
 // `turn` is which way across the ring they line up, in radians. Matches are
 // exactly repeatable, so it's all that makes two between the same pair differ.
-export const startMatch = (RAPIER, terrain, genomes, turn, rules = RULES) => {
-  const world = createWorld(RAPIER, terrain);
+export const startMatch = (RAPIER, genomes, turn, rules = RULES) => {
+  const world = createWorld(RAPIER);
   const marks = [0, Math.PI].map((side) => ({
     x: Math.cos(turn + side) * rules.start,
     z: Math.sin(turn + side) * rules.start,
@@ -28,10 +34,12 @@ export const startMatch = (RAPIER, terrain, genomes, turn, rules = RULES) => {
   const targets = [{...marks[1]}, {...marks[0]}];
   const creatures = genomes.map(
     (genome, k) =>
-      new Creature(RAPIER, world, genome, terrain, {
+      new Creature(RAPIER, world, genome, undefined, {
         at: marks[k],
         target: targets[k],
         facing: turn + k * Math.PI + Math.PI,
+        ringRadius: rules.radius,
+        wrestling: true,
       }),
   );
   // Both come to rest, then stand with their centers of mass on their marks,
@@ -47,7 +55,15 @@ export const startMatch = (RAPIER, terrain, genomes, turn, rules = RULES) => {
       );
     }
   });
-  return {world, creatures, targets, rules, time: 0, result: undefined};
+  return {
+    world,
+    creatures,
+    targets,
+    rules,
+    radius: rules.radius, // the ring's, now
+    time: 0,
+    result: undefined,
+  };
 };
 
 // How far each one's center of mass is from the middle of the ring, in m.
@@ -64,7 +80,11 @@ export const stepMatch = (match) => {
   const {world, creatures, targets, rules} = match;
   track(targets[0], creatures[1].center());
   track(targets[1], creatures[0].center());
-  for (const creature of creatures) creature.act();
+  if (!match.result) match.radius = ringRadius(rules, match.time);
+  for (const creature of creatures) {
+    creature.ringRadius = Math.max(0.1, match.radius);
+    creature.act();
+  }
   world.step();
   match.time += DT;
   if (match.result) return;
@@ -74,11 +94,15 @@ export const stepMatch = (match) => {
     match.result = {how: `no contest: ${broken.broken}`};
     return;
   }
+  // A shove hands energy from one to the other, but together they can't gain
+  // more than their muscles put in.
+  const gained = creatures[0].gained + creatures[1].gained;
+  if (gained > MAX_FREE_ENERGY * Math.min(...creatures.map((c) => c.mass))) {
+    match.result = {how: 'no contest: energy came from nowhere'};
+    return;
+  }
   const [a, b] = distances(match);
-  const closer = a < b ? 0 : 1;
-  if (Math.max(a, b) > rules.radius) {
-    match.result = {winner: closer, how: 'ring out'};
-  } else if (match.time >= rules.seconds) {
-    match.result = {winner: closer, how: 'closer to the middle'};
+  if (Math.max(a, b) > match.radius) {
+    match.result = {winner: a < b ? 0 : 1, how: 'ring out'};
   }
 };

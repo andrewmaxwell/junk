@@ -645,6 +645,63 @@ const silence = (genome) => {
   );
 }
 
+// Sumo: the ring sense points back to the middle, matches repeat exactly and
+// always end by the time the ring is gone, and stables breed only wrestlers
+// in the weight class.
+{
+  const {veterans} = await import('./champions.js');
+  const {RULES, startMatch, stepMatch} = await import('./match.js');
+  const {fight, foundStable, makeFounders} = await import('./sumoEvolve.js');
+  const founders = makeFounders(
+    RAPIER,
+    await Promise.all(veterans.map((v) => decode(v.genome))),
+    makeRandom(1),
+  );
+
+  // Following the sense from where it stands should lead to the middle.
+  const match = startMatch(RAPIER, founders.slice(0, 2), 0.7);
+  stepMatch(match);
+  let worst = 0;
+  for (const creature of match.creatures) {
+    creature.sense();
+    const {p, q} = creature.poses[0];
+    const [x, y, z] = creature.inputs.slice(-3);
+    const home = rotate(q, {x, y, z});
+    const off = [
+      p.x + home.x * creature.ringRadius,
+      p.z + home.z * creature.ringRadius,
+    ];
+    worst = Math.max(worst, Math.hypot(...off));
+  }
+  match.world.free();
+  check_(
+    worst < 1e-5,
+    `wrestlers sense the middle of the ring (worst ${worst.toExponential(1)} m off)`,
+  );
+
+  const results = founders.map((genome, k) => {
+    const pair = [genome, founders[(k + 1) % founders.length]];
+    return [fight(RAPIER, pair, k), fight(RAPIER, pair, k)];
+  });
+  const changed = results.filter(
+    ([a, b]) => a.winner !== b.winner || a.time !== b.time,
+  ).length;
+  const longest = Math.max(...results.map(([a]) => a.time));
+  check_(
+    !changed && longest <= RULES.seconds + 2 * DT,
+    `sumo matches repeat exactly and always end (${changed} of ${results.length} changed, longest ${longest.toFixed(1)} s)`,
+  );
+
+  const weights = founders
+    .flatMap((founder) => foundStable(RAPIER, founder, makeRandom(2)))
+    .map((g) => buildPlan(g).parts.reduce((sum, p) => sum + p.mass, 0));
+  const [lightest, heaviest] = [Math.min(...weights), Math.max(...weights)];
+  check_(
+    lightest >= 10 && heaviest <= 50,
+    `wrestlers stay in the weight class (${lightest.toFixed(1)} to ${heaviest.toFixed(1)} kg)`,
+  );
+}
+
 if (failures) {
   console.log(`${failures} failed`);
   process.exit(1);
