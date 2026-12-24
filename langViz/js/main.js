@@ -2,7 +2,7 @@
 // from a fixed prompt and shows each token flowing left->right through the model
 // until the output tokens light up, with prompt, transport and stage controls.
 
-import {loadModel} from './weights.js';
+import {loadLens, loadModel} from './weights.js';
 import {makeTokenizer, showToken} from './tokenizer.js';
 import {makeModel} from './model.js';
 import {makeGenerator} from './generate.js';
@@ -76,7 +76,8 @@ async function init() {
       );
       return null;
     });
-  const model = makeModel({...loaded, means});
+  const lens = await loadLens(loaded);
+  const model = makeModel({...loaded, means, lens});
   const gen = makeGenerator(model, tokenizer);
   // optional: per-neuron max-activating labels (neuron_labels.py). Tolerate absence.
   //

@@ -1,5 +1,12 @@
 // The river and the architecture use the same camera and operation spacing.
-import {changes, ribbons, riverPath, riverLine} from './river.js';
+import {
+  changes,
+  edges,
+  placeWord,
+  ribbons,
+  riverPath,
+  riverLine,
+} from './river.js';
 export const colors = [
   '#75dcd4',
   '#ffc373',
@@ -15,6 +22,32 @@ export const pct = (p) =>
     : p > 0.9999
       ? '>99.99%'
       : (100 * p).toFixed(p > 0.99 || p < 0.01 ? 2 : 1) + '%';
+
+// The ribbons of a step with their colors and edges, then the gray remainder.
+export function flowBands(points, sampled) {
+  const bands = ribbons(points, sampled).map(({id, bands}, i) => ({
+    id,
+    bands,
+    ink: colors[i] || 'hsl(' + i * 137.5 + ' 58% 72%)',
+    edges: edges(bands),
+  }));
+  const rest = bands.at(-1).bands.map(([, y]) => [y, 1]);
+  return {bands, rest: {id: null, edges: edges(rest)}};
+}
+// How a ribbon is labeled. A bare comma would be hard to notice.
+const MARKS = {
+  ',': 'comma',
+  '.': 'period',
+  ':': 'colon',
+  ';': 'semicolon',
+  '?': 'question mark',
+  '!': 'exclamation mark',
+  "'": 'apostrophe',
+  '-': 'hyphen',
+};
+export function nameOf(vocab, id) {
+  return id == null ? 'any other word' : (MARKS[vocab[id]] ?? vocab[id]);
+}
 
 // How active each lane of each operation is, against the busiest in its branch.
 // A lane represents a head or a group of MLP units.
@@ -43,7 +76,9 @@ export function makeLandscape(ctx, vocab, step, count, text) {
     snap,
     points,
     bands = [],
-    inks,
+    rest,
+    names = [], // where each word is written in the river
+    placed = '', // the size of river they were placed for
     hover = null,
     peek = -1, // block whose attention is under the cursor
     now = 0;
@@ -70,7 +105,7 @@ export function makeLandscape(ctx, vocab, step, count, text) {
     readout.textContent =
       '“' +
       vocab[id] +
-      '” · Largest preview shift in Block ' +
+      '” · Biggest change in Block ' +
       Math.floor(peak / 2) +
       ' ' +
       (peak % 2 ? 'MLP' : 'attention') +
@@ -82,8 +117,9 @@ export function makeLandscape(ctx, vocab, step, count, text) {
       delta(shifts[peak]) +
       ' percentage points)';
   }
-  const top = 800,
-    height = 340;
+  const top = 720;
+  let height = 0,
+    target = 0; // the height it is easing toward
   function lanes(levels, inverted) {
     return levels.map((level, i) => {
       const y = (inverted ? 1 : -1) * (225 + (203 * i) / (levels.length - 1));
@@ -230,15 +266,37 @@ export function makeLandscape(ctx, vocab, step, count, text) {
     points = s.activations.checkpoints;
     paths = laneLevels(s).map((levels, i) => lanes(levels, i % 2 === 1));
     select(null);
-    inks = new Map();
-    bands = ribbons(points, s.tokenId).map(({bands, id}, i) => {
-      const ink = colors[i] || 'hsl(' + i * 137.5 + ' 58% 72%)';
-      inks.set(id, ink);
+    placed = '';
+    ({bands, rest} = flowBands(points, s.tokenId));
+    bands = bands.map((band) => {
       const lines = new Path2D();
-      const n = Math.floor(12 * Math.max(...bands.map(([a, b]) => b - a)));
+      const n = Math.floor(12 * Math.max(...band.bands.map(([a, b]) => b - a)));
       for (let j = 1; j <= n; j++)
-        lines.addPath(new Path2D(riverLine(bands, j / (n + 1))));
-      return {id, ink, path: new Path2D(riverPath(bands)), lines};
+        lines.addPath(new Path2D(riverLine(band.bands, j / (n + 1))));
+      return {...band, path: new Path2D(riverPath(band.bands)), lines};
+    });
+  }
+  // Write each word inside its ribbon, as big as it fits.
+  function placeNames(scale) {
+    const key = scale.toFixed(4) + ' ' + Math.round(height);
+    if (key === placed) return;
+    placed = key;
+    names = [...bands, rest].flatMap((band) => {
+      const word = nameOf(vocab, band.id);
+      const spot = placeWord(
+        band.edges,
+        width,
+        height,
+        band.id == null ? [15, 12] : [30, 24, 19, 15, 12],
+        (px) => {
+          ctx.font = `600 ${px}px system-ui`;
+          return [
+            (ctx.measureText(word).width + 14) / scale,
+            (px * 1.15) / scale,
+          ];
+        },
+      );
+      return spot ? [{...spot, word, id: band.id}] : [];
     });
   }
   function riverAt({x, y}) {
@@ -267,6 +325,7 @@ export function makeLandscape(ctx, vocab, step, count, text) {
   function draw(scale, t, detail, off) {
     if (!snap) return;
     now = t;
+    height += (target - height) * (Math.abs(target - height) < 1 ? 1 : 0.2);
     const small = scale < 0.14;
     const label = (
       str,
@@ -294,7 +353,6 @@ export function makeLandscape(ctx, vocab, step, count, text) {
       }
       ctx.fillText(str, x, y, max);
     };
-    const lastId = snap.windowIds.at(-1);
     const gold = '#ffda94',
       muted = '#a3b3c9';
 
@@ -458,40 +516,34 @@ export function makeLandscape(ctx, vocab, step, count, text) {
       ctx.restore();
     }
     ctx.restore();
+    placeNames(scale);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, (width * seen) / count, height);
+    ctx.clip();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const {word, id, size, along, across} of names) {
+      ctx.globalAlpha = hover == null || hover === id ? 1 : 0.25;
+      ctx.font = `600 ${size / scale}px system-ui`;
+      ctx.fillStyle = id == null ? '#a3b3c9' : '#10182a';
+      ctx.fillText(word, along, across);
+    }
+    ctx.restore();
     for (let i = 0; i <= count; i++) {
       const x = step * i;
-      ctx.fillStyle = i % 2 ? '#10151c45' : '#10151c99';
+      ctx.fillStyle = i % 2 ? '#10151c30' : '#10151c70';
       ctx.fillRect(x, 0, 1 / scale, height);
-      if (i > seen || (i % 2 && scale < 0.25)) continue;
-      const p = points[i],
-        id = hover ?? p.top[0].id;
+      if (hover == null) continue;
       label(
-        vocab[id],
+        pct(points[i].probs[hover]),
         x,
-        height + 110,
-        small ? 12 : 16,
-        inks.get(id),
-        step * 0.98,
+        height + 90,
+        small ? 10 : 13,
+        bands.find((b) => b.id === hover).ink,
+        step * 0.96,
         true,
       );
-      label(
-        // Read this early, the vector mostly spells the token it came from.
-        (i < count && id === lastId && id === p.top[0].id ? 'echo ' : '') +
-          pct(p.probs[id]),
-        x,
-        height + 218,
-        small ? 10 : 13,
-        muted,
-        step * 0.96,
-      );
-      if (scale > 0.25)
-        label(
-          i === 0 ? 'Input' : i % 2 ? 'Attention' : 'MLP',
-          x,
-          height + 315,
-          12,
-          muted,
-        );
     }
     const x = step * Math.min(t, count);
     ctx.fillStyle = '#ffffff';
@@ -523,6 +575,12 @@ export function makeLandscape(ctx, vocab, step, count, text) {
     load,
     draw,
     track,
+    // Fill the height on offer below the network, and return where that ends.
+    resize(bottom) {
+      target = Math.max(340, Math.min(1500, bottom - top - 150));
+      height ||= target;
+      return top + target + 150;
+    },
     riverAt,
     get inspecting() {
       return hover != null;

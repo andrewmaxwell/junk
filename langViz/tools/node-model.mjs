@@ -13,9 +13,10 @@ globalThis.fetch = async (u) => {
       buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
   };
 };
-const {loadModel} = await import('../js/weights.js');
+const {loadLens, loadModel} = await import('../js/weights.js');
 const {makeModel} = await import('../js/model.js');
 const {makeTokenizer} = await import('../js/tokenizer.js');
 export const loaded = await loadModel('.');
 export const tokenizer = makeTokenizer(loaded.config.vocab);
-export const makeWith = (means) => makeModel({...loaded, means});
+export const lens = await loadLens(loaded);
+export const makeWith = (means) => makeModel({...loaded, means, lens});

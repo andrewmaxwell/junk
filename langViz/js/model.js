@@ -13,16 +13,29 @@ function gelu(x) {
 }
 
 // X: [T, din] row-major. W: [din, dout] row-major. b: [dout] or null. -> [T, dout]
+// Walks W in memory order, four rows at a time, which is several times faster
+// than one dot product per output: this is most of the cost of a prediction.
 function matmul(X, T, din, W, dout, b) {
   const out = new Float32Array(T * dout);
+  const row = new Float64Array(dout);
   for (let t = 0; t < T; t++) {
-    const xo = t * din;
-    const oo = t * dout;
-    for (let j = 0; j < dout; j++) {
-      let s = b ? b[j] : 0;
-      for (let i = 0; i < din; i++) s += X[xo + i] * W[i * dout + j];
-      out[oo + j] = s;
+    if (b) row.set(b);
+    else row.fill(0);
+    for (let i = 0; i < din; i += 4) {
+      const xo = t * din + i;
+      const x0 = X[xo],
+        x1 = X[xo + 1],
+        x2 = X[xo + 2],
+        x3 = X[xo + 3];
+      const w0 = i * dout,
+        w1 = w0 + dout,
+        w2 = w1 + dout,
+        w3 = w2 + dout;
+      for (let j = 0; j < dout; j++)
+        row[j] +=
+          x0 * W[w0 + j] + x1 * W[w1 + j] + x2 * W[w2 + j] + x3 * W[w3 + j];
     }
+    out.set(row, t * dout);
   }
   return out;
 }
@@ -48,7 +61,7 @@ function layerNorm(X, T, d, w, b) {
   return out;
 }
 
-export function makeModel({config, tensors, means = null}) {
+export function makeModel({config, tensors, means = null, lens = null}) {
   const {
     d_model: D,
     n_layers: L,
@@ -57,6 +70,7 @@ export function makeModel({config, tensors, means = null}) {
     d_ff: FF,
     vocab_size: V,
   } = config;
+  if (D % 4 || FF % 4) throw new Error('matmul needs widths that divide by 4');
   const scale = 1 / Math.sqrt(HD);
   const g = (name) => tensors.get(name);
 
@@ -70,6 +84,30 @@ export function makeModel({config, tensors, means = null}) {
     const out = new Float32Array(T * D);
     if (row) for (let t = 0; t < T; t++) out.set(row, t * D);
     return out;
+  }
+
+  // Scores and probabilities of every word, from row `t` of the normed vectors.
+  function distribution(xf, t) {
+    const tokEmb = g('tok_emb');
+    const logits = new Float32Array(V);
+    let max = -Infinity;
+    for (let v = 0; v < V; v++) {
+      const e = v * D,
+        o = t * D;
+      let s = 0;
+      for (let k = 0; k < D; k += 4)
+        s +=
+          xf[o + k] * tokEmb[e + k] +
+          xf[o + k + 1] * tokEmb[e + k + 1] +
+          xf[o + k + 2] * tokEmb[e + k + 2] +
+          xf[o + k + 3] * tokEmb[e + k + 3];
+      logits[v] = s;
+      if (s > max) max = s;
+    }
+    const probs = logits.map((s) => Math.exp(s - max));
+    const sum = probs.reduce((a, p) => a + p, 0);
+    for (let v = 0; v < V; v++) probs[v] /= sum;
+    return {logits, probs};
   }
 
   // Forward pass over a sequence of token ids (length T, must be <= block_size).
@@ -211,78 +249,28 @@ export function makeModel({config, tensors, means = null}) {
       varr /= D;
       activations.lnfInv = 1 / Math.sqrt(varr + LN_EPS);
     }
-    const logits = new Float32Array(V);
-    for (let vi = 0; vi < V; vi++) {
-      let s = 0;
-      for (let kk = 0; kk < D; kk++)
-        s += xf[last * D + kk] * tokEmb[vi * D + kk];
-      logits[vi] = s;
-    }
+    const {logits} = distribution(xf, last);
 
-    // ---- logit lens: the model's running guess at each depth ----
-    // The standard interpretability trick: apply the FINAL LayerNorm + the tied
-    // unembedding to the last position's residual at each stage (raw embedding,
-    // then after each block). The top guess starts vague and sharpens with depth,
-    // making "more layers = iterative refinement of the prediction" visible.
-    // Cheap: a handful of extra V×D dot products per generated token.
-    const lnfW = g('ln_f.w'),
-      lnfB = g('ln_f.b');
-    function readout(vecFull, lastPos, k) {
-      const o = lastPos * D;
-      let mean = 0;
-      for (let i = 0; i < D; i++) mean += vecFull[o + i];
-      mean /= D;
-      let varr = 0;
-      for (let i = 0; i < D; i++) {
-        const dx = vecFull[o + i] - mean;
-        varr += dx * dx;
+    // ---- tuned lens: what the model is leaning toward at each depth ----
+    // The last vector is read by the final LayerNorm and the output matrix. The
+    // ones before it are not in that form yet: read the same way they mostly
+    // spell the token they came from. So each first goes through its own small
+    // affine correction, trained to land as close as it can to the model's final
+    // answer (tools/lens.py). An estimate everywhere but the last checkpoint.
+    function readout(residuals, c) {
+      let x = residuals.slice(last * D, T * D);
+      if (lens && c < 2 * L) {
+        const fix = matmul(x, 1, D, lens[c].A, D, lens[c].b);
+        x = x.map((v, i) => v + fix[i]);
       }
-      varr /= D;
-      const inv = 1 / Math.sqrt(varr + LN_EPS);
-      const nrm = new Float32Array(D);
-      for (let i = 0; i < D; i++)
-        nrm[i] = (vecFull[o + i] - mean) * inv * lnfW[i] + lnfB[i];
-      const lg = new Float32Array(V);
-      let max = -Infinity;
-      for (let vi = 0; vi < V; vi++) {
-        let s = 0;
-        const e = vi * D;
-        for (let kk = 0; kk < D; kk++) s += nrm[kk] * tokEmb[e + kk];
-        lg[vi] = s;
-        if (s > max) max = s;
-      }
-      let sum = 0;
-      for (let vi = 0; vi < V; vi++) {
-        const ex = Math.exp(lg[vi] - max);
-        lg[vi] = ex;
-        sum += ex;
-      }
-      const probs = lg.map((v) => v / sum);
-      const top = [];
-      for (let n = 0; n < k; n++) {
-        let bi = -1,
-          bv = -1;
-        for (let vi = 0; vi < V; vi++)
-          if (lg[vi] > bv) {
-            bv = lg[vi];
-            bi = vi;
-          }
-        if (bi < 0) break;
-        top.push({id: bi, prob: bv / sum});
-        lg[bi] = -1; // exclude so the next pass finds the runner-up
-      }
-      return {top, probs};
+      const normed = layerNorm(x, 1, D, g('ln_f.w'), g('ln_f.b'));
+      const {probs} = distribution(normed, 0);
+      return {top: topOf(probs, 1, 5), probs};
     }
-    // Keep every probability so a ribbon is accurate even outside the top 3.
-    const checkpoints = [readout(activations.embeddings, last, 3)];
-    for (const layer of activations.layers) {
-      checkpoints.push(readout(layer.residual_mid, last, 3));
-      checkpoints.push(readout(layer.residual, last, 3));
-    }
-    activations.checkpoints = checkpoints;
-    activations.lens = checkpoints
-      .filter((_, i) => i % 2 === 0)
-      .map((c) => c.top);
+    activations.checkpoints = [
+      activations.embeddings,
+      ...activations.layers.flatMap((l) => [l.residual_mid, l.residual]),
+    ].map(readout);
 
     return {logits, attention, activations};
   }
@@ -366,41 +354,15 @@ export function makeModel({config, tensors, means = null}) {
 
   // What the model predicted at EVERY position of `ids`: for t = 0..T-2, its
   // top-k guesses for token t+1 and the probability it gave the token that is
-  // really there. One forward pass plus a V×D unembedding per position (~40ms
-  // for a full window), so it runs once per prompt, not per frame.
+  // really there. Runs once per prompt or knockout, not per frame.
   function predictions(ids, off = null, k = 8) {
-    const tokEmb = g('tok_emb');
-    const {activations} = forward(ids, off);
-    const xf = activations.final;
-    const N = ids.length - 1;
-    // vocab-outer so each embedding row is read once for all positions
-    const lg = new Float32Array(Math.max(N, 0) * V);
-    for (let vi = 0; vi < V; vi++) {
-      const e = vi * D;
-      for (let t = 0; t < N; t++) {
-        let s = 0;
-        const o = t * D;
-        for (let kk = 0; kk < D; kk++) s += xf[o + kk] * tokEmb[e + kk];
-        lg[t * V + vi] = s;
-      }
-    }
-    const out = [];
-    for (let t = 0; t < N; t++) {
-      const row = lg.subarray(t * V, (t + 1) * V);
-      let max = -Infinity;
-      for (let vi = 0; vi < V; vi++) if (row[vi] > max) max = row[vi];
-      let sum = 0;
-      for (let vi = 0; vi < V; vi++) {
-        const ex = Math.exp(row[vi] - max);
-        row[vi] = ex;
-        sum += ex;
-      }
-      const actual = ids[t + 1];
-      let rank = 1;
-      for (let vi = 0; vi < V; vi++) if (row[vi] > row[actual]) rank++;
-      out.push({top: topOf(row, sum, k), p: row[actual] / sum, rank});
-    }
-    return out;
+    const {final} = forward(ids, off).activations;
+    return ids.slice(1).map((actual, t) => {
+      const {probs} = distribution(final, t);
+      const p = probs[actual];
+      const rank = 1 + probs.reduce((n, q) => n + (q > p), 0);
+      return {top: topOf(probs, 1, k), p, rank};
+    });
   }
 
   return {forward, attribute, predictions, config};

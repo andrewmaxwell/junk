@@ -53,3 +53,31 @@ export async function loadModel(base = '.') {
 
   return {config, tensors};
 }
+
+// The corrections for reading the model's leaning partway through (written by
+// tools/lens.py): ln_f.w, to tie the file to its weights, then an [d, d] matrix
+// and a [d] bias per checkpoint. Null if the file is missing or for another model.
+export async function loadLens({config, tensors}, base = '.') {
+  const {d_model: D, n_layers: L} = config;
+  const buf = await fetch(`${base}/lens.bin`)
+    .then((r) => (r.ok ? r.arrayBuffer() : null))
+    .catch(() => null);
+  const size = D * D + D;
+  const view = buf && new DataView(buf);
+  if (
+    buf?.byteLength === 2 * (D + 2 * L * size) &&
+    decodeTensor(view, 0, D).every((x, i) => x === tensors.get('ln_f.w')[i])
+  )
+    return Array.from({length: 2 * L}, (_, c) => {
+      const at = 2 * (D + c * size);
+      return {
+        A: decodeTensor(view, at, D * D),
+        b: decodeTensor(view, at + 2 * D * D, D),
+      };
+    });
+  console.warn(
+    'lens.bin missing or for another model — early guesses will mostly echo ' +
+      'the last word (re-run tools/lens.py).',
+  );
+  return null;
+}

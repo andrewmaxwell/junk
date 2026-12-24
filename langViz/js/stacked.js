@@ -1,8 +1,8 @@
 // The overview for narrow screens: the same network and river as overview.js,
 // running top to bottom so it can use the height of a phone. It is drawn in
 // screen pixels and does not zoom. Tapping a part opens its close-up instead.
-import {ribbons, riverPath} from './river.js';
-import {colors, laneLevels, pct} from './overview.js';
+import {placeWord, riverPath} from './river.js';
+import {flowBands, laneLevels, nameOf, pct} from './overview.js';
 
 const GOLD = '#ffda94',
   MUTED = '#a3b3c9',
@@ -16,19 +16,18 @@ export function makeStacked(ctx, vocab, count, text) {
     points,
     levels, // [operation][lane] brightness
     bands = [],
-    inks,
+    rest,
+    names,
+    placed, // the size of river the words were placed for
     box = {x: 0, y: 0, w: 1, h: 1}; // what the network was last drawn into
 
   function load(s) {
     snap = s;
     points = s.activations.checkpoints;
     levels = laneLevels(s);
-    inks = new Map();
-    bands = ribbons(points, s.tokenId).map(({bands, id}, i) => {
-      const ink = colors[i] || 'hsl(' + i * 137.5 + ' 58% 72%)';
-      inks.set(id, ink);
-      return {ink, path: new Path2D(riverPath(bands))};
-    });
+    placed = '';
+    ({bands, rest} = flowBands(points, s.tokenId));
+    for (const band of bands) band.path = new Path2D(riverPath(band.bands));
   }
   function label(str, x, y, px, color, align = 'center', max = 90) {
     ctx.font = `600 ${px}px system-ui`;
@@ -44,8 +43,8 @@ export function makeStacked(ctx, vocab, count, text) {
   // Rows of the network: operation i runs from y(i) to y(i + 1).
   const row = () => (box.h - 76) / count;
   const y = (i) => box.y + 30 + i * row();
-  const spine = () => box.x + box.w * 0.37;
-  const river = () => ({x: box.x + box.w * 0.67, w: box.w * 0.13});
+  const spine = () => box.x + box.w * 0.34;
+  const river = () => ({x: box.x + box.w * 0.62, w: box.w * 0.38});
   // Attention swings left of the line and the MLP right.
   const laneX = (i, j, n) =>
     spine() + (i % 2 ? 1 : -1) * box.w * (0.05 + (0.11 * j) / (n - 1));
@@ -128,6 +127,25 @@ export function makeStacked(ctx, vocab, count, text) {
     });
     ctx.globalAlpha = 1;
   }
+  function placeNames(h, w) {
+    const key = Math.round(h) + ' ' + Math.round(w);
+    if (key === placed) return;
+    placed = key;
+    names = [...bands, rest].flatMap((band) => {
+      const word = nameOf(vocab, band.id);
+      const fit = (sizes, turned) =>
+        placeWord(band.edges, h, w, sizes, (px) => {
+          ctx.font = `600 ${px}px system-ui`;
+          const size = [ctx.measureText(word).width + 8, px * 1.2];
+          return turned ? size : size.reverse();
+        });
+      // across the river if there is room, else along a thin ribbon
+      const across = fit(band.id == null ? [12] : [22, 18, 15, 13], false);
+      const spot = across ?? fit([13, 11.5, 10], true);
+      if (spot) spot.turned = !across;
+      return spot ? [{...spot, word, id: band.id}] : [];
+    });
+  }
   function drawRiver(t) {
     const {x, w} = river(),
       top = y(0),
@@ -149,22 +167,23 @@ export function makeStacked(ctx, vocab, count, text) {
       ctx.fill(band.path);
     }
     ctx.restore();
-    const lastId = snap.windowIds.at(-1);
-    for (let i = 0; i <= seen; i += 2) {
-      const {id, prob} = points[i].top[0];
-      const edge = x + w + 7,
-        room = box.x + box.w - edge;
-      label(vocab[id], edge, y(i) - 7, 13, inks.get(id), 'left', room);
-      label(
-        i < count && id === lastId ? 'echo' : pct(prob),
-        edge,
-        y(i) + 7,
-        11,
-        MUTED,
-        'left',
-        room,
-      );
+    placeNames(h, w);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, top, w, (h * seen) / count);
+    ctx.clip();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const {word, id, size, along, across, turned} of names) {
+      ctx.save();
+      ctx.translate(x + across, top + along);
+      if (turned) ctx.rotate(Math.PI / 2);
+      ctx.font = `600 ${size}px system-ui`;
+      ctx.fillStyle = id == null ? MUTED : '#10182a';
+      ctx.fillText(word, 0, 0);
+      ctx.restore();
     }
+    ctx.restore();
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(x - 5, y(seen) - 1, w + 10, 2);
   }

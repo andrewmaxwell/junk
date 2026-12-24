@@ -160,7 +160,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
       box = strip.getBoundingClientRect();
     return toWorld(
       clamp((word.left + word.right) / 2, box.left, box.right),
-      word.bottom,
+      clamp(word.bottom, box.top, box.bottom),
     );
   }
   const text = {
@@ -430,7 +430,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
   );
   let hoverNeuron = null; // { block, j, x, y } in world coords
 
-  const worldBounds = {x0: -690, x1: slotX(8 * L) + 1240, y0: -810, y1: 1460};
+  const worldBounds = {x0: -690, x1: slotX(8 * L) + 1240, y0: -930, y1: 0};
 
   // ---- precompute one matrix's bucketed Path2D geometry ----
   function makeMatrix(src, dst, W, din, dout, block, name) {
@@ -528,8 +528,11 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     const edge = side ? side.getBoundingClientRect().left : cssW;
     const vw = edge > cssW * 0.4 ? edge : cssW;
     const vh = Math.max(1, footer.getBoundingClientRect().top - top - 10);
-    const w = (rect.x1 - rect.x0) * pad,
-      h = (rect.y1 - rect.y0) * pad;
+    const w = (rect.x1 - rect.x0) * pad;
+    // the river takes whatever height the network's width leaves over
+    if (rect === worldBounds)
+      rect.y1 = landscape.resize(rect.y0 + (vh * w) / vw / pad);
+    const h = (rect.y1 - rect.y0) * pad;
     const scale = clamp(
       Math.min(vw / w, vh / h),
       rect === worldBounds ? 0.04 : 0.05,

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeWith, tokenizer} from './node-model.mjs';
-import {ribbons, riverPath, changes} from '../js/river.js';
+import {lens, makeWith, tokenizer} from './node-model.mjs';
+import {ribbons, riverPath, changes, edges, placeWord} from '../js/river.js';
 
 const model = makeWith(null);
 const ids = tokenizer.encode('And it came to');
@@ -10,15 +10,10 @@ const points = activations.checkpoints;
 
 test('readouts include the embedding and each attention and MLP write', () => {
   assert.equal(points.length, 9);
-  for (const [i, p] of points.entries()) {
+  for (const p of points) {
     assert.ok(Math.abs(p.probs.reduce((s, n) => s + n, 0) - 1) < 1e-6);
     assert.equal(p.probs.indexOf(Math.max(...p.probs)), p.top[0].id);
-    if (i % 2 === 0) assert.deepEqual(p.top, activations.lens[i / 2]);
   }
-  assert.deepEqual(
-    activations.lens.map((top) => tokenizer.idToToken(top[0].id)),
-    ['to', 'to', 'meet', 'pass', 'pass'],
-  );
   const peak = Math.max(...logits);
   const sum = logits.reduce((s, x) => s + Math.exp(x - peak), 0);
   logits.forEach((x, i) =>
@@ -43,9 +38,23 @@ test('ribbons preserve measured thickness and include forced low-ranked tokens',
   }
 });
 
-test('zeroing attention preserves the preceding readout at its checkpoint', () => {
-  const {checkpoints} = model.forward(ids, new Set(['a2'])).activations;
-  assert.deepEqual(checkpoints[4].probs, checkpoints[5].probs);
+// Read raw, an early vector just spells the token it came from.
+test('the tuned lens belongs to these weights and reads a next word, not an echo', () => {
+  assert.ok(lens);
+  for (const text of ['And it came to', 'Thus saith the', 'And Jesus']) {
+    const ids = tokenizer.encode(text);
+    const {checkpoints} = model.forward(ids).activations;
+    const kl = checkpoints.map(({probs}) =>
+      checkpoints
+        .at(-1)
+        .probs.reduce(
+          (sum, p, i) => sum + (p ? p * Math.log2(p / probs[i]) : 0),
+          0,
+        ),
+    );
+    assert.ok(kl[0] < 12 && kl[4] < 2, `${text}: ${kl}`);
+    for (const {probs} of checkpoints) assert.ok(probs[ids.at(-1)] < 0.2);
+  }
 });
 
 test('river shifts track a fixed token across every operation in percentage points', () => {
@@ -58,5 +67,26 @@ test('river shifts track a fixed token across every operation in percentage poin
         100 * (points.at(-1).probs[id] - points[0].probs[id]),
     ) < 1e-7,
   );
-  assert.ok(ds[5] > 57 && ds[5] < 58);
+});
+
+test('a word lands inside its ribbon, as big as fits', () => {
+  // narrow at first, half the river from the middle on
+  const e = edges([
+    [0.4, 0.42],
+    [0.4, 0.42],
+    [0.2, 0.7],
+    [0.2, 0.7],
+  ]);
+  assert.deepEqual(e[0], [0.4, 0.42]);
+  assert.deepEqual(e.at(-1), [0.2, 0.7]);
+  const extent = (size) => [size * 4, size];
+  const spot = placeWord(e, 600, 100, [60, 40, 20, 10], extent);
+  assert.equal(spot.size, 40);
+  const [long, wide] = extent(spot.size);
+  for (let i = 0; i < e.length; i++) {
+    if (Math.abs((i / (e.length - 1)) * 600 - spot.along) > long / 2) continue;
+    assert.ok(e[i][0] * 100 <= spot.across - wide / 2);
+    assert.ok(e[i][1] * 100 >= spot.across + wide / 2);
+  }
+  assert.equal(placeWord(e, 600, 100, [60], extent), null);
 });

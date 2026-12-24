@@ -135,7 +135,8 @@ export function makeGenerator(model, tokenizer) {
 
     // The model's true (temperature-1) distribution, shown in the output column
     // regardless of the sampling temperature or any penalty.
-    const trueProbs = softmax(logits, 1);
+    const trueProbs =
+      fwd.activations.checkpoints?.at(-1).probs ?? softmax(logits, 1);
 
     // Penalties apply to sampling only, never to the displayed distribution.
     let shaped = logits;
@@ -194,18 +195,17 @@ export function makeGenerator(model, tokenizer) {
       intact = {top: topOf(ip, 1, 3), probs: ip, now: trueProbs};
     }
 
-    // top-25 by the true distribution, for the viz output column
-    const order = topkIndices(trueProbs, 0);
-    const displayed = order.slice(0, 25);
-    // Top-k sampling can select ranks 26–40. Keep that result visible without
-    // increasing the renderer's fixed 25-row layout.
-    if (!displayed.includes(sampled)) displayed[displayed.length - 1] = sampled;
-    const topOutputs = displayed.map((i) => ({
-      rank: order.indexOf(i) + 1,
-      id: i,
-      token: showToken(tokenizer.idToToken(i)),
-      prob: trueProbs[i],
-      sampled: i === sampled,
+    // top-25 by the true distribution, for the viz output column. A sampled
+    // token from further down takes the last row, with its real rank.
+    const displayed = topOf(trueProbs, 1, 25);
+    if (!displayed.some(({id}) => id === sampled))
+      displayed[displayed.length - 1] = {id: sampled, prob: trueProbs[sampled]};
+    const topOutputs = displayed.map(({id, prob}, i) => ({
+      rank: id === sampled ? rank : i + 1,
+      id,
+      token: showToken(tokenizer.idToToken(id)),
+      prob,
+      sampled: id === sampled,
     }));
 
     return {

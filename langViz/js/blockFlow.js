@@ -149,7 +149,7 @@ export function makeBlockFlow({
      <p>${off.has('m' + b) ? 'The MLP still runs, but its update is replaced.' : 'What each neuron usually fires on, and the next words it nudges toward. ' + config.d_ff + ' of them work on “' + query + '” alone.'}</p>
     </div>
    </div>
-   <div class="probeTitle">Best guess so far, read at each step</div>
+   <div class="probeTitle">Best guess so far, estimated at each step</div>
    <div class="probes">${stages}</div>
    <div class="flowLegend">96 numbers at each step · <span>positive</span> / <em>negative</em> · select a step to inspect</div>`;
     if (focused >= 0)

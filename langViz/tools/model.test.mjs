@@ -58,13 +58,7 @@ test('zero-ablation fallback: every branch off leaves only the embedding', () =>
   const all = new Set();
   for (let l = 0; l < L; l++) all.add(`a${l}`).add(`m${l}`);
   const {activations} = zeroModel.forward(ids, all);
-  const final = activations.lens[L],
-    emb = activations.lens[0];
-  assert.deepEqual(
-    final.map((o) => o.id),
-    emb.map((o) => o.id),
-  );
-  assert.ok(Math.abs(final[0].prob - emb[0].prob) < 1e-6);
+  assert.deepEqual(activations.layers[L - 1].residual, activations.embeddings);
 });
 
 test('per-position predictions match a forward pass on each prefix', () => {

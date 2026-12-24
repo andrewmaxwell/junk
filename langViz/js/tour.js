@@ -54,7 +54,7 @@ export function makeTour({run, chance, idOf, leave}) {
         if (s.guess == null)
           return 'A language model does one thing: it guesses the next word. This tiny one has only ever read the King James Bible. What would you guess?';
         if (!s.done)
-          return 'The sentence runs through the network from left to right. The colored river shows what it would guess at each point along the way.';
+          return 'The sentence runs through the network one step at a time. The river shows which words it is leaning toward at each step, with gray for all the rest.';
         const word = guesses[s.guess];
         const verdict =
           word === 'pass'

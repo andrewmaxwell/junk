@@ -77,7 +77,6 @@ export function makeGuide({
   $('learn').onclick = () => {
     guide.hidden = !guide.hidden;
     $('learn').setAttribute('aria-expanded', !guide.hidden);
-    $('learn').textContent = guide.hidden ? 'Show math' : 'Close math ×';
     if (!guide.hidden) {
       pause();
       render();
@@ -120,7 +119,7 @@ export function makeGuide({
     );
     const byDepth = (i) => percent(a.checkpoints[i].probs[s.tokenId]);
     const change = (i) =>
-      `Reading the vector before and after this addition gives “${escape(s.token)}” ${byDepth(i - 1)} → ${byDepth(i)}. These are previews using the model’s output layer.`;
+      `Reading the vector before and after this addition gives “${escape(s.token)}” ${byDepth(i - 1)} → ${byDepth(i)}. These are estimates of which way it is leaning.`;
     let title, intro, visual, note;
     if (page === 0) {
       const id = s.windowIds[pos],
@@ -227,7 +226,7 @@ export function makeGuide({
       note =
         'Softmax raises e to each score and divides by the sum across all ' +
         s.logits.length.toLocaleString() +
-        ' tokens. The river applies this same calculation early to preview each block. Only this last distribution goes to the sampler.';
+        ' tokens. The river estimates the same thing earlier on, after a small correction trained for each step. Only this last distribution goes to the sampler.';
     } else {
       title = 'How does the model pick one token?';
       intro =
