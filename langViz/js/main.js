@@ -654,6 +654,8 @@ async function init() {
   $('loop').onchange = (e) => {
     if (e.target.checked && elapsed >= end) advanceOne(true);
   };
+  // a narrower box wraps the text differently
+  new ResizeObserver(() => renderStrip()).observe(strip);
   window.addEventListener('keydown', (e) => {
     if (
       e.metaKey ||

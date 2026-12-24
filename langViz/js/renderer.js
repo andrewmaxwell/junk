@@ -2003,13 +2003,22 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     }
     return target;
   }
+  // Draw right up to the last line of text, so curves reach the words however
+  // few lines there are.
+  function clipToText() {
+    const {top, bottom} = openArea();
+    const box = strip.getBoundingClientRect();
+    const last = strip.lastElementChild?.getBoundingClientRect().bottom ?? top;
+    const from = Math.min(top, box.bottom, Math.max(box.top, last));
+    const clip = `inset(${from}px 0 ${cssH - bottom}px 0)`;
+    canvas.style.clipPath = clip;
+    document.getElementById('world').style.clipPath = clip;
+  }
   function refit(animate = false) {
     const area = openArea();
     const top = area.top;
     const bottom = cssH - area.bottom;
-    const clip = 'inset(' + top + 'px 0 ' + bottom + 'px 0)';
-    canvas.style.clipPath = clip;
-    document.getElementById('world').style.clipPath = clip;
+    clipToText();
     const narrow = cssW <= 820 && cssH > cssW;
     if (narrow !== stacked) {
       landscape.track({x: -1});
@@ -2043,6 +2052,7 @@ export function makeRenderer(canvas, {config, tensors}, neuronLabels = null) {
     if (!raf) raf = requestAnimationFrame(frame);
     if (window.ResizeObserver) {
       new ResizeObserver(() => refit()).observe(ioEl);
+      new MutationObserver(clipToText).observe(strip, {childList: true});
       new ResizeObserver(() => refit()).observe(footer);
       new ResizeObserver(() => {
         resize();

@@ -36,9 +36,6 @@
   color: #f5f3ef;
   padding: 12px 3vw;
 }
-#viz {
-  background: radial-gradient(ellipse at center, #182231, #0a101b 80%);
-}
 #journey :is(button, input, label, select, aside) {
   pointer-events: auto;
 }
@@ -164,7 +161,8 @@
 #journey #strip .query {
   text-decoration-color: #ffce7966;
   text-decoration-thickness: 2px;
-  text-underline-offset: 7px;
+  text-underline-offset: 0.3em;
+  text-decoration-skip-ink: none; /* under the tail of a “p” too */
 }
 #journey #strip .n {
   background: none;
@@ -597,9 +595,12 @@
     font-size: 11px;
   }
 }
-html,
-body {
+html {
   background: #0b111d;
+}
+/* behind the text too, so there is no edge between it and the network */
+body {
+  background: radial-gradient(ellipse at center, #182231, #0a101b 80%);
 }
 #journey footer {
   box-shadow: none;
