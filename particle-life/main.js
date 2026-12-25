@@ -1,15 +1,40 @@
 import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.21/+esm';
+import {breed, fitness, lifeScore} from './breed.js';
+import {findCreature, innerForces, obeyThirdLaw} from './creature.js';
+import {
+  clearForces,
+  describeForces,
+  drawForces,
+  resizeForces,
+} from './forces.js';
 import {makeInput, tools} from './input.js';
+import {
+  decode,
+  encode,
+  makeRandom,
+  mix,
+  mutate,
+  numPatches,
+  patchAt,
+  patchDistance,
+  randomLaw,
+  side,
+  snap,
+} from './laws.js';
+import {makeMatrix} from './matrix.js';
+import {palette} from './palette.js';
 import {presets} from './presets.js';
 import {makeRenderer} from './render.js';
 import {makeSim} from './sim.js';
 
-const fail = (msg) => {
-  document.body.insertAdjacentHTML(
-    'beforeend',
-    `<p style="position:fixed;top:40%;width:100%;padding:0 16px;box-sizing:border-box;text-align:center;color:white;font:18px sans-serif">${msg}</p>`,
-  );
-  throw new Error(msg);
+const $ = (selector) => document.querySelector(selector);
+
+const fail = (text) => {
+  const p = document.createElement('p');
+  p.className = 'fail';
+  p.textContent = text;
+  document.body.append(p);
+  throw new Error(text);
 };
 
 const adapter = await navigator.gpu?.requestAdapter();
@@ -24,12 +49,29 @@ const device = await adapter.requestDevice({
     maxBufferSize: adapter.limits.maxBufferSize,
   },
 });
-device.lost.then((info) => fail(`The GPU stopped: ${info.message}`));
+device.lost.then((info) =>
+  fail(`The GPU stopped, so reload to start again. ${info.message}`),
+);
+// a shader or buffer mistake would otherwise just leave the screen black
+device.addEventListener('uncapturederror', (e) =>
+  fail(`Something went wrong on the GPU: ${e.error.message}`),
+);
 
-const canvas = document.querySelector('canvas');
+const canvas = $('#world');
 const context = canvas.getContext('webgpu');
-const format = navigator.gpu.getPreferredCanvasFormat();
-context.configure({device, format});
+// brighter than white where the screen can do it
+let format = navigator.gpu.getPreferredCanvasFormat();
+if (matchMedia('(dynamic-range: high)').matches && context.getConfiguration) {
+  context.configure({
+    device,
+    format: 'rgba16float',
+    toneMapping: {mode: 'extended'},
+  });
+  if (context.getConfiguration()?.toneMapping?.mode === 'extended') {
+    format = 'rgba16float';
+  }
+}
+if (format !== 'rgba16float') context.configure({device, format});
 
 const sim = makeSim(device);
 const renderer = makeRenderer(device, context, format);
@@ -39,8 +81,8 @@ const renderer = makeRenderer(device, context, format);
 const radius = 12;
 
 const defaults = {
-  numParticles: 200000,
-  numColors: 8,
+  numParticles: matchMedia('(pointer: coarse)').matches ? 100000 : 200000,
+  numColors: 6,
   // particles per radius x radius square of world
   density: 12,
   friction: 0.9,
@@ -50,11 +92,14 @@ const defaults = {
   core: 0.3,
   // shortest reach a pair of colors can get, as a fraction of radius
   minReach: 0.5,
-  stepsPerFrame: 1,
-  dotSize: 2,
-  brightness: 1.5,
+  // 1 is 60 steps a second
+  speed: 1,
+  dotSize: 2.4,
+  brightness: 1,
   trails: 0.8,
   streaks: 3,
+  glow: 0.5,
+  breeding: true,
   tool: 'stir',
   brushSize: 60,
   strength: 0.5,
@@ -62,145 +107,260 @@ const defaults = {
 };
 // what the pointer does, rather than part of the world, so not in the URL
 const unshared = ['tool', 'brushSize', 'strength', 'paintColor'];
+// what links from before these settings changed meant when they left them out
+const oldDefaults = {numParticles: 200000, numColors: 8};
 const params = {...defaults};
-const input = makeInput(canvas, params);
 
-let width, height, world, attractions, reaches;
-
-// fully saturated colors evenly spaced around the color wheel, as 0-1 rgb
-const palette = (n) =>
-  Array.from({length: n}, (_, c) => {
-    const h = (c / n) * 6;
-    const x = 1 - Math.abs((h % 2) - 1);
-    return [
-      [1, x, 0],
-      [x, 1, 0],
-      [0, 1, x],
-      [0, x, 1],
-      [x, 0, 1],
-      [1, 0, x],
-    ][Math.floor(h)].map((v) => 0.25 + 0.75 * v);
-  });
+let width, height, world;
 let colors = palette(params.numColors);
-const css = (rgb) => `rgb(${rgb.map((v) => v * 255).join(',')})`;
+// the law each patch has or is on its way to
+let laws = [];
+// if every patch has its own law, rather than one filling the world
+let quilt = true;
+let thirdLaw = false;
+// the same, but changing smoothly from 0 to 1
+let thirdLawNow = 0;
+// where the particles start from
+let seed = 1;
 
-// how far in the camera starts, so that creatures are big enough to see:
-// about 400 world units across the screen's shorter side
-const closeZoom = () => Math.min(width, height) / 400;
+const input = makeInput(canvas, params, {
+  onTap: (x, y) => tap(x, y),
+  onPan: () => letGo(),
+});
 
 const resize = () => {
   width = innerWidth;
   height = innerHeight;
-  canvas.width = width * devicePixelRatio;
-  canvas.height = height * devicePixelRatio;
+  // phones have more pixels than soft dots can use
+  const ratio = Math.min(2, devicePixelRatio);
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
   renderer.resize(canvas.width, canvas.height);
+  resizeForces(width, height, ratio);
   input.setSize(width, height);
 };
 
-// a square that holds numParticles at this density
-const setWorld = () => {
-  world = Math.round(radius * Math.sqrt(params.numParticles / params.density));
-  sim.setGrid(world, world, radius);
-  input.setWorld(world);
+// how far in the camera goes to look at a creature: 280 world units across
+// the screen's shorter side
+const closeZoom = () => Math.min(width, height) / 280;
+const isClose = () =>
+  (world / side) * input.cam.zoom > 0.75 * Math.min(width, height);
+
+// ---------- laws ----------
+
+// patches whose laws are changing: patch -> {from, to, wait, t}, in seconds
+const morphs = new Map();
+// the step each patch last got a new law
+let born = new Array(numPatches).fill(0);
+let clock = 0;
+
+// the law each patch is following right now, before the third law
+const current = [];
+const follow = (patch, law) => {
+  current[patch] = law;
+  sim.setLaw(
+    patch,
+    thirdLawNow
+      ? mix(law, obeyThirdLaw(law, params.numColors), thirdLawNow)
+      : law,
+  );
 };
 
-// rounded so that the link in the URL brings back exactly the same rules
-const round = (x) => Math.round(x * 100) / 100;
+const setLaws = (next) => {
+  morphs.clear();
+  laws = next;
+  thirdLawNow = +thirdLaw;
+  laws.forEach((law, i) => follow(i, law));
+  born = born.map(() => clock);
+  matrix.draw();
+};
 
-const randomRules = () => {
-  const {numColors, minReach} = params;
-  const between = (min, max) => round(min + Math.random() * (max - min));
-  const a = new Float32Array(numColors * numColors);
-  const r = new Float32Array(numColors * numColors);
-  for (let i = 0; i < numColors * numColors; i++) {
-    a[i] = between(-1, 1);
-    r[i] = between(minReach, 1);
+/** Changes a patch's law smoothly, after waiting this many seconds. */
+const morph = (patch, law, wait = 0) => {
+  const old = morphs.get(patch);
+  const from = old ? mix(old.from, old.to, old.t) : laws[patch];
+  morphs.set(patch, {from, to: law, wait, t: 0});
+  laws[patch] = law;
+  born[patch] = clock;
+};
+
+const stepMorphs = (seconds) => {
+  for (const [patch, m] of morphs) {
+    m.wait -= seconds;
+    if (m.wait > 0) continue;
+    m.t = Math.min(1, m.t + seconds / 1.2);
+    follow(patch, mix(m.from, m.to, m.t));
+    if (m.t === 1) morphs.delete(patch);
   }
-  return [a, r];
+  if (thirdLawNow !== +thirdLaw) {
+    thirdLawNow += Math.max(
+      -seconds,
+      Math.min(seconds, thirdLaw - thirdLawNow),
+    );
+    current.forEach((law, i) => follow(i, law));
+  }
 };
+
+const middlePatch = () => patchAt(input.cam.x, input.cam.y, world);
+
+const spread = (patch) => {
+  const parent = laws[patch];
+  for (let i = 0; i < numPatches; i++) {
+    if (i === patch) continue;
+    const away = patchDistance(i, patch);
+    // neighbors are close relatives, and patches further off are wilder
+    const child = mutate(
+      parent,
+      0.3 + 0.35 * away,
+      params.minReach,
+      Math.random,
+    );
+    morph(i, child, away * 0.35);
+  }
+  quilt = true;
+  restUntil = clock + 1500;
+};
+
+const fill = (patch) => {
+  const law = laws[patch];
+  for (let i = 0; i < numPatches; i++) {
+    if (i !== patch) morph(i, law, patchDistance(i, patch) * 0.35);
+  }
+  quilt = false;
+};
+
+// ---------- starting a world ----------
 
 const scatter = () => {
-  const {numParticles, numColors} = params;
-  setWorld();
+  const {numParticles, numColors, density} = params;
+  // a square that holds numParticles at this density
+  world = Math.round(radius * Math.sqrt(numParticles / density));
+  sim.setGrid(world, world, radius);
+  input.setWorld(world);
+  letGo();
+  const random = makeRandom(seed);
   const data = new Float32Array(numParticles * 4);
   const colorData = new Uint32Array(numParticles);
   for (let i = 0; i < numParticles; i++) {
-    const angle = Math.random() * 2 * Math.PI;
-    const speed = (Math.random() * radius) / 32;
-    data.set(
-      [
-        Math.random() * world,
-        Math.random() * world,
-        speed * Math.cos(angle),
-        speed * Math.sin(angle),
-      ],
-      i * 4,
-    );
-    colorData[i] = i % numColors;
+    const angle = random() * 2 * Math.PI;
+    const speed = (random() * radius) / 32;
+    data[i * 4] = random() * world;
+    data[i * 4 + 1] = random() * world;
+    data[i * 4 + 2] = speed * Math.cos(angle);
+    data[i * 4 + 3] = speed * Math.sin(angle);
+    // the low 4 bits are the color, the rest how crowded it is, starting at 1
+    colorData[i] = i % numColors | (1024 << 4);
   }
   sim.setParticles(data, colorData);
+  clock = 0;
+  born.fill(0);
+  restUntil = 0;
+  lastBred = 0;
 };
+
+const newSeed = () => (seed = Math.floor(Math.random() * 2 ** 31));
 
 // ---------- the main loop ----------
 
-let lastCam = {};
+let lastCam = {x: 0, y: 0, zoom: 1};
 // extra steps to run as fast as the GPU can: {left, resolve}
 let warp = null;
-// steps per frame while warping, adjusted to keep frames near 60 fps
-let warpSpeed = 8;
+// the most steps a frame can take, adjusted to keep frames near 60 fps
+let maxSteps = 8;
 let lastFrame = performance.now();
-let measuring = null;
+// part of a step that's gone by
+let ahead = 0;
+// whoever is waiting to hear how alive the world is, and if an answer is on
+// its way
+let curious = [];
+let measuring = false;
+// the creature being looked at (see lookAt)
+let subject = null;
+let reading = false;
+let dimness = 0;
 
 const loop = () => {
   const now = performance.now();
-  const frameTime = now - lastFrame;
+  const seconds = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
+  maxSteps = Math.max(
+    warp ? 2 : 1,
+    Math.min(64, maxSteps * (seconds < 0.021 ? 1.08 : 0.85)),
+  );
+
+  let steps, elapsed;
   if (warp) {
-    warpSpeed = Math.max(
-      2,
-      Math.min(64, Math.round(warpSpeed * (frameTime < 20 ? 1.15 : 0.85))),
-    );
+    steps = Math.min(Math.round(maxSteps), warp.left);
+    elapsed = steps;
+    ahead = 0;
+  } else {
+    elapsed = Math.min(seconds * 60 * params.speed, maxSteps);
+    ahead += elapsed;
+    steps = Math.floor(ahead);
+    ahead -= steps;
   }
-  const steps = warp ? Math.min(warpSpeed, warp.left) : params.stepsPerFrame;
+  clock += steps;
+  stepMorphs(seconds);
+
   const encoder = device.createCommandEncoder();
   const {cam} = input;
-  const p = {
+  const pointer = input.frame(seconds, elapsed, steps);
+  const measure = curious.length > 0 && !measuring && steps > 0;
+  const focus = subject && !reading ? [subject.x, subject.y] : null;
+  sim.step(encoder, steps, {
     ...params,
-    ...input.frame(steps),
+    ...pointer,
     radius,
     width: world,
     height: world,
-    measure: !!measuring && !measuring.sent,
-  };
-  if (p.measure) measuring.sent = true;
-  sim.step(encoder, steps, p);
-  // trails would smear across the screen when the view jumps, zooms, or pans
-  const moved =
-    cam.zoom !== lastCam.zoom ||
-    (!cam.following && (cam.x !== lastCam.x || cam.y !== lastCam.y));
-  lastCam = {...cam};
+    focus,
+    focusRadius: 5 * radius,
+    measure,
+  });
+
+  dimness +=
+    ((subject?.forces ? 0.8 : 0) - dimness) * (1 - Math.exp(-5 * seconds));
   renderer.draw(encoder, sim, {
-    width,
-    height,
-    world,
-    centerX: cam.x,
-    centerY: cam.y,
+    size: [width, height],
+    center: [cam.x, cam.y],
+    lastCenter: [lastCam.x, lastCam.y],
     zoom: cam.zoom,
-    streaks: warp ? 0 : params.streaks,
+    lastZoom: lastCam.zoom,
+    world,
     dotSize: params.dotSize,
-    // a particle sitting still adds up to the same brightness whatever the
-    // trail length
-    brightness: params.brightness * (1 - params.trails),
-    fade: moved ? 0 : params.trails,
+    brightness: params.brightness,
+    // the same trail however fast time goes, and however many frames it takes
+    fade: warp ? 0 : params.trails ** elapsed,
+    streaks: warp ? 0 : Math.max(params.streaks, elapsed),
+    ahead,
+    // from far away, the glow would be bigger than the creatures
+    glow: params.glow * Math.min(1, Math.max(0.35, cam.zoom / closeZoom())),
+    pixelRatio: canvas.width / width,
+    spot: [
+      width / 2,
+      height / 2,
+      Math.max(2, (subject?.forces?.size ?? 1) * 2.2) * radius * cam.zoom,
+      dimness,
+    ],
     colors,
   });
+  lastCam = {...cam};
   device.queue.submit([encoder.finish()]);
-  sim.readTracked().then(input.follow);
-  if (p.measure) {
-    const {resolve} = measuring;
-    measuring = null;
-    sim.readStats().then(resolve);
+
+  if (focus) {
+    [subject.readX, subject.readY] = focus;
+    readSubject(focus);
   }
+  if (measure) {
+    const asked = curious;
+    curious = [];
+    measuring = true;
+    sim.readStats(radius).then((stats) => {
+      measuring = false;
+      for (const resolve of asked) resolve(stats);
+    });
+  }
+  if (subject) drawSubject();
   if (warp) {
     warp.left -= steps;
     if (warp.left <= 0) {
@@ -208,7 +368,8 @@ const loop = () => {
       warp = null;
       resolve();
     }
-  }
+  } else maybeBreed();
+  showPatch();
   requestAnimationFrame(loop);
 };
 
@@ -216,296 +377,540 @@ const loop = () => {
 const fastForward = (steps) =>
   new Promise((resolve) => (warp = {left: steps, resolve}));
 
-/** How alive the world is after the next step (see sim.readStats). */
-const measure = () => new Promise((resolve) => (measuring = {resolve}));
+/** How alive each patch is after the next step (see sim.readStats). */
+const measureLife = () => new Promise((resolve) => curious.push(resolve));
 
-// ---------- finding life ----------
-// Most random rules give a fine froth or a frozen crystal. These try rules
-// until they find some where particles gather into clumps that swim.
+// ---------- breeding ----------
 
-/**
- * How much the world looks like it has creatures: how fast particles move
- * (as a fraction of the radius per step), times how much of that motion is
- * whole cells of particles moving together rather than jiggling in place,
- * times how clumped they are. Calibrated by eye on about 130 random worlds:
- * the dullest froth scores under 0.005, worlds full of swimmers over 0.015,
- * and about one random 8-color world in seven clears `alive`.
- */
-const lifeScore = ({speed, together, clumping}) =>
-  (speed / radius) * together * Math.min(clumping, 6);
-const alive = 0.012;
+// steps between changes, and how long a law gets before it can be replaced
+const breedEvery = 150;
+const childhood = 900;
+let lastBred = 0;
+// left alone for a while after someone picks a patch
+let restUntil = 0;
 
-// the hint goes once someone has touched the world, or after a while
-const hint = document.querySelector('#hint');
-const hideHint = () => (hint.style.opacity = 0);
-canvas.addEventListener('pointerdown', hideHint, {once: true});
-setTimeout(hideHint, 15000);
-
-const status = document.querySelector('#status');
-const say = (text) => {
-  if (text) hideHint();
-  status.textContent = text;
-  status.style.opacity = text ? 1 : 0;
-};
-
-// how long a new world runs before it's judged, in steps
-const warmup = 300;
-let searchId = 0;
-
-/** Lets the world come alive, then moves the camera to something swimming. */
-const showLife = async (id, text = '') => {
-  await fastForward(warmup);
-  const stats = await measure();
-  if (id !== searchId) return null;
-  say(text);
-  input.glideTo(...stats.liveliest, closeZoom());
-  return stats;
-};
-
-const findLife = async () => {
-  const id = ++searchId;
-  choice.preset = '';
-  updateGui();
-  input.resetView();
-  let best = null;
-  for (let attempt = 1; attempt <= 20; attempt++) {
-    say(`looking for life… ${attempt}`);
-    [attractions, reaches] = randomRules();
-    rulesChanged();
-    scatter();
-    await fastForward(warmup);
-    const stats = await measure();
-    if (id !== searchId) return;
-    const score = lifeScore(stats);
-    if (score > alive) {
-      say('');
-      input.glideTo(...stats.liveliest, closeZoom());
-      return;
-    }
-    if (!best || score > best.score) best = {score, attractions, reaches};
-  }
-  ({attractions, reaches} = best);
-  rulesChanged();
-  scatter();
-  showLife(id, 'nothing very alive turned up, so here’s the liveliest');
-};
-
-/** Starts the world in a hash or a preset from scattered particles. */
-const startWorld = (hash) => {
-  const id = ++searchId;
-  if (!loadHash(hash)) return findLife();
-  input.resetView();
-  say('');
-  showLife(id);
-};
-
-// ---------- rule matrix ----------
-// Row = the color being pushed, column = the color doing the pushing. Green
-// pulls, red pushes away, and the size of the square is how far it reaches.
-// Click or tap to pull more, right-click, shift-click or long-press to push
-// more, scroll to change the reach. Tap a color along the top to paint with it.
-
-const matrix = document.createElement('canvas');
-const matrixSize = 220;
-const mctx = matrix.getContext('2d');
-matrix.width = matrix.height = matrixSize * devicePixelRatio;
-matrix.style.cssText = `width:${matrixSize}px; height:${matrixSize}px; display:block; margin:6px auto; cursor:pointer; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none`;
-
-const cellSize = () => matrixSize / (params.numColors + 1);
-
-const drawMatrix = () => {
-  const n = params.numColors;
-  const s = cellSize();
-  mctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-  mctx.clearRect(0, 0, matrixSize, matrixSize);
-  for (let i = 0; i < n; i++) {
-    mctx.fillStyle = css(colors[i]);
-    mctx.fillRect(0, (i + 1) * s + 1, s - 2, s - 2);
-    mctx.fillRect((i + 1) * s + 1, 0, s - 2, s - 2);
-    for (let j = 0; j < n; j++) {
-      const a = attractions[i * n + j];
-      const x = (j + 1) * s + 1;
-      const y = (i + 1) * s + 1;
-      mctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-      mctx.fillRect(x, y, s - 2, s - 2);
-      mctx.fillStyle =
-        a > 0 ? `rgba(80, 220, 120, ${a})` : `rgba(240, 80, 80, ${-a})`;
-      const size = (s - 2) * reaches[i * n + j];
-      const inset = (s - 2 - size) / 2;
-      mctx.fillRect(x + inset, y + inset, size, size);
+const onScreen = () => {
+  const seen = new Set();
+  const {cam} = input;
+  for (let i = 0; i <= 8; i++) {
+    for (let j = 0; j <= 8; j++) {
+      const at = [
+        cam.x + ((i / 8 - 0.5) * width) / cam.zoom,
+        cam.y + ((j / 8 - 0.5) * height) / cam.zoom,
+      ];
+      seen.add(patchAt(...at, world));
     }
   }
-  // underline the paint color
-  mctx.fillStyle = 'white';
-  mctx.fillRect((params.paintColor + 1) * s + 1, s - 3, s - 2, 2);
+  return seen;
 };
 
-const cellAt = (e) => {
-  const s = cellSize();
-  const i = Math.floor(e.offsetY / s) - 1;
-  const j = Math.floor(e.offsetX / s) - 1;
-  const n = params.numColors;
-  return i >= 0 && j >= 0 && i < n && j < n ? i * n + j : -1;
-};
-
-const nudge = (e, amount) => {
-  const k = cellAt(e);
-  if (k < 0) return;
-  attractions[k] = round(Math.max(-1, Math.min(1, attractions[k] + amount)));
-  rulesChanged();
-  showValue(e);
-};
-
-const showValue = (e) => {
-  const k = cellAt(e);
-  matrix.title =
-    k < 0 ? '' : `attraction ${attractions[k]}, reach ${reaches[k]}`;
-};
-
-// a press is a tap until it's held long enough to be a long-press
-let press = null;
-matrix.addEventListener('pointerdown', (e) => {
-  const s = cellSize();
-  const j = Math.floor(e.offsetX / s) - 1;
-  if (e.offsetY < s && j >= 0 && j < params.numColors) {
-    params.paintColor = j;
-    params.tool = 'paint';
-    gui.controllersRecursive().forEach((c) => c.updateDisplay());
-    drawMatrix();
-    return;
-  }
-  if (e.button === 2 || e.shiftKey) {
-    nudge(e, -0.25);
-    return;
-  }
-  const timer = setTimeout(() => {
-    nudge(e, -0.25);
-    press = null;
-  }, 450);
-  press = {timer, e};
-});
-matrix.addEventListener('pointerup', () => {
-  if (!press) return;
-  clearTimeout(press.timer);
-  nudge(press.e, 0.25);
-  press = null;
-});
-matrix.addEventListener('pointercancel', () => {
-  clearTimeout(press?.timer);
-  press = null;
-});
-matrix.addEventListener(
-  'wheel',
-  (e) => {
-    e.preventDefault();
-    const k = cellAt(e);
-    if (k < 0) return;
-    const change = e.deltaY < 0 ? 0.05 : -0.05;
-    reaches[k] = round(Math.max(0.1, Math.min(1, reaches[k] + change)));
-    rulesChanged();
-    showValue(e);
-  },
-  {passive: false},
-);
-matrix.addEventListener('contextmenu', (e) => e.preventDefault());
-matrix.addEventListener('pointermove', showValue);
-
-// ---------- URL hash ----------
-// Holds the settings that differ from the defaults plus the rules, so the
-// address is always a link back to the current world.
-
-const format4 = (arr) => [...arr].map((x) => round(x)).join(',');
-
-let hashTimer;
-const syncUrl = () => {
-  clearTimeout(hashTimer);
-  hashTimer = setTimeout(() => {
-    const entries = Object.entries(params).filter(
-      ([key, value]) => value !== defaults[key] && !unshared.includes(key),
-    );
-    entries.push(['a', format4(attractions)], ['r', format4(reaches)]);
-    const hash = entries.map(([key, value]) => `${key}=${value}`).join('&');
-    history.replaceState(null, '', '#' + hash);
-  }, 300);
-};
-
-const rulesChanged = () => {
-  sim.setRules(attractions, reaches);
-  drawMatrix();
+const maybeBreed = async () => {
+  if (!quilt || !params.breeding || thirdLaw || searching) return;
+  if (clock < restUntil || clock < lastBred + breedEvery || input.busy) return;
+  lastBred = clock;
+  const id = searchId;
+  const stats = await measureLife();
+  if (id !== searchId || !quilt) return;
+  // what's being looked at up close stays as it is
+  const seen = isClose() ? onScreen() : new Set();
+  const eligible = [...laws.keys()].filter(
+    (i) => clock - born[i] > childhood && !seen.has(i),
+  );
+  if (!eligible.length) return;
+  const {patch, law} = breed(
+    laws,
+    stats.map(lifeScore),
+    eligible,
+    params.minReach,
+    Math.random,
+  );
+  morph(patch, law);
+  matrix.draw();
   syncUrl();
 };
 
-/** Loads the world in a hash. Returns false if it has no rules. */
-const loadHash = (text) => {
-  const hash = new URLSearchParams(text);
-  for (const key in defaults) {
-    if (unshared.includes(key)) continue;
-    const value = Number(hash.get(key));
-    params[key] =
-      hash.has(key) && Number.isFinite(value) ? value : defaults[key];
-  }
-  colors = palette(params.numColors);
-  params.paintColor = Math.min(params.paintColor, params.numColors - 1);
-  scatter();
+// ---------- looking at a creature ----------
 
-  const parse = (key) => (hash.get(key) ?? '').split(',').map(Number);
-  const a = parse('a');
-  const size = params.numColors ** 2;
-  if (a.length !== size || !a.every(Number.isFinite)) return false;
-  attractions = new Float32Array(a);
-  // links from before reaches existed had every pair reach all the way
-  const r = parse('r');
-  reaches =
-    r.length === size && r.every(Number.isFinite)
-      ? new Float32Array(r)
-      : new Float32Array(size).fill(1);
-  rulesChanged();
-  return true;
+const letGo = () => {
+  if (!subject) return;
+  subject = null;
+  clearForces();
+  input.follow(null);
+  say('');
 };
 
-// ---------- GUI ----------
+/** Finds the creature at this point, follows it, and shows its forces. */
+const lookAt = (x, y) => {
+  letGo();
+  subject = {x, y, vx: 0, vy: 0, misses: 0, told: 0};
+};
 
-const gui = new GUI();
-const presetNames = Object.keys(presets);
+// past an edge of the world is the other side of it
+const around = (v) => ((v % world) + world) % world;
+
+const averaged = (old, next, t) =>
+  Array.isArray(next)
+    ? next.map((v, i) => averaged(old[i], v, t))
+    : old + (next - old) * t;
+
+const readSubject = async ([x, y]) => {
+  reading = true;
+  const mine = subject;
+  const caught = await sim.readCaught(radius);
+  reading = false;
+  if (subject !== mine) return;
+  const creature = findCreature(caught);
+  if (creature.length < 20) {
+    if (!mine.forces || ++mine.misses > 30) {
+      letGo();
+      say(mine.forces ? 'It fell apart.' : 'Nothing there. Tap a creature.', 4);
+    }
+    return;
+  }
+  mine.misses = 0;
+  const {numColors} = params;
+  const law = laws[patchAt(x, y, world)];
+  const forces = innerForces(
+    creature,
+    thirdLaw ? obeyThirdLaw(law, numColors) : law,
+    numColors,
+    params,
+  );
+  const old = mine.forces;
+  if (old) {
+    // forces jitter from step to step, so average them over a few readings
+    for (const key of ['between', 'leftover', 'size', 'count']) {
+      forces[key] = averaged(old[key], forces[key], 0.12);
+    }
+    for (const c of forces.colors) {
+      const before = old.colors.find((o) => o.color === c.color);
+      if (before) c.push = averaged(before.push, c.push, 0.12);
+    }
+  }
+  mine.forces = forces;
+  // the camera has moved it along since this was measured
+  const [px, py] = old ? [mine.x - mine.readX, mine.y - mine.readY] : [0, 0];
+  mine.x = around(x + forces.x * radius + px);
+  mine.y = around(y + forces.y * radius + py);
+  mine.vx = forces.vx;
+  mine.vy = forces.vy;
+  if (!old) {
+    mine.zoom = Math.max(input.cam.zoom, closeZoom() * 1.3);
+    input.follow(mine);
+  }
+  if (performance.now() - mine.told > 1000) {
+    mine.told = performance.now();
+    say(describeForces(forces, law, numColors, colors, thirdLaw));
+  }
+};
+
+const drawSubject = () => {
+  const {x, y, forces} = subject;
+  if (!forces) return;
+  const {cam, shortest} = input;
+  drawForces(
+    forces,
+    colors,
+    width / 2 + shortest(x - cam.x) * cam.zoom,
+    height / 2 + shortest(y - cam.y) * cam.zoom,
+    radius * cam.zoom,
+  );
+};
+
+// ---------- taps and messages ----------
+
+const note = $('#note');
+let noteTimer;
+/** Shows a message (as HTML) for this many seconds, or until the next one. */
+const say = (html, seconds) => {
+  clearTimeout(noteTimer);
+  if (html) note.innerHTML = html;
+  note.classList.toggle('shown', !!html);
+  if (seconds) noteTimer = setTimeout(() => say(''), seconds * 1000);
+};
+
+const tap = (x, y) => {
+  if (searching) return;
+  if (!quilt || isClose()) {
+    lookAt(x, y);
+    return;
+  }
+  syncUrl(true); // so the back button undoes this
+  spread(patchAt(x, y, world));
+  pushUrl();
+  matrix.draw();
+  showMode();
+  say('Its laws are spreading, with small changes. Tap another to steer.', 7);
+};
+
+// outlines the patch that a click would spread
+const outline = $('#patch');
+const showPatch = () => {
+  const {hover, cam} = input;
+  const show = hover && quilt && !searching && !isClose();
+  outline.style.opacity = show ? 1 : 0;
+  canvas.style.cursor = show || params.tool === 'stir' ? 'pointer' : '';
+  if (!show) return;
+  const size = world / side;
+  const [left, top] = hover.at.map((v) => (v % size) * cam.zoom);
+  outline.style.width = outline.style.height = `${size * cam.zoom}px`;
+  outline.style.transform = `translate(${hover.x - left}px, ${hover.y - top}px)`;
+};
+
+// ---------- finding life ----------
+
+let searchId = 0;
+let searching = false;
+// how long a new world runs before it's judged or shown, in steps
+const warmup = 300;
+
+/** found: {law, score}. Best first, with look-alikes sharing their score. */
+const ranked = (found) => {
+  const fit = fitness(
+    found.map(({law}) => law),
+    found.map(({score}) => score),
+  );
+  return [...found.keys()].sort((i, j) => fit[j] - fit[i]).map((i) => found[i]);
+};
+
+const liveliest = (stats) =>
+  stats.reduce((best, s) => (lifeScore(s) > lifeScore(best) ? s : best));
+
+/**
+ * Most random laws give a froth or a frozen crystal. This tries 48 laws, 16 at
+ * a time in the patches of a quilt, and keeps the liveliest, as long as they
+ * aren't too alike. The first 16 are random. After that, half are, and half are
+ * changed copies of the best so far.
+ */
+const findLife = async () => {
+  const id = ++searchId;
+  searching = true;
+  // nothing is alive with it on, so there'd be nothing to find
+  thirdLaw = false;
+  showMode();
+  choice.preset = '';
+  updateGui();
+  const found = [];
+  for (let round = 0; round < 3; round++) {
+    say(`Trying new laws… ${found.length + numPatches}`);
+    newSeed();
+    scatter();
+    const best = ranked(found);
+    setLaws(
+      Array.from({length: numPatches}, (_, i) =>
+        round && i % 2
+          ? mutate(best[(i >> 1) % 4].law, 0.6, params.minReach, Math.random)
+          : randomLaw(params.numColors, params.minReach, Math.random),
+      ),
+    );
+    if (!round) input.resetView(0.8);
+    await fastForward(warmup);
+    const stats = await measureLife();
+    if (id !== searchId) return;
+    stats.forEach((s, i) => found.push({law: laws[i], score: lifeScore(s)}));
+  }
+  const best = ranked(found);
+  scatter();
+  setLaws(Array.from({length: numPatches}, (_, i) => best[quilt ? i : 0].law));
+  await fastForward(warmup);
+  if (id !== searchId) return;
+  searching = false;
+  showMode();
+  syncUrl();
+  if (quilt) {
+    say('Of 48 laws, these are the 16 liveliest. Tap one to spread it.', 7);
+  } else {
+    const stats = await measureLife();
+    if (id !== searchId) return;
+    say('');
+    input.glideTo(...liveliest(stats).liveliest, closeZoom(), 2);
+  }
+};
+
+/**
+ * Starts the world in a hash or a preset, out of sight until it's come alive.
+ * Then the camera goes to the view in the hash. If there isn't one, it opens
+ * on something lively, and if the world is a quilt, backs away to show it.
+ */
+const startWorld = async (hash) => {
+  const id = ++searchId;
+  searching = false;
+  canvas.style.opacity = 0;
+  letGo();
+  say('');
+  const view = loadHash(hash);
+  if (!view) {
+    canvas.style.opacity = 1;
+    findLife();
+    return;
+  }
+  scatter();
+  setLaws(laws);
+  showMode();
+  if (view.length === 3) {
+    input.jumpTo(
+      view[0] * world,
+      view[1] * world,
+      Math.min(width, height) / view[2],
+    );
+  }
+  await fastForward(warmup);
+  const stats = await measureLife();
+  if (id !== searchId) return;
+  if (view.length !== 3) introduce(id, liveliest(stats).liveliest);
+  canvas.style.opacity = 1;
+};
+
+let touched = false;
+const introduce = async (id, place) => {
+  input.jumpTo(...place, closeZoom());
+  touched = false;
+  const wait = (s) => new Promise((resolve) => setTimeout(resolve, s * 1000));
+  const over = () => id !== searchId || touched || subject;
+  await wait(1);
+  if (over()) return;
+  say(
+    'Nobody designed these. Each color just chases some colors and runs from others.',
+    6,
+  );
+  await wait(6.5);
+  if (over()) return;
+  if (!quilt) {
+    say('Tap a creature to see what moves it. Drag to stir.', 8);
+    return;
+  }
+  input.resetView(4.5);
+  await wait(3);
+  if (over()) return;
+  say('Each patch follows its own laws. Tap one you like to spread it.', 10);
+};
+for (const type of ['pointerdown', 'wheel']) {
+  canvas.addEventListener(type, () => (touched = true), {passive: true});
+}
+
+// ---------- URL hash ----------
+// Holds the settings that differ from the defaults, the laws, where the
+// particles started, and the view, so the address is always a link back to
+// this world. A quilt is packed into `quilt` (see laws.js). One law filling the
+// world is spelled out in `a` and `r`, as in links from before there were quilts.
+
+const makeHash = () => {
+  const entries = Object.entries(params).filter(
+    ([key, value]) =>
+      !unshared.includes(key) &&
+      (value !== defaults[key] || key in oldDefaults),
+  );
+  const {cam} = input;
+  const round = (v, digits) => +v.toFixed(digits);
+  entries.push(
+    ['seed', seed],
+    [
+      'view',
+      [
+        round(cam.x / world, 4),
+        round(cam.y / world, 4),
+        round(Math.min(width, height) / cam.zoom, 1),
+      ],
+    ],
+  );
+  if (thirdLaw) entries.push(['thirdLaw', 1]);
+  if (quilt) entries.push(['quilt', encode(laws)]);
+  else {
+    entries.push(
+      ['a', laws[0].a.map((v) => round(v, 3))],
+      ['r', laws[0].r.map((v) => round(v, 3))],
+    );
+  }
+  return '#' + entries.map(([key, value]) => `${key}=${value}`).join('&');
+};
+
+let hashTimer;
+const syncUrl = (now) => {
+  clearTimeout(hashTimer);
+  // nothing to link to until a world has started
+  const write = () =>
+    laws.length && !searching && history.replaceState(null, '', makeHash());
+  if (now === true) write();
+  else hashTimer = setTimeout(write, 400);
+};
+const pushUrl = () => {
+  clearTimeout(hashTimer);
+  history.pushState(null, '', makeHash());
+};
+
+/**
+ * Loads the settings and laws in a hash. Returns its view ([] if it has none),
+ * or null if it has no laws.
+ */
+const loadHash = (text) => {
+  const hash = new URLSearchParams(text);
+  // what this used to be called
+  if (hash.has('stepsPerFrame')) hash.set('speed', hash.get('stepsPerFrame'));
+  // links from before there were quilts leave out what were defaults then
+  const old = hash.has('a') && !hash.has('seed') ? oldDefaults : {};
+  const numbers = (key) =>
+    hash.has(key) ? hash.get(key).split(',').map(Number) : [];
+  for (const c of gui.controllersRecursive()) {
+    const key = c.property;
+    if (!(key in defaults) || unshared.includes(key)) continue;
+    const value = Number(hash.get(key));
+    const usable = hash.has(key) && hash.get(key) !== '';
+    if (key === 'breeding') params[key] = hash.get(key) !== 'false';
+    else if (usable && Number.isFinite(value)) {
+      params[key] = Math.max(c._min, Math.min(c._max, value));
+    } else params[key] = old[key] ?? defaults[key];
+  }
+  params.numColors = Math.round(params.numColors);
+  setColors();
+  thirdLaw = hash.get('thirdLaw') === '1';
+  seed = Number(hash.get('seed')) | 0;
+  if (!hash.has('seed')) newSeed();
+
+  const {numColors} = params;
+  const size = numColors ** 2;
+  const a = numbers('a');
+  const r = numbers('r');
+  const good = (list, min) =>
+    list.length === size && list.every((v) => v >= min && v <= 1);
+  const patches = decode(hash.get('quilt') ?? '', numColors);
+  quilt = !!patches;
+  if (patches) laws = patches;
+  else if (good(a, -1)) {
+    // links from before reaches existed had every pair reach all the way
+    const law = {a, r: good(r, 0) ? r : new Array(size).fill(1)};
+    laws = new Array(numPatches).fill(law);
+  } else {
+    quilt = true;
+    return null;
+  }
+  const view = numbers('view');
+  updateGui();
+  return view.length === 3 && view.every(Number.isFinite) && view[2] > 0
+    ? view
+    : [];
+};
+
+// ---------- controls ----------
+
+const setColors = () => {
+  colors = palette(params.numColors);
+  params.paintColor = Math.min(params.paintColor, params.numColors - 1);
+};
+
+const lawSwitch = $('#third-law');
+const quiltButton = $('#quilt');
+const showMode = () => {
+  lawSwitch.disabled = quiltButton.disabled = searching;
+  lawSwitch.setAttribute('aria-checked', thirdLaw);
+  quiltButton.textContent = quilt ? 'Fill with one' : 'Make a quilt';
+  quiltButton.title = quilt
+    ? 'Give every patch the laws in the middle of the screen'
+    : 'Surround these laws with 15 variations';
+};
+
+$('#new-laws').addEventListener('click', () => {
+  touched = true;
+  findLife();
+});
+lawSwitch.addEventListener('click', () => {
+  touched = true;
+  thirdLaw = !thirdLaw;
+  showMode();
+  syncUrl();
+  if (subject) subject.told = 0;
+  else {
+    say(
+      thirdLaw
+        ? 'Now every push gets an equal push back. With nothing left over to swim with, watch them run down.'
+        : 'Now red can chase blue while blue runs away. The push left over is what swims.',
+      9,
+    );
+  }
+});
+quiltButton.addEventListener('click', () => {
+  touched = true;
+  syncUrl(true);
+  const patch = middlePatch();
+  if (quilt) fill(patch);
+  else {
+    laws = laws.map(snap);
+    spread(patch);
+  }
+  letGo();
+  pushUrl();
+  showMode();
+  matrix.draw();
+  if (quilt) input.resetView(2.5);
+  say(
+    quilt
+      ? '15 variations on these laws. Tap one you like to spread it.'
+      : 'One law everywhere. Tap a creature to see what moves it.',
+    7,
+  );
+});
+
+const gui = new GUI({title: 'More'});
 const choice = {preset: ''};
+const updateGui = () =>
+  gui.controllersRecursive().forEach((c) => c.updateDisplay());
+
+const matrix = makeMatrix({
+  params,
+  getLaw: () => laws[middlePatch()],
+  getColors: () => colors,
+  onChange: (law) => {
+    if (quilt) law = snap(law);
+    for (let i = 0; i < numPatches; i++) {
+      if (!quilt || i === middlePatch()) {
+        laws[i] = law;
+        morphs.delete(i);
+        born[i] = clock;
+        follow(i, law);
+      }
+    }
+    syncUrl();
+  },
+  onPick: (color) => {
+    params.paintColor = color;
+    params.tool = 'paint';
+    updateGui();
+  },
+});
+
 gui
-  .add(choice, 'preset', ['', ...presetNames])
+  .add(choice, 'preset', ['', ...Object.keys(presets)])
   .onChange((name) => name && startWorld(presets[name]));
-gui.add({findLife}, 'findLife').name('new rules');
-gui.add({scatter}, 'scatter').name('scatter particles');
+gui.add(params, 'speed', 0, 8, 0.05).onChange(syncUrl);
+gui.add(params, 'breeding').name('breeds by itself').onChange(syncUrl);
 const mouse = gui.addFolder('tool').close();
 mouse.add(params, 'tool', tools).onChange(() => input.showRing());
 mouse.add(params, 'brushSize', 5, 300, 1).onChange(() => input.showRing());
 mouse.add(params, 'strength', 0.05, 2, 0.05);
-mouse
-  .add({resetView: () => input.resetView()}, 'resetView')
-  .name('whole world');
-gui.addFolder('attractions').close().$children.append(matrix);
+gui
+  .addFolder('laws in the middle of the screen')
+  .close()
+  .$children.append(matrix.canvas);
 const worldFolder = gui.addFolder('world').close();
+const restart = () => {
+  scatter();
+  syncUrl();
+};
+worldFolder
+  .add({scatter: () => (newSeed(), restart())}, 'scatter')
+  .name('scatter particles');
 worldFolder
   .add(params, 'numParticles', 10000, 2000000, 10000)
   .name('particles')
-  .onFinishChange(() => {
-    scatter();
-    syncUrl();
-  });
+  .onFinishChange(restart);
 worldFolder
   .add(params, 'numColors', 1, 16, 1)
   .name('colors')
   .onFinishChange(() => {
-    colors = palette(params.numColors);
-    params.paintColor = Math.min(params.paintColor, params.numColors - 1);
+    setColors();
     findLife();
   });
-worldFolder.add(params, 'density', 2, 40, 0.5).onFinishChange(() => {
-  scatter();
-  syncUrl();
-});
+worldFolder.add(params, 'density', 2, 40, 0.5).onFinishChange(restart);
 worldFolder.add(params, 'friction', 0.5, 0.99, 0.01).onChange(syncUrl);
-worldFolder
-  .add(params, 'stepsPerFrame', 0, 8, 1)
-  .name('speed')
-  .onChange(syncUrl);
 // tuned together, and easy to make boil
 const physics = worldFolder.addFolder('physics').close();
 physics.add(params, 'force', 0.0001, 0.005, 0.0001).onChange(syncUrl);
@@ -515,27 +920,37 @@ physics.add(params, 'minReach', 0.1, 1, 0.01).onFinishChange(findLife);
 const look = gui.addFolder('look').close();
 look.add(params, 'dotSize', 0.5, 8, 0.1).onChange(syncUrl);
 look.add(params, 'brightness', 0.1, 5, 0.1).onChange(syncUrl);
+look.add(params, 'glow', 0, 2, 0.05).onChange(syncUrl);
 look.add(params, 'trails', 0, 0.98, 0.01).onChange(syncUrl);
 look.add(params, 'streaks', 0, 20, 0.5).onChange(syncUrl);
+gui.close();
 
-if (innerWidth < 600) gui.close();
-
-const updateGui = () =>
-  gui.controllersRecursive().forEach((c) => c.updateDisplay());
+// keep the link's view and the grid's law up to date once the camera settles
+let lastView = '';
+setInterval(() => {
+  if (!laws.length || searching || canvas.style.opacity === '0') return;
+  const {x, y, zoom} = input.cam;
+  const view = `${x.toFixed(1)},${y.toFixed(1)},${zoom.toFixed(3)}`;
+  if (view === lastView) return;
+  lastView = view;
+  matrix.draw();
+  syncUrl();
+}, 1000);
 
 window.addEventListener('hashchange', () => {
   choice.preset = '';
   startWorld(location.hash.slice(1));
-  updateGui();
 });
 window.addEventListener('resize', resize);
 
 resize();
 if (location.hash.length > 1) startWorld(location.hash.slice(1));
 else {
-  // a first visit opens on one of the hand-picked worlds
-  choice.preset = presetNames[Math.floor(Math.random() * presetNames.length)];
-  startWorld(presets[choice.preset]);
+  // a first visit opens on one of the hand-picked quilts
+  const names = Object.keys(presets).filter((n) =>
+    presets[n].includes('quilt='),
+  );
+  choice.preset = names[Math.floor(Math.random() * names.length)] ?? '';
+  startWorld(presets[choice.preset] ?? '');
 }
-updateGui();
 loop();

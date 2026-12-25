@@ -1,32 +1,40 @@
 /*
-The camera (zoom, pan, follow, glide) and the pointer tools.
+The camera (zoom, pan, glide, follow), the pointer tools, and taps.
 
 The world is a square that wraps around, usually bigger than the screen, and
 the camera shows part of it. Scroll or pinch to zoom in where the pointer is.
 Drag with two fingers, the right button, or shift held to pan, whatever the
-tool. Double-click to see the whole world. With the follow tool, click
-something and the camera stays on it: each frame the sim finds the middle of
-the particles near the camera's center, and the camera drifts there.
+tool. Double-click to see the whole world. main.js decides what a tap does.
 */
 
 const toolCodes = {stir: 1, pull: 2, push: 3, paint: 4};
 const brushTools = Object.keys(toolCodes);
 
-export const tools = [...brushTools, 'follow', 'pan'];
+export const tools = [...brushTools, 'pan'];
 
 const maxZoom = 64;
 
-export const makeInput = (canvas, params) => {
-  const cam = {x: 0, y: 0, zoom: 1, following: false};
+/**
+ * onTap(x, y) gets the world point of a click or tap that didn't drag, unless
+ * the tool does something to whatever it touches. onPan is called when the
+ * view is dragged.
+ */
+export const makeInput = (canvas, params, {onTap, onPan}) => {
+  const cam = {x: 0, y: 0, zoom: 1};
   let width = 1;
   let height = 1;
   let world = 1;
   // where the camera is gliding to, if anywhere
   let glide = null;
+  // what it's staying on, if anything: {x, y, vx, vy, zoom}, velocity per
+  // step, and a zoom to ease to, if any
+  let following = null;
   const pointer = {down: false, panning: false, x: 0, y: 0, dx: 0, dy: 0};
   // every finger or mouse button that's down, by pointerId
   const touches = new Map();
   let pinch = null;
+  // where and when a press that could still be a tap started
+  let press = null;
 
   const ring = document.createElement('div');
   ring.style.cssText =
@@ -47,6 +55,8 @@ export const makeInput = (canvas, params) => {
   };
 
   const wrap = (v) => ((v % world) + world) % world;
+  // the short way around the world
+  const shortest = (d) => d - world * Math.round(d / world);
   const toWorld = (sx, sy) => [
     wrap(cam.x + (sx - width / 2) / cam.zoom),
     wrap(cam.y + (sy - height / 2) / cam.zoom),
@@ -58,7 +68,7 @@ export const makeInput = (canvas, params) => {
   /** Zooms to `zoom`, keeping the world point under (sx, sy) where it is. */
   const zoomAt = (zoom, sx, sy) => {
     zoom = clampZoom(zoom);
-    if (!cam.following) {
+    if (!following) {
       const [wx, wy] = toWorld(sx, sy);
       cam.x = wrap(wx - (sx - width / 2) / zoom);
       cam.y = wrap(wy - (sy - height / 2) / zoom);
@@ -69,25 +79,40 @@ export const makeInput = (canvas, params) => {
   const panBy = (dx, dy) => {
     cam.x = wrap(cam.x - dx / cam.zoom);
     cam.y = wrap(cam.y - dy / cam.zoom);
-    cam.following = false;
+    following = null;
     glide = null;
-  };
-
-  const resetView = () => {
-    glide = {x: world / 2, y: world / 2, zoom: minZoom()};
-    cam.following = false;
+    onPan();
   };
 
   /** Moves the camera smoothly to world point (x, y) at this zoom. */
-  const glideTo = (x, y, zoom) => {
-    glide = {x, y, zoom: clampZoom(zoom)};
-    cam.following = false;
+  const glideTo = (x, y, zoom, seconds = 1.6) => {
+    following = null;
+    glide = {
+      dx: shortest(x - cam.x),
+      dy: shortest(y - cam.y),
+      x,
+      y,
+      from: cam.zoom,
+      to: clampZoom(zoom),
+      seconds,
+      t: 0,
+    };
   };
+
+  const resetView = (seconds) =>
+    glideTo(world / 2, world / 2, minZoom(), seconds);
 
   /** Puts the camera there at once. */
   const jumpTo = (x, y, zoom) => {
-    Object.assign(cam, {x, y, zoom: clampZoom(zoom), following: false});
+    Object.assign(cam, {x: wrap(x), y: wrap(y), zoom: clampZoom(zoom)});
     glide = null;
+    following = null;
+  };
+
+  /** Keeps the camera on something: {x, y, vx, vy, zoom}, or null to let go. */
+  const follow = (thing) => {
+    following = thing;
+    if (thing) glide = null;
   };
 
   const setSize = (w, h) => {
@@ -119,6 +144,7 @@ export const makeInput = (canvas, params) => {
       // a second finger turns whatever the first was doing into a pinch
       pointer.down = false;
       pointer.panning = false;
+      press = null;
       pinch = pinchState();
       showRing();
       return;
@@ -129,11 +155,10 @@ export const makeInput = (canvas, params) => {
     pointer.hovering = e.pointerType === 'mouse';
     pointer.panning = e.button === 2 || e.shiftKey || params.tool === 'pan';
     pointer.down = !pointer.panning;
-    if (pointer.down) glide = null;
-    if (pointer.down && params.tool === 'follow') {
-      [cam.x, cam.y] = toWorld(e.clientX, e.clientY);
-      cam.following = true;
-    }
+    press =
+      e.button === 0 && !e.shiftKey && ['stir', 'pan'].includes(params.tool)
+        ? {x: e.clientX, y: e.clientY, time: e.timeStamp}
+        : null;
     showRing();
   });
 
@@ -151,6 +176,13 @@ export const makeInput = (canvas, params) => {
       pinch = next;
       return;
     }
+    // a press that hasn't gone anywhere yet doesn't stir or pan, so that a
+    // tap doesn't disturb what it touches
+    if (press) {
+      const far = e.pointerType === 'mouse' ? 4 : 10;
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < far) return;
+      press = null;
+    }
     const dx = e.clientX - pointer.x;
     const dy = e.clientY - pointer.y;
     pointer.x = e.clientX;
@@ -158,6 +190,7 @@ export const makeInput = (canvas, params) => {
     pointer.hovering = e.pointerType === 'mouse';
     if (pointer.panning) panBy(dx, dy);
     else if (pointer.down) {
+      glide = null;
       pointer.dx += dx / cam.zoom;
       pointer.dy += dy / cam.zoom;
     }
@@ -165,24 +198,40 @@ export const makeInput = (canvas, params) => {
   });
 
   const release = (e) => {
+    const wasPress = press;
+    press = null;
     touches.delete(e.pointerId);
     if (touches.size < 2) pinch = null;
     pointer.down = false;
     pointer.panning = false;
     if (e.pointerType !== 'mouse') pointer.hovering = false;
     showRing();
+    if (
+      wasPress &&
+      e.type === 'pointerup' &&
+      e.timeStamp - wasPress.time < 400
+    ) {
+      onTap(...toWorld(wasPress.x, wasPress.y));
+    }
   };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
-  canvas.addEventListener('pointerleave', () => (ring.style.display = 'none'));
+  canvas.addEventListener('pointerleave', () => {
+    pointer.hovering = false;
+    showRing();
+  });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-  canvas.addEventListener('dblclick', resetView);
+  canvas.addEventListener('dblclick', () => {
+    onPan();
+    resetView();
+  });
 
   canvas.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault();
       glide = null;
+      if (following) following.zoom = null;
       // pinches come as small deltas with ctrlKey
       const speed = e.ctrlKey ? 0.01 : 0.002;
       zoomAt(cam.zoom * Math.exp(-e.deltaY * speed), e.clientX, e.clientY);
@@ -190,49 +239,52 @@ export const makeInput = (canvas, params) => {
     {passive: false},
   );
 
-  /** What the sim needs for this frame's steps. Clears the pointer's motion. */
-  const frame = (steps) => {
+  /**
+   * Moves the camera along by this many seconds, in which `elapsed` steps went
+   * by, `steps` of them whole ones that start now. Returns what the sim needs
+   * for this frame, and clears the pointer's motion.
+   */
+  const frame = (seconds, elapsed, steps) => {
     if (glide) {
-      // the short way around the world
-      const dx =
-        glide.x - cam.x - world * Math.round((glide.x - cam.x) / world);
-      const dy =
-        glide.y - cam.y - world * Math.round((glide.y - cam.y) / world);
-      const t = 0.06;
-      cam.x = wrap(cam.x + dx * t);
-      cam.y = wrap(cam.y + dy * t);
-      cam.zoom = Math.exp(
-        Math.log(cam.zoom) + (Math.log(glide.zoom) - Math.log(cam.zoom)) * t,
-      );
-      if (
-        Math.hypot(dx, dy) * cam.zoom < 0.5 &&
-        Math.abs(cam.zoom / glide.zoom - 1) < 0.002
-      ) {
-        glide = null;
-      }
+      glide.t = Math.min(1, glide.t + seconds / glide.seconds);
+      const {t, from, to} = glide;
+      const ease = t * t * t * (t * (6 * t - 15) + 10);
+      cam.zoom = from * (to / from) ** ease;
+      // zooming, the place it's going to moves steadily across the screen
+      // only if the distance left shrinks along with 1 / zoom
+      const left =
+        Math.abs(Math.log(to / from)) < 0.05
+          ? 1 - ease
+          : (1 / cam.zoom - 1 / to) / (1 / from - 1 / to);
+      cam.x = wrap(glide.x - glide.dx * left);
+      cam.y = wrap(glide.y - glide.dy * left);
+      if (t === 1) glide = null;
     }
-    const active = pointer.down && toolCodes[params.tool];
+    if (following) {
+      const f = following;
+      f.x += f.vx * elapsed;
+      f.y += f.vy * elapsed;
+      const t = 1 - Math.exp(-5 * seconds);
+      if (f.zoom) cam.zoom *= (clampZoom(f.zoom) / cam.zoom) ** (t / 2);
+      cam.x = wrap(cam.x + f.vx * elapsed + shortest(f.x - cam.x) * t);
+      cam.y = wrap(cam.y + f.vy * elapsed + shortest(f.y - cam.y) * t);
+    }
+    const active = pointer.down && !press && toolCodes[params.tool];
     const perStep = 1 / Math.max(1, steps);
     const result = {
-      tool: active ? toolCodes[params.tool] : 0,
+      tool: active || 0,
       pointer: toWorld(pointer.x, pointer.y),
       pointerVel: [pointer.dx * perStep, pointer.dy * perStep],
       brushRadius: params.brushSize / cam.zoom,
       strength: params.strength,
       paintColor: params.paintColor,
-      // about four interaction radii, the size of a small creature
-      follow: cam.following && {x: cam.x, y: cam.y, radius: 48},
     };
-    pointer.dx = 0;
-    pointer.dy = 0;
+    // a frame with no steps in it leaves the motion for the next one
+    if (steps >= 1) {
+      pointer.dx = 0;
+      pointer.dy = 0;
+    }
     return result;
-  };
-
-  /** Moves the camera part way toward the middle of what it's following. */
-  const follow = (offset) => {
-    if (!offset || !cam.following) return;
-    cam.x = wrap(cam.x + offset.x * 0.5);
-    cam.y = wrap(cam.y + offset.y * 0.5);
   };
 
   return {
@@ -242,11 +294,19 @@ export const makeInput = (canvas, params) => {
     resetView,
     glideTo,
     jumpTo,
-    frame,
     follow,
+    frame,
     showRing,
+    minZoom,
+    shortest,
+    /** The world point under the mouse, or null. */
+    get hover() {
+      return pointer.hovering && !pointer.panning
+        ? {at: toWorld(pointer.x, pointer.y), x: pointer.x, y: pointer.y}
+        : null;
+    },
     get busy() {
-      return pointer.down || pointer.panning || touches.size > 0;
+      return touches.size > 0;
     },
   };
 };

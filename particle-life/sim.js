@@ -11,9 +11,15 @@ Particle life on the GPU. Each step:
    moves, and writes itself back to `particles`, in sorted order, which keeps
    neighbors close in memory for the next step.
 
+The world is a quilt of patches, each with its own law (see laws.js). A pair of
+particles follows the law at the point halfway between them, so both of them
+feel the same one, and near a border the two sides' laws are blended.
+
 The world wraps around, so the cells next to an edge cell include the ones on
 the far side, and distances take the shortest way, which may cross an edge.
 */
+
+import {numPatches, side} from './laws.js';
 
 const code = /* wgsl */ `
 struct Params {
@@ -34,18 +40,24 @@ struct Params {
   brushRadius: f32,
   strength: f32,
   paintColor: u32,
-  followRadius: f32,
-  followCenter: vec2f,
   // everyone pushes everyone away inside this fraction of radius
   core: f32,
+  // the particles to hand over to creature.js
+  focusRadius: f32,
+  focus: vec2f,
 }
+
+const side = ${side}u;
+// room for one law: 16 x 16 colors
+const lawSize = 256u;
 
 @group(0) @binding(0) var<uniform> params: Params;
 // x = attraction, y = reach as a fraction of radius, for
-// [my color * numColors + their color]
-@group(0) @binding(1) var<uniform> rules: array<vec4f, 256>;
+// [patch * lawSize + my color * numColors + their color]
+@group(0) @binding(1) var<storage, read> laws: array<vec2f>;
 // xy = position, zw = velocity
 @group(0) @binding(2) var<storage, read_write> particles: array<vec4f>;
+// the low 4 bits are the color, the rest how crowded it is (see crowdOf)
 @group(0) @binding(3) var<storage, read_write> colors: array<u32>;
 @group(0) @binding(4) var<storage, read_write> sorted: array<vec4f>;
 @group(0) @binding(5) var<storage, read_write> sortedColors: array<u32>;
@@ -53,10 +65,37 @@ struct Params {
 @group(0) @binding(7) var<storage, read_write> cellStart: array<u32>;
 // x = cell, y = slot within the cell
 @group(0) @binding(8) var<storage, read_write> cellSlot: array<vec2u>;
-// xy = summed offsets of the particles near followCenter, z = how many
-@group(0) @binding(9) var<storage, read_write> tracked: vec4f;
+struct Caught {
+  // relative to params.focus
+  offset: vec2f,
+  velocity: vec2f,
+  color: u32,
+  crowd: f32,
+}
+struct Net {
+  count: atomic<u32>,
+  caught: array<Caught>,
+}
+@group(0) @binding(9) var<storage, read_write> net: Net;
 // see measure
-@group(0) @binding(10) var<storage, read_write> stats: array<f32, 8>;
+struct Stats {
+  speed: f32,
+  together: f32,
+  squares: f32,
+  count: f32,
+  cells: f32,
+  // the cell moving together the fastest, and how fast
+  col: f32,
+  row: f32,
+  moving: f32,
+}
+@group(0) @binding(10) var<storage, read_write> stats: array<Stats>;
+
+// how many neighbors a particle has, weighted by how close they are, as a
+// multiple of what it would have if they were spread evenly
+fn crowdOf(color: u32) -> f32 {
+  return f32(color >> 4u) / 1024.0;
+}
 
 fn cellOf(p: vec2f) -> vec2u {
   let grid = vec2u(params.cols, params.rows);
@@ -128,6 +167,30 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   sortedColors[j] = colors[i];
 }
 
+// attraction and reach
+fn lawIn(patchId: u32, mine: u32, theirs: u32) -> vec2f {
+  return laws[patchId * lawSize + mine * params.numColors + theirs];
+}
+
+// half the width of the seam between patches, in patches
+fn seam() -> f32 {
+  return params.radius * f32(side) / params.size.x;
+}
+
+// the law at a point, which may be a little outside the world
+fn lawAt(p: vec2f, mine: u32, theirs: u32) -> vec2f {
+  let g = p / params.size * f32(side) - 0.5;
+  let corner = floor(g);
+  let t = smoothstep(vec2f(0.5 - seam()), vec2f(0.5 + seam()), g - corner);
+  let a = vec2u(vec2i(corner) + i32(side)) % side;
+  let b = (a + 1u) % side;
+  return mix(
+    mix(lawIn(a.y * side + a.x, mine, theirs), lawIn(a.y * side + b.x, mine, theirs), t.x),
+    mix(lawIn(b.y * side + a.x, mine, theirs), lawIn(b.y * side + b.x, mine, theirs), t.x),
+    t.y,
+  );
+}
+
 @compute @workgroup_size(256)
 fn interact(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -136,26 +199,38 @@ fn interact(@builtin(global_invocation_id) id: vec3u) {
   }
   let me = sorted[i];
   let pos = me.xy;
-  let myRules = sortedColors[i] * params.numColors;
+  let mine = sortedColors[i] & 15u;
   let c = vec2i(cellOf(pos));
   let grid = vec2i(i32(params.cols), i32(params.rows));
   let r2 = params.radius * params.radius;
   let core = params.core * params.radius;
 
+  // away from seams, every pair this one is in follows the same law
+  let g = pos / params.size * f32(side);
+  let toEdge = min(fract(g), 1.0 - fract(g));
+  let nearSeam = min(toEdge.x, toEdge.y) < 1.5 * seam();
+  let at = min(vec2u(g), vec2u(side - 1u));
+  let home = at.y * side + at.x;
+
   var pull = vec2f(0.0);
+  var near = 0.0;
   for (var dy = -1; dy <= 1; dy++) {
-    let row = u32((c.y + dy + grid.y) % grid.y);
     for (var dx = -1; dx <= 1; dx++) {
-      let cell = row * params.cols + u32((c.x + dx + grid.x) % grid.x);
+      // past an edge, the cells come from the other side of the world
+      let there = c + vec2i(dx, dy);
+      let around = vec2i(there >= grid) - vec2i(there < vec2i(0));
+      let wrapped = vec2u(there - around * grid);
+      let cell = wrapped.y * params.cols + wrapped.x;
+      let toMe = vec2f(around) * params.size - pos;
       let end = cellStart[cell + 1u];
       for (var n = cellStart[cell]; n < end; n++) {
-        var d = sorted[n].xy - pos;
-        d -= params.size * round(d / params.size);
+        let d = sorted[n].xy + toMe;
         let dist2 = dot(d, d);
         if (n == i || dist2 >= r2 || dist2 == 0.0) {
           continue;
         }
         let dist = sqrt(dist2);
+        near += 1.0 - dist / params.radius;
         var f: f32;
         if (dist < core) {
           // the same for every pair, and growing without bound as particles
@@ -163,7 +238,13 @@ fn interact(@builtin(global_invocation_id) id: vec3u) {
           // packing it tighter always costs more than they can pay
           f = params.repulsion * (1.0 - core / max(dist, core * 0.25));
         } else {
-          let rule = rules[myRules + sortedColors[n]];
+          let theirs = sortedColors[n] & 15u;
+          var rule: vec2f;
+          if (nearSeam) {
+            rule = lawAt(pos + d * 0.5, mine, theirs);
+          } else {
+            rule = lawIn(home, mine, theirs);
+          }
           let reach = params.radius * rule.y;
           if (dist >= reach) {
             continue;
@@ -179,7 +260,7 @@ fn interact(@builtin(global_invocation_id) id: vec3u) {
 
   // scaled by radius, so the motion looks the same at any scale
   var vel = me.zw * params.friction + pull * params.force * params.radius;
-  var color = sortedColors[i];
+  var color = mine;
 
   if (params.tool != 0u) {
     var d = pos - params.pointer;
@@ -211,53 +292,56 @@ fn interact(@builtin(global_invocation_id) id: vec3u) {
   var next = pos + vel;
   next -= params.size * floor(next / params.size);
   particles[i] = vec4f(next, vel);
-  colors[i] = color;
+  // spread evenly, near would be the density times pi / 3
+  let even = f32(params.numParticles) * r2 / (params.size.x * params.size.y) * 1.0472;
+  // averaged over about 10 steps, so that lights don't flicker
+  let crowd = mix(crowdOf(sortedColors[i]), near / even, 0.1);
+  colors[i] = color | (u32(crowd * 1024.0) << 4u);
 }
 
-var<workgroup> trackSums: array<vec3f, 256>;
-
-// One workgroup adds up where the particles near followCenter are, so the
-// camera can move to their middle and stay on whatever is there.
+// Hands over the particles near params.focus.
 @compute @workgroup_size(256)
-fn track(@builtin(local_invocation_id) lid: vec3u) {
-  var sum = vec3f(0.0);
-  let r2 = params.followRadius * params.followRadius;
-  for (var i = lid.x; i < params.numParticles; i += 256u) {
-    var d = particles[i].xy - params.followCenter;
-    d -= params.size * round(d / params.size);
-    if (dot(d, d) < r2) {
-      sum += vec3f(d, 1.0);
-    }
+fn catchNear(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= params.numParticles) {
+    return;
   }
-  trackSums[lid.x] = sum;
-  workgroupBarrier();
-  for (var s = 128u; s > 0u; s >>= 1u) {
-    if (lid.x < s) {
-      trackSums[lid.x] += trackSums[lid.x + s];
+  var d = particles[i].xy - params.focus;
+  d -= params.size * round(d / params.size);
+  if (dot(d, d) < params.focusRadius * params.focusRadius) {
+    let k = atomicAdd(&net.count, 1u);
+    if (k < arrayLength(&net.caught)) {
+      net.caught[k] = Caught(d, particles[i].zw, colors[i] & 15u, crowdOf(colors[i]));
     }
-    workgroupBarrier();
-  }
-  if (lid.x == 0u) {
-    tracked = vec4f(trackSums[0], 0.0);
   }
 }
 
-var<workgroup> statSums: array<vec3f, 256>;
+var<workgroup> statSums: array<vec4f, 256>;
 var<workgroup> bestCells: array<vec2f, 256>;
 
-// One workgroup sums up how alive the world looks, cell by cell, from the
+// One workgroup per patch sums up how alive it looks, cell by cell, from the
 // last step (particles are still in the cells' runs, though they've just
 // moved): the particles' speeds, how fast each cell's particles are moving
 // together (a creature swimming, rather than particles jiggling in place),
 // and the sum of each cell's count squared (how clumped they are). It also
-// finds the cell moving together the fastest.
+// finds the cell moving together the fastest. Cells near seams don't count.
 @compute @workgroup_size(256)
-fn measure(@builtin(local_invocation_id) lid: vec3u) {
-  var sum = vec3f(0.0);
+fn measure(
+  @builtin(local_invocation_id) lid: vec3u,
+  @builtin(workgroup_id) group: vec3u,
+) {
+  let grid = vec2u(params.cols, params.rows);
+  let at = vec2u(group.x % side, group.x / side);
+  let first = at * grid / side + 2u;
+  let inside = max((at + 1u) * grid / side, first + 3u) - 2u - first;
+  let numInside = inside.x * inside.y;
+  var sum = vec4f(0.0);
   var best = vec2f(-1.0, 0.0);
-  for (var c = lid.x; c < params.numCells; c += 256u) {
-    let start = cellStart[c];
-    let end = cellStart[c + 1u];
+  for (var k = lid.x; k < numInside; k += 256u) {
+    let c = min(first + vec2u(k % inside.x, k / inside.x), grid - 1u);
+    let cell = c.y * params.cols + c.x;
+    let start = cellStart[cell];
+    let end = cellStart[cell + 1u];
     var together = vec2f(0.0);
     for (var n = start; n < end; n++) {
       let v = particles[n].zw;
@@ -266,10 +350,9 @@ fn measure(@builtin(local_invocation_id) lid: vec3u) {
     }
     let moving = length(together);
     let count = f32(end - start);
-    sum.y += moving;
-    sum.z += count * count;
+    sum += vec4f(0.0, moving, count * count, count);
     if (moving > best.x) {
-      best = vec2f(moving, f32(c));
+      best = vec2f(moving, f32(cell));
     }
   }
   statSums[lid.x] = sum;
@@ -285,14 +368,13 @@ fn measure(@builtin(local_invocation_id) lid: vec3u) {
     workgroupBarrier();
   }
   if (lid.x == 0u) {
+    let total = statSums[0];
     let b = u32(bestCells[0].y);
-    stats = array<f32, 8>(
-      statSums[0].x,
-      statSums[0].y,
-      statSums[0].z,
-      f32(b % params.cols),
-      f32(b / params.cols),
-      0.0, 0.0, 0.0,
+    stats[group.x] = Stats(
+      total.x, total.y, total.z, total.w,
+      f32(numInside),
+      f32(b % params.cols), f32(b / params.cols),
+      bestCells[0].x,
     );
   }
 }
@@ -304,9 +386,13 @@ const entryPoints = [
   'prefixSum',
   'scatter',
   'interact',
-  'track',
+  'catchNear',
   'measure',
 ];
+
+// the most particles catchNear hands over, and bytes for each
+const maxCaught = 4096;
+const caughtBytes = 24;
 
 export const makeSim = (device) => {
   const module = device.createShaderModule({label: 'sim', code});
@@ -324,32 +410,24 @@ export const makeSim = (device) => {
     size: 96,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
-  const rulesBuffer = device.createBuffer({
-    size: 256 * 16,
-    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-  });
   const storage = (size) =>
     device.createBuffer({
       size: Math.max(16, size),
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      usage:
+        GPUBufferUsage.STORAGE |
+        GPUBufferUsage.COPY_DST |
+        GPUBufferUsage.COPY_SRC,
     });
-  const tracked = device.createBuffer({
-    size: 16,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
-  });
-  const trackedRead = device.createBuffer({
-    size: 16,
-    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-  });
-  let tracking = false; // a copy into trackedRead is on its way
-  const stats = device.createBuffer({
-    size: 32,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
-  });
-  const statsRead = device.createBuffer({
-    size: 32,
-    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-  });
+  const readable = (size) =>
+    device.createBuffer({
+      size,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+  const lawsBuffer = storage(numPatches * 256 * 8);
+  const net = storage(8 + maxCaught * caughtBytes);
+  const netRead = readable(net.size);
+  const stats = storage(numPatches * 32);
+  const statsRead = readable(stats.size);
 
   let numParticles = 0;
   let worldSize = [1, 1];
@@ -366,13 +444,13 @@ export const makeSim = (device) => {
     prefixSum: [0, 6, 7],
     scatter: [0, 2, 3, 4, 5, 7, 8],
     interact: [0, 1, 2, 3, 4, 5, 7],
-    track: [0, 2, 9],
+    catchNear: [0, 2, 3, 9],
     measure: [0, 2, 7, 10],
   };
   const makeBindGroups = () => {
     const buffers = [
       paramsBuffer,
-      rulesBuffer,
+      lawsBuffer,
       particles,
       colors,
       sorted,
@@ -380,7 +458,7 @@ export const makeSim = (device) => {
       cellCount,
       cellStart,
       cellSlot,
-      tracked,
+      net,
       stats,
     ];
     bindGroups = Object.fromEntries(
@@ -428,21 +506,18 @@ export const makeSim = (device) => {
     if (particles) makeBindGroups();
   };
 
-  /** Each is numColors x numColors, row = my color. */
-  const setRules = (attractions, reaches) => {
-    const data = new Float32Array(256 * 4);
-    attractions.forEach((a, i) => {
-      data[i * 4] = a;
-      data[i * 4 + 1] = reaches[i];
-    });
-    device.queue.writeBuffer(rulesBuffer, 0, data);
+  /** law: {a, r}, each numColors x numColors, row = my color. */
+  const setLaw = (patch, {a, r}) => {
+    const data = new Float32Array(a.length * 2);
+    a.forEach((v, i) => data.set([v, r[i]], i * 2));
+    device.queue.writeBuffer(lawsBuffer, patch * 256 * 8, data);
   };
 
   /**
    * p: the settings, plus `tool` (0-4, see Params), `pointer` and
-   * `pointerVel` in world pixels, and `follow` ({x, y, radius}) to also find
-   * the middle of the particles there, and `measure` to also measure how alive
-   * it is after the last step (see readStats).
+   * `pointerVel` in world units, `focus` ([x, y]) to catch the particles
+   * within `focusRadius` of there (see readCaught), and `measure` to measure
+   * how alive each patch is after the last step (see readStats).
    */
   const step = (encoder, steps, p) => {
     const data = new ArrayBuffer(96);
@@ -452,9 +527,13 @@ export const makeSim = (device) => {
     u.set([numParticles, p.numColors, cols, rows, cols * rows, p.tool], 6);
     f.set([...p.pointer, ...p.pointerVel, p.brushRadius, p.strength], 12);
     u[18] = p.paintColor;
-    if (p.follow) f.set([p.follow.radius, p.follow.x, p.follow.y], 19);
-    f[22] = p.core;
+    f[19] = p.core;
+    if (p.focus) {
+      f[20] = p.focusRadius;
+      f.set(p.focus, 22);
+    }
     device.queue.writeBuffer(paramsBuffer, 0, data);
+    if (p.focus) device.queue.writeBuffer(net, 0, new Uint32Array(1));
 
     const pass = encoder.beginComputePass();
     const run = (name, groups) => {
@@ -470,66 +549,75 @@ export const makeSim = (device) => {
       run('scatter', particleGroups);
       run('interact', particleGroups);
     }
-    const track = p.follow && !tracking;
-    if (track) run('track', 1);
-    const measure = p.measure && steps > 0;
-    if (measure) run('measure', 1);
+    if (p.focus) run('catchNear', particleGroups);
+    if (p.measure) run('measure', numPatches);
     pass.end();
-    if (track) {
-      encoder.copyBufferToBuffer(tracked, 0, trackedRead, 0, 16);
-      tracking = true;
+    if (p.focus) encoder.copyBufferToBuffer(net, 0, netRead, 0, net.size);
+    if (p.measure) {
+      encoder.copyBufferToBuffer(stats, 0, statsRead, 0, stats.size);
     }
-    if (measure) encoder.copyBufferToBuffer(stats, 0, statsRead, 0, 32);
+  };
+
+  const read = async (buffer) => {
+    await buffer.mapAsync(GPUMapMode.READ);
+    const data = buffer.getMappedRange().slice(0);
+    buffer.unmap();
+    return data;
   };
 
   /**
-   * Call after submitting a step with `measure`. Resolves to how alive the
-   * world is: `speed`, the particles' average speed, `together`, the part
-   * of that which is whole cells moving together (0 to 1), `clumping`, how
-   * many more neighbors each particle has than if they were spread evenly
-   * at random (1), and `liveliest`, the middle of the cell moving together
-   * the fastest, in world units.
+   * Call after submitting a step with `measure`. Resolves to how alive each
+   * patch is: `speed`, the particles' average speed in radii per step,
+   * `together`, the part of that which is whole cells moving together (0 to
+   * 1), `clumping`, how many more neighbors each particle has than if they
+   * were spread evenly at random (1), `liveliest`, the middle of the cell
+   * moving together the fastest, and `moving`, how much it is.
    */
-  const readStats = async () => {
-    await statsRead.mapAsync(GPUMapMode.READ);
-    const [speed, together, squares, col, row] = new Float32Array(
-      statsRead.getMappedRange(),
-    );
-    statsRead.unmap();
-    const perCell = numParticles / (cols * rows);
-    return {
-      speed: speed / numParticles,
-      together: speed ? together / speed : 0,
-      // for counts scattered at random, the average of count^2 / count is
-      // perCell + 1
-      clumping: squares / numParticles / (perCell + 1),
-      liveliest: [
-        ((col + 0.5) / cols) * worldSize[0],
-        ((row + 0.5) / rows) * worldSize[1],
-      ],
-    };
+  const readStats = async (radius) => {
+    const data = new Float32Array(await read(statsRead));
+    return Array.from({length: numPatches}, (_, i) => {
+      const [speed, together, squares, count, cells, col, row, moving] =
+        data.subarray(i * 8, i * 8 + 8);
+      return {
+        speed: count ? speed / count / radius : 0,
+        together: speed ? together / speed : 0,
+        // for counts scattered at random, the average of count^2 / count is
+        // the count per cell + 1
+        clumping: count ? squares / count / (count / cells + 1) : 0,
+        liveliest: [
+          ((col + 0.5) / cols) * worldSize[0],
+          ((row + 0.5) / rows) * worldSize[1],
+        ],
+        moving,
+      };
+    });
   };
 
   /**
-   * Call after submitting a step that was following. Resolves to how far
-   * the middle of the particles near the follow point is from it, or null if
-   * there was nothing to read or nothing near it.
+   * Call after submitting a step with `focus`. Resolves to the particles that
+   * were near it, in the form findCreature takes.
    */
-  const readTracked = async () => {
-    if (!tracking || trackedRead.mapState !== 'unmapped') return null;
-    await trackedRead.mapAsync(GPUMapMode.READ);
-    const [x, y, count] = new Float32Array(trackedRead.getMappedRange());
-    trackedRead.unmap();
-    tracking = false;
-    return count ? {x: x / count, y: y / count} : null;
+  const readCaught = async (radius) => {
+    const data = await read(netRead);
+    const count = Math.min(maxCaught, new Uint32Array(data, 0, 1)[0]);
+    const f = new Float32Array(data, 8);
+    const u = new Uint32Array(data, 8);
+    return Array.from({length: count}, (_, i) => ({
+      x: f[i * 6] / radius,
+      y: f[i * 6 + 1] / radius,
+      vx: f[i * 6 + 2],
+      vy: f[i * 6 + 3],
+      color: u[i * 6 + 4],
+      crowd: f[i * 6 + 5],
+    }));
   };
 
   return {
     setParticles,
     setGrid,
-    setRules,
+    setLaw,
     step,
-    readTracked,
+    readCaught,
     readStats,
     get particles() {
       return particles;
