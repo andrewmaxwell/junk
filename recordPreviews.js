@@ -61,11 +61,14 @@ const setup = {
       );
     },
   },
-  // let the opening world come alive and the camera glide in to it
+  // creatures up close, then the camera backing away to show the quilt they
+  // live in, without the bar
   'particle-life': {
-    warmup: 6000,
+    warmup: 6500,
     act: (page) =>
-      page.evaluate(() => document.querySelector('#hint').remove()),
+      page.addStyleTag({
+        content: '#controls, .lil-gui.lil-root {display: none !important}',
+      }),
   },
   // let the rivers form and the camera start drifting; at the default 10 kyr/s, the orbit alone
   // was too still for a clip
