@@ -1,5 +1,5 @@
 // Turns one 32³ chunk into a mesh: a quad for every filled cell's face that touches an empty
-// cell. Each vertex carries the cell's state, the step it was last visited, and how open its
+// cell. Each vertex carries the cell's state, the tick it was last visited, and how open its
 // corner is (per-vertex ambient occlusion, as in
 // https://0fps.net/2013/07/03/ambient-occlusion-for-minecraft-like-worlds/). The shader in
 // main.js turns those into a colour.
@@ -73,12 +73,20 @@ export const meshChunk = (turmite, chunk) => {
   fillPadded(turmite, chunk);
   const {age} = chunk;
   let quads = 0;
+  const min = [CHUNK, CHUNK, CHUNK]; // of the filled cells
+  const max = [-1, -1, -1];
   for (let y = 0; y < CHUNK; y++)
     for (let z = 0; z < CHUNK; z++) {
       const row = ((y + 1) * P + z + 1) * P + 1;
       for (let x = 0; x < CHUNK; x++) {
         const s = padded[row + x];
         if (!s) continue;
+        if (x < min[0]) min[0] = x;
+        if (y < min[1]) min[1] = y;
+        if (z < min[2]) min[2] = z;
+        if (x > max[0]) max[0] = x;
+        if (y > max[1]) max[1] = y;
+        if (z > max[2]) max[2] = z;
         const i = row + x;
         const when = age[(y << 10) | (z << 5) | x];
         for (let f = 0; f < 6; f++) {
@@ -120,6 +128,8 @@ export const meshChunk = (turmite, chunk) => {
     }
   return {
     quads,
+    min,
+    max,
     position: pos.slice(0, quads * 12),
     normal: nor.slice(0, quads * 12),
     voxel: vox.slice(0, quads * 12),

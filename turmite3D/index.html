@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>3D Turmites</title>
-<meta name="description" content="Langton's ant on a cubic grid: an ant that turns, pitches and steps by a rule you type, building voxel sculptures and highways.">
+<meta name="description" content="Langton's ant on a cubic grid. Watch it build, run time backward until nothing is left, or change one voxel and see it never find its way back.">
 <meta property="og:title" content="3D Turmites">
-<meta property="og:description" content="Langton's ant on a cubic grid: type a rule of turns and watch an ant build a sculpture.">
+<meta property="og:description" content="Ants that build sculptures from one tiny rule. Run time backward and they un-build them. Change one voxel first and they never find their way back.">
 <meta property="og:image" content="https://andrewmaxwell.github.io/junk/turmite3D/image.png">
 <meta property="og:url" content="https://andrewmaxwell.github.io/junk/turmite3D/">
 <meta name="twitter:card" content="summary_large_image">
@@ -15,18 +15,39 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #14161c; }
   canvas { display: block; width: 100%; height: 100%; touch-action: none; }
   #hud {
-    position: fixed; left: calc(12px + env(safe-area-inset-left)); bottom: calc(12px + env(safe-area-inset-bottom));
-    right: 12px; pointer-events: none; color: #c9cdd6; font: 13px/1.5 system-ui, sans-serif;
-    text-shadow: 0 1px 3px #000a;
+    position: fixed; left: calc(14px + env(safe-area-inset-left)); right: calc(14px + env(safe-area-inset-right));
+    bottom: calc(10px + env(safe-area-inset-bottom)); max-width: 640px; pointer-events: none;
+    color: #c9cdd6; font: 13px/1.5 system-ui, sans-serif; text-shadow: 0 1px 3px #000a;
   }
-  #stats { font-variant-numeric: tabular-nums; }
-  #legend { opacity: 0.6; font-size: 12px; }
-  #message { color: #ffcf7a; }
-  #message:empty { display: none; }
+  #stats { font-variant-numeric: tabular-nums; opacity: 0.75; font-size: 12px; }
+  #highway { color: #ffe9a8; font-size: 15px; }
+  #message { color: #7fe3ff; }
+  #highway:empty, #message:empty { display: none; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+  .row button {
+    pointer-events: auto; font: 600 14px/1 system-ui, sans-serif; color: #e6e9f0; background: #23262fcc;
+    border: 1px solid #3b404d; border-radius: 7px; height: 34px; min-width: 34px; padding: 0 8px; cursor: pointer;
+    touch-action: manipulation;
+  }
+  .row button:hover { border-color: #8b93a7; }
+  .row button:focus-visible { outline: 2px solid #7fe3ff; outline-offset: 2px; }
+  .row button[aria-pressed=true] { background: #e6e9f0; color: #14161c; }
+  #rule button { min-width: 28px; height: 30px; padding: 0; text-shadow: none; }
+  #rule button.now { outline: 2px solid #fff; outline-offset: 2px; }
+  #rule button.edit { color: #8b93a7; background: none; }
+  /* a lil-gui with nothing but the time slider, full width along the bottom */
+  #timeline { pointer-events: auto; }
+  #timeline .lil-gui { width: 100%; --width: 100%; --background-color: transparent; --name-width: 0px; --padding: 0px; }
+  #timeline .lil-title, #timeline .lil-name, #timeline input { display: none; }
+  #timeline .lil-widget { min-height: 24px; }
   .lil-gui.root { --width: 240px; }
   .lil-gui.autoPlace { top: env(safe-area-inset-top); right: calc(15px + env(safe-area-inset-right)); }
+  @media (max-height: 500px) and (orientation: landscape) { #hud { max-width: 300px; } }
   @media (pointer: coarse) {
     /* finger-sized, and 16px inputs so iOS doesn't zoom in on the rule box */
+    .row button { height: 44px; min-width: 44px; }
+    #rule button { height: 40px; min-width: 36px; }
+    #timeline .lil-gui { --slider-knob-width: 6px; }
     .lil-gui.root { --width: 250px; --widget-height: 34px; --font-size: 14px; --input-font-size: 16px; }
   }
 </style>
@@ -40,9 +61,17 @@
 <body>
 <canvas id="c"></canvas>
 <div id="hud">
-  <div id="message"></div>
+  <div id="highway"></div>
+  <div id="message" role="status"></div>
+  <div id="rule" class="row"></div>
+  <div class="row">
+    <button id="back" title="Run time backward (←)" aria-label="Run time backward">◀</button>
+    <button id="pause" title="Pause (space)" aria-label="Pause">❚❚</button>
+    <button id="forward" title="Run time forward (→)" aria-label="Run time forward">▶</button>
+    <button id="sound" title="Hear the steps as sound" aria-label="Sound" aria-pressed="false">Sound</button>
+  </div>
+  <div id="timeline"></div>
   <div id="stats"></div>
-  <div id="legend">L R turn · U D pitch · N straight on · B turn back</div>
 </div>
 <script type="module" src="main.js"></script>
 </body>

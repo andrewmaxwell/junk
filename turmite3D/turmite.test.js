@@ -2,6 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Turmite, parseRule} from './turmite.js';
+import {findHighway} from './highway.js';
 
 // Reference: string-keyed Map, orientation turned by Rodrigues rotations about the local axes.
 const cross = (a, b) => [
@@ -130,7 +131,6 @@ for (const [rule, count] of [
       assert.equal(ageAt(t, ...c), ref.age.get(k), `age at ${k}`);
       if (!s) continue;
       filled++;
-      c.forEach((v, i) => assert.ok(v >= t.min[i] && v <= t.max[i]));
     }
     assert.equal(t.filled, filled);
   });
@@ -158,13 +158,128 @@ test('48 ants keep the full symmetry of the cube', () => {
 test('RL is 2D Langton’s ant: flat, and on its highway after ~10k steps', () => {
   const t = new Turmite('RL');
   t.run(11000);
-  assert.equal(t.min[1], 0);
-  assert.equal(t.max[1], 0);
+  for (const chunk of t.chunks.values())
+    chunk.data.forEach((s, i) => {
+      if (s) assert.equal(chunk.cy * 32 + (i >> 10), 0);
+    });
   // the highway repeats every 104 steps, moving the ant 2 cells along each axis
   const ant = t.ants[0];
   const a = [ant.x, ant.z];
   t.run(104);
   assert.deepEqual([Math.abs(ant.x - a[0]), Math.abs(ant.z - a[1])], [2, 2]);
+});
+
+// Everything that defines a world, as comparable text: filled cells and ants.
+const world = (t) => {
+  const cells = [];
+  for (const {key, data} of t.chunks.values())
+    data.forEach((s, i) => s && cells.push(`${key}:${i}:${s}`));
+  const ants = t.ants.map((a) =>
+    antKey([a.x, a.y, a.z], [a.hx, a.hy, a.hz], [a.ux, a.uy, a.uz]),
+  );
+  return [...cells.sort(), ...ants].join(' ');
+};
+
+for (const [rule, count] of [
+  ['LRUD', 1],
+  ['RUDNLB', 1],
+  ['LNURD', 4],
+  ['LNBLN', 24],
+  ['UND', 48],
+])
+  test(`${rule} with ${count} ant(s) runs backward exactly, and through step 0`, () => {
+    const t = new Turmite(rule, count);
+    const start = world(t);
+    t.run(9000);
+    t.back(4000);
+    const fresh = new Turmite(rule, count);
+    fresh.run(5000);
+    assert.equal(world(t), world(fresh));
+    t.back(5000);
+    assert.equal(world(t), start);
+    assert.equal(t.filled, 0);
+    t.back(3000);
+    assert.equal(t.steps, -3000);
+    assert.ok(t.filled > 0);
+    t.run(3000);
+    assert.equal(world(t), start);
+  });
+
+test('changing one cell keeps it from ever un-building to nothing', () => {
+  const t = new Turmite('LRULL');
+  t.run(50000);
+  let cell;
+  const chunk = t.chunkAt(0, 0, 0);
+  chunk.data.forEach((s, i) => {
+    if (s) cell ??= [i & 31, i >> 10, (i >> 5) & 31];
+  });
+  const before = t.get(...cell);
+  assert.equal(t.tap(...cell), (before + 1) % 5);
+  const touched = world(t);
+  t.back(50000);
+  assert.ok(t.filled > 0);
+  t.run(50000);
+  assert.equal(world(t), touched); // still reversible: it's just another history
+});
+
+// Periods from table 2 of Hamann, "Definition and Behavior of Langton's Ant in Three Dimensions"
+// (Complex Systems 14, 2003), and RLRUUUL from figure 2. RLUR and RUDU take over a million steps.
+const HAMANN = {
+  ...{RRLU: 32, RRUD: 22, RLRU: 188, RLUR: 46, RLUL: 32, RLUU: 102},
+  ...{RLUD: 28, RURL: 30, RULL: 22, RULR: 22, RULU: 22, RUUL: 26},
+  ...{RULD: 22, RUUD: 22, RUDR: 14, RUDU: 114, RUDD: 40, RLRUUUL: 25436},
+};
+test('highways have the periods published for them', () => {
+  for (const [rule, period] of Object.entries(HAMANN)) {
+    const t = new Turmite(rule);
+    let found;
+    while (!found && t.steps < 3e7) {
+      t.run(1e5);
+      found = findHighway(t, true);
+    }
+    assert.equal(found?.period, period, rule);
+    const {x, y, z} = found.ant;
+    t.run(period * 3);
+    assert.deepEqual(
+      [found.ant.x - x, found.ant.y - y, found.ant.z - z],
+      found.drift.map((d) => d * 3),
+    );
+  }
+});
+
+test('a highway is only reported once it really goes on forever', () => {
+  for (const rule of [
+    'RL',
+    'LRUD',
+    'LRULL',
+    'ULLB',
+    'LLRR',
+    'RRLDDDULRRLLLL',
+  ]) {
+    const t = new Turmite(rule);
+    for (let i = 0; i < 300; i++) {
+      t.run(1500);
+      const found = findHighway(t, true);
+      if (!found) continue;
+      for (let k = 0; k < 10; k++) {
+        t.run(50000);
+        assert.equal(findHighway(t, true)?.period, found.period, rule);
+      }
+      assert.ok(rule !== 'LLRR' && rule !== 'RRLDDDULRRLLLL', rule);
+      break;
+    }
+  }
+});
+
+test('Langton’s ant is on a highway in both directions of time', () => {
+  const t = new Turmite('RL');
+  t.run(12000);
+  const found = findHighway(t, true);
+  assert.equal(found.period, 104);
+  const began = t.steps - found.length;
+  assert.ok(began > 9900 && began < 10100, `began at ${began}`);
+  t.back(12000 + 20000);
+  assert.equal(findHighway(t, true).period, 104);
 });
 
 test('parseRule', () => {
