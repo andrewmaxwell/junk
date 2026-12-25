@@ -42,7 +42,14 @@ const setup = {
     warmup: 4000,
     act: (page) => page.goto(`${page.url()}?glide`, {waitUntil: 'load'}),
   },
-  turmite3D: {warmup: 2500}, // let the ant build something worth orbiting
+  // let the ants build something worth orbiting, without the controls
+  turmite3D: {
+    warmup: 5000,
+    act: (page) =>
+      page.addStyleTag({
+        content: '#hud, .lil-gui.lil-root {display: none !important}',
+      }),
+  },
   // the first close pass, when the tails start to fling out, without the
   // caption and clock
   galaxyCollision: {
