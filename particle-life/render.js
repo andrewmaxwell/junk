@@ -35,6 +35,9 @@ struct View {
   pixelRatio: f32,
   // the circle that isn't dimmed: xy = middle, z = radius, w = how dim the rest is
   spot: vec4f,
+  // how far the body around each crowded particle reaches, and how bright it is
+  bodySize: f32,
+  bodyLight: f32,
   colors: array<vec4f, 16>,
 }
 
@@ -61,7 +64,8 @@ fn light(crowd: f32) -> f32 {
 }
 
 @vertex
-fn dotVertex(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Dot {
+fn dotVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u32) -> Dot {
+  let v = vertex % 6u;
   var corners = array(
     vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1),
     vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1),
@@ -95,6 +99,18 @@ fn dotVertex(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
   let color = view.colors[colors[i] & 15u].rgb * light(f32(colors[i] >> 4u) / 1024.0);
   out.color = color * view.brightness * (1.0 - view.fade) * sqrt(view.zoom) * r / (r + halfLen);
   out.shape = vec2f(r, halfLen);
+
+  // The second square, if there is one, is a wide, faint disk around a crowded
+  // particle. Together they fill in the cell it's part of.
+  if (vertex >= 6u) {
+    let crowd = f32(colors[i] >> 4u) / 1024.0;
+    let wide = view.bodySize * view.zoom * step(1.2, crowd);
+    out.position = vec4f((screen + corners[v] * wide) / view.size * vec2f(2, -2) + vec2f(-1, 1), 0, 1);
+    out.local = corners[v] * wide;
+    out.shape = vec2f(wide, 0.0);
+    out.color = view.colors[colors[i] & 15u].rgb * smoothstep(1.2, 2.6, crowd) *
+      view.bodyLight * view.brightness * (1.0 - view.fade);
+  }
   return out;
 }
 
@@ -215,7 +231,7 @@ export const makeRenderer = (device, context, format) => {
   const show = pipeline('fullscreen', 'showFragment', format);
 
   const viewBuffer = device.createBuffer({
-    size: 80 + 16 * 16,
+    size: 96 + 16 * 16,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   const sampler = device.createSampler({
@@ -280,7 +296,7 @@ export const makeRenderer = (device, context, format) => {
       });
     }
 
-    const data = new Float32Array(20 + 16 * 4);
+    const data = new Float32Array(24 + 16 * 4);
     data.set([
       ...v.size,
       ...v.center,
@@ -296,8 +312,10 @@ export const makeRenderer = (device, context, format) => {
       v.glow,
       v.pixelRatio,
       ...v.spot,
+      v.bodySize,
+      v.bodyLight,
     ]);
-    v.colors.forEach((rgb, i) => data.set(rgb, 20 + i * 4));
+    v.colors.forEach((rgb, i) => data.set(rgb, 24 + i * 4));
     device.queue.writeBuffer(viewBuffer, 0, data);
 
     const pass = (view, draws) => {
@@ -314,7 +332,7 @@ export const makeRenderer = (device, context, format) => {
     now = 1 - now;
     pass(trails[now].createView(), [
       [fade, fadeGroups[now], 3],
-      [dots, dotGroup, 6, sim.numParticles],
+      [dots, dotGroup, v.bodyLight ? 12 : 6, sim.numParticles],
     ]);
     pass(glows[0].createView(), [[shrink, shrinkGroups[now], 3]]);
     pass(glows[1].createView(), [[blurAcross, acrossGroup, 3]]);

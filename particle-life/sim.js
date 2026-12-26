@@ -10,6 +10,7 @@ Particle life on the GPU. Each step:
 4. interact: each particle reads its 3x3 block of cells, adds up the forces,
    moves, and writes itself back to `particles`, in sorted order, which keeps
    neighbors close in memory for the next step.
+   In a world of cells it's steer instead, which follows a different rule.
 
 The world is a quilt of patches, each with its own law (see laws.js). A pair of
 particles follows the law at the point halfway between them, so both of them
@@ -33,7 +34,8 @@ struct Params {
   cols: u32,
   rows: u32,
   numCells: u32,
-  // what the pointer is doing: 0 nothing, 1 stir, 2 pull, 3 push, 4 paint
+  // what the pointer is doing: 0 nothing, 1 stir, 2 pull, 3 push, 4 paint,
+  // 5 squeeze
   tool: u32,
   pointer: vec2f,
   pointerVel: vec2f,
@@ -191,6 +193,58 @@ fn lawAt(p: vec2f, mine: u32, theirs: u32) -> vec2f {
   );
 }
 
+struct Touched {
+  push: vec2f,
+  color: u32,
+}
+
+// what the pointer does to a particle
+fn touch(pos: vec2f, vel: vec2f, color: u32) -> Touched {
+  var out = Touched(vec2f(0.0), color);
+  if (params.tool == 0u) {
+    return out;
+  }
+  var d = pos - params.pointer;
+  d -= params.size * round(d / params.size);
+  let dist = length(d);
+  if (dist >= params.brushRadius) {
+    return out;
+  }
+  let falloff = 1.0 - dist / params.brushRadius;
+  let away = d / max(dist, 1e-3);
+  // scaled by radius, like everything else that moves
+  let push = params.strength * falloff * params.radius * 0.01;
+  switch params.tool {
+    case 1u: {
+      out.push = (params.pointerVel - vel) * min(1.0, params.strength * falloff);
+    }
+    case 2u: {
+      out.push = -away * push;
+    }
+    case 3u: {
+      out.push = away * push;
+    }
+    case 4u: {
+      out.color = params.paintColor;
+    }
+    case 5u: {
+      // everything under the brush, this much closer to the middle of it
+      out.push = -d * params.strength;
+    }
+    default: {}
+  }
+  return out;
+}
+
+// How crowded particle i is now, if near is the number of neighbors, weighted
+// by how close they are. It's averaged over about 10 steps, so that lights
+// don't flicker.
+fn crowdAfter(i: u32, near: f32) -> f32 {
+  // spread evenly, near would be the density times pi / 3
+  let even = f32(params.numParticles) * params.radius * params.radius / (params.size.x * params.size.y) * 1.0472;
+  return mix(crowdOf(sortedColors[i]), near / even, 0.1);
+}
+
 @compute @workgroup_size(256)
 fn interact(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -260,43 +314,87 @@ fn interact(@builtin(global_invocation_id) id: vec3u) {
 
   // scaled by radius, so the motion looks the same at any scale
   var vel = me.zw * params.friction + pull * params.force * params.radius;
-  var color = mine;
-
-  if (params.tool != 0u) {
-    var d = pos - params.pointer;
-    d -= params.size * round(d / params.size);
-    let dist = length(d);
-    if (dist < params.brushRadius) {
-      let falloff = 1.0 - dist / params.brushRadius;
-      let away = d / max(dist, 1e-3);
-      // scaled by radius, like everything else that moves
-      let push = params.strength * falloff * params.radius * 0.01;
-      switch params.tool {
-        case 1u: {
-          vel += (params.pointerVel - vel) * min(1.0, params.strength * falloff);
-        }
-        case 2u: {
-          vel -= away * push;
-        }
-        case 3u: {
-          vel += away * push;
-        }
-        case 4u: {
-          color = params.paintColor;
-        }
-        default: {}
-      }
-    }
-  }
+  let touched = touch(pos, vel, mine);
+  vel += touched.push;
 
   var next = pos + vel;
   next -= params.size * floor(next / params.size);
   particles[i] = vec4f(next, vel);
-  // spread evenly, near would be the density times pi / 3
-  let even = f32(params.numParticles) * r2 / (params.size.x * params.size.y) * 1.0472;
-  // averaged over about 10 steps, so that lights don't flicker
-  let crowd = mix(crowdOf(sortedColors[i]), near / even, 0.1);
-  colors[i] = color | (u32(crowd * 1024.0) << 4u);
+  colors[i] = touched.color | (u32(crowdAfter(i, near) * 1024.0) << 4u);
+}
+
+/*
+The rule for worlds of cells, after Schmickl, Stefanec and Crailsheim's
+"primordial particle system" (2016). Every particle always moves at the same
+speed, and nothing pushes or pulls it. Each step it turns around, and then
+turns a little more for each neighbor, left or right depending on which side has
+more of them. In theirs that's 17 degrees for every neighbor. Here it depends on both colors:
+17 degrees x (1 + attraction), for neighbors within the pair's reach.
+*/
+const stride = 0.134;
+const halfTurn = 3.14159265;
+const turnPerNeighbor = 0.29670597;
+
+@compute @workgroup_size(256)
+fn steer(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= params.numParticles) {
+    return;
+  }
+  let me = sorted[i];
+  let pos = me.xy;
+  let mine = sortedColors[i] & 15u;
+  let heading = normalize(me.zw);
+  let c = vec2i(cellOf(pos));
+  let grid = vec2i(i32(params.cols), i32(params.rows));
+  let r2 = params.radius * params.radius;
+
+  // these are the laws where this particle is, not halfway to its neighbor,
+  // because neighbors don't have to agree on anything
+  var rules: array<vec2f, 16>;
+  for (var k = 0u; k < params.numColors; k++) {
+    rules[k] = lawAt(pos, mine, k);
+  }
+
+  var near = 0.0;
+  // neighbors on one side minus those on the other
+  var lean = 0;
+  var turn = 0.0;
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let there = c + vec2i(dx, dy);
+      let around = vec2i(there >= grid) - vec2i(there < vec2i(0));
+      let wrapped = vec2u(there - around * grid);
+      let cell = wrapped.y * params.cols + wrapped.x;
+      let toMe = vec2f(around) * params.size - pos;
+      let end = cellStart[cell + 1u];
+      for (var n = cellStart[cell]; n < end; n++) {
+        let d = sorted[n].xy + toMe;
+        let dist2 = dot(d, d);
+        if (n == i || dist2 >= r2) {
+          continue;
+        }
+        near += 1.0 - sqrt(dist2 / r2);
+        let rule = rules[sortedColors[n] & 15u];
+        if (dist2 < r2 * rule.y * rule.y) {
+          lean += select(-1, 1, heading.x * d.y > heading.y * d.x);
+          turn += turnPerNeighbor * (1.0 + rule.x);
+        }
+      }
+    }
+  }
+
+  let angle = halfTurn + turn * f32(sign(lean));
+  let vel = stride * params.radius * vec2f(
+    heading.x * cos(angle) - heading.y * sin(angle),
+    heading.x * sin(angle) + heading.y * cos(angle),
+  );
+  // carried along by the pointer, but still walking
+  let touched = touch(pos, vec2f(0.0), mine);
+  var next = pos + vel + touched.push;
+  next -= params.size * floor(next / params.size);
+  particles[i] = vec4f(next, vel);
+  colors[i] = touched.color | (u32(crowdAfter(i, near) * 1024.0) << 4u);
 }
 
 // Hands over the particles near params.focus.
@@ -386,6 +484,7 @@ const entryPoints = [
   'prefixSum',
   'scatter',
   'interact',
+  'steer',
   'catchNear',
   'measure',
 ];
@@ -444,6 +543,7 @@ export const makeSim = (device) => {
     prefixSum: [0, 6, 7],
     scatter: [0, 2, 3, 4, 5, 7, 8],
     interact: [0, 1, 2, 3, 4, 5, 7],
+    steer: [0, 1, 2, 3, 4, 5, 7],
     catchNear: [0, 2, 3, 9],
     measure: [0, 2, 7, 10],
   };
@@ -514,7 +614,8 @@ export const makeSim = (device) => {
   };
 
   /**
-   * p: the settings, plus `tool` (0-4, see Params), `pointer` and
+   * p: the settings, plus `turning` for the rule that makes cells (see steer),
+   * `tool` (0-5, see Params), `pointer` and
    * `pointerVel` in world units, `focus` ([x, y]) to catch the particles
    * within `focusRadius` of there (see readCaught), and `measure` to measure
    * how alive each patch is after the last step (see readStats).
@@ -547,7 +648,7 @@ export const makeSim = (device) => {
       run('count', particleGroups);
       run('prefixSum', 1);
       run('scatter', particleGroups);
-      run('interact', particleGroups);
+      run(p.turning ? 'steer' : 'interact', particleGroups);
     }
     if (p.focus) run('catchNear', particleGroups);
     if (p.measure) run('measure', numPatches);

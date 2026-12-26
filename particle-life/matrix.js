@@ -11,10 +11,18 @@ import {css} from './palette.js';
 const size = 220;
 
 /**
- * getLaw() and getColors() return what to show; onChange gets the changed law,
+ * getLaw() and getColors() return what to show, and describe(attraction, reach)
+ * puts a square into words. onChange gets the changed law,
  * onPick the color to paint with.
  */
-export const makeMatrix = ({params, getLaw, getColors, onChange, onPick}) => {
+export const makeMatrix = ({
+  params,
+  getLaw,
+  getColors,
+  describe,
+  onChange,
+  onPick,
+}) => {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   canvas.width = canvas.height = size * devicePixelRatio;
@@ -64,8 +72,7 @@ export const makeMatrix = ({params, getLaw, getColors, onChange, onPick}) => {
   const showValue = (e) => {
     const k = cellAt(e);
     const {a, r} = getLaw();
-    canvas.title =
-      k < 0 ? '' : `attraction ${a[k].toFixed(2)}, reach ${r[k].toFixed(2)}`;
+    canvas.title = k < 0 ? '' : describe(a[k], r[k]);
   };
 
   /** Adds to one number of the law, 'a' or 'r', keeping it above `min`. */

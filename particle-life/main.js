@@ -80,7 +80,7 @@ const renderer = makeRenderer(device, context, format);
 // scales with it, so it only sets the units; `density` is what matters.
 const radius = 12;
 
-const defaults = {
+const swimming = {
   numParticles: matchMedia('(pointer: coarse)').matches ? 100000 : 200000,
   numColors: 6,
   // particles per radius x radius square of world
@@ -105,10 +105,24 @@ const defaults = {
   strength: 0.5,
   paintColor: 0,
 };
+// Worlds of cells follow a different rule (see steer in sim.js), and need room
+// and loose particles to grow into. Any denser, and cells start by themselves.
+const growing = {
+  ...swimming,
+  numParticles: 30000,
+  numColors: 5,
+  density: 1.9,
+  minReach: 0.7,
+  speed: 4,
+  dotSize: 4,
+};
 // what the pointer does, rather than part of the world, so not in the URL
 const unshared = ['tool', 'brushSize', 'strength', 'paintColor'];
 // what links from before these settings changed meant when they left them out
 const oldDefaults = {numParticles: 200000, numColors: 8};
+// if this is a world of cells
+let turning = false;
+let defaults = swimming;
 const params = {...defaults};
 
 let width, height, world;
@@ -143,6 +157,8 @@ const resize = () => {
 // how far in the camera goes to look at a creature: 280 world units across
 // the screen's shorter side
 const closeZoom = () => Math.min(width, height) / 280;
+// 30 radii across, enough for a small colony
+const dishZoom = () => Math.min(width, height) / (30 * radius);
 const isClose = () =>
   (world / side) * input.cam.zoom > 0.75 * Math.min(width, height);
 
@@ -203,19 +219,26 @@ const stepMorphs = (seconds) => {
 
 const middlePatch = () => patchAt(input.cam.x, input.cam.y, world);
 
+// Nearly all laws make something that swims, but few make cells that divide,
+// and those are close to the one that treats every color alike.
+const sameForAll = () => ({
+  a: new Array(params.numColors ** 2).fill(0),
+  r: new Array(params.numColors ** 2).fill(1),
+});
+const strangeLaw = () => {
+  const law = randomLaw(params.numColors, params.minReach, Math.random);
+  return turning ? snap(mix(sameForAll(), law, 0.5)) : law;
+};
+const changedLaw = (law, amount) =>
+  mutate(law, turning ? amount / 2 : amount, params.minReach, Math.random);
+
 const spread = (patch) => {
   const parent = laws[patch];
   for (let i = 0; i < numPatches; i++) {
     if (i === patch) continue;
     const away = patchDistance(i, patch);
     // neighbors are close relatives, and patches further off are wilder
-    const child = mutate(
-      parent,
-      0.3 + 0.35 * away,
-      params.minReach,
-      Math.random,
-    );
-    morph(i, child, away * 0.35);
+    morph(i, changedLaw(parent, 0.3 + 0.35 * away), away * 0.35);
   }
   quilt = true;
   restUntil = clock + 1500;
@@ -241,21 +264,64 @@ const scatter = () => {
   const random = makeRandom(seed);
   const data = new Float32Array(numParticles * 4);
   const colorData = new Uint32Array(numParticles);
+  // Cells start wherever particles are close together, so to leave that to
+  // whoever taps, these are spread evenly, each somewhere in its own square.
+  const across = Math.ceil(Math.sqrt(numParticles));
+  const place = (i) =>
+    turning
+      ? [i % across, (i / across) | 0].map(
+          (v) => ((v + 0.8 * random()) / across) * world,
+        )
+      : [random() * world, random() * world];
   for (let i = 0; i < numParticles; i++) {
     const angle = random() * 2 * Math.PI;
     const speed = (random() * radius) / 32;
-    data[i * 4] = random() * world;
-    data[i * 4 + 1] = random() * world;
+    [data[i * 4], data[i * 4 + 1]] = place(i);
     data[i * 4 + 2] = speed * Math.cos(angle);
     data[i * 4 + 3] = speed * Math.sin(angle);
     // the low 4 bits are the color, the rest how crowded it is, starting at 1
-    colorData[i] = i % numColors | (1024 << 4);
+    const color = turning ? Math.floor(random() * numColors) : i % numColors;
+    colorData[i] = color | (1024 << 4);
   }
   sim.setParticles(data, colorData);
   clock = 0;
   born.fill(0);
   restUntil = 0;
   lastBred = 0;
+};
+
+/**
+ * Starts a cell by squeezing the loose particles around a point together.
+ * What they do after that is up to them.
+ */
+const plant = (x, y) => {
+  const encoder = device.createCommandEncoder();
+  sim.step(encoder, 1, {
+    ...params,
+    turning,
+    radius,
+    width: world,
+    height: world,
+    tool: 5,
+    pointer: [x, y],
+    pointerVel: [0, 0],
+    brushRadius: 2.6 * radius,
+    strength: 0.6,
+  });
+  device.queue.submit([encoder.finish()]);
+};
+
+const middleOf = (patch) => [
+  (((patch % side) + 0.5) * world) / side,
+  ((Math.floor(patch / side) + 0.5) * world) / side,
+];
+// Where a dish starts. It's the middle of a patch, not of the world, where four
+// patches meet, so that the colony has one law if it's made into a quilt.
+const firstPatch = 10;
+/** One cell in every patch of a quilt, or just one. */
+const plantAll = () => {
+  if (quilt) laws.forEach((_, i) => plant(...middleOf(i)));
+  else plant(...middleOf(firstPatch));
 };
 
 const newSeed = () => (seed = Math.floor(Math.random() * 2 ** 31));
@@ -310,6 +376,10 @@ const loop = () => {
   sim.step(encoder, steps, {
     ...params,
     ...pointer,
+    // moving is all these do in a world of cells, and nothing builds up speed
+    strength:
+      params.strength * (turning && [2, 3].includes(pointer.tool) ? 12 : 1),
+    turning,
     radius,
     width: world,
     height: world,
@@ -331,11 +401,15 @@ const loop = () => {
     brightness: params.brightness,
     // the same trail however fast time goes, and however many frames it takes
     fade: warp ? 0 : params.trails ** elapsed,
-    streaks: warp ? 0 : Math.max(params.streaks, elapsed),
-    ahead,
+    streaks: warp || turning ? 0 : Math.max(params.streaks, elapsed),
+    // particles in a world of cells turn around every step, so they're drawn
+    // in the middle of it, or they'd all look like they were shaking
+    ahead: turning ? -0.5 : ahead,
     // from far away, the glow would be bigger than the creatures
     glow: params.glow * Math.min(1, Math.max(0.35, cam.zoom / closeZoom())),
     pixelRatio: canvas.width / width,
+    bodySize: 0.7 * radius,
+    bodyLight: turning ? 0.03 : 0,
     spot: [
       width / 2,
       height / 2,
@@ -405,7 +479,7 @@ const onScreen = () => {
 };
 
 const maybeBreed = async () => {
-  if (!quilt || !params.breeding || thirdLaw || searching) return;
+  if (!quilt || !params.breeding || thirdLaw || turning || searching) return;
   if (clock < restUntil || clock < lastBred + breedEvery || input.busy) return;
   lastBred = clock;
   const id = searchId;
@@ -531,6 +605,10 @@ const say = (html, seconds) => {
 
 const tap = (x, y) => {
   if (searching) return;
+  if (turning) {
+    plant(x, y);
+    return;
+  }
   if (!quilt || isClose()) {
     lookAt(x, y);
     return;
@@ -547,7 +625,7 @@ const tap = (x, y) => {
 const outline = $('#patch');
 const showPatch = () => {
   const {hover, cam} = input;
-  const show = hover && quilt && !searching && !isClose();
+  const show = hover && quilt && !turning && !searching && !isClose();
   outline.style.opacity = show ? 1 : 0;
   canvas.style.cursor = show || params.tool === 'stir' ? 'pointer' : '';
   if (!show) return;
@@ -563,6 +641,24 @@ let searchId = 0;
 let searching = false;
 // how long a new world runs before it's judged or shown, in steps
 const warmup = 300;
+
+/**
+ * How promising each patch is, soon after starting. A world of cells is judged
+ * by how much more clumped it is with a cell in it than it was without, so
+ * laws that clump by themselves don't count.
+ */
+const judge = async () => {
+  if (!turning) {
+    await fastForward(warmup);
+    return (await measureLife()).map(lifeScore);
+  }
+  await fastForward(800);
+  const before = await measureLife();
+  plantAll();
+  await fastForward(2500);
+  const after = await measureLife();
+  return after.map((s, i) => Math.max(0, s.clumping - before[i].clumping));
+};
 
 /** found: {law, score}. Best first, with look-alikes sharing their score. */
 const ranked = (found) => {
@@ -598,26 +694,32 @@ const findLife = async () => {
     const best = ranked(found);
     setLaws(
       Array.from({length: numPatches}, (_, i) =>
-        round && i % 2
-          ? mutate(best[(i >> 1) % 4].law, 0.6, params.minReach, Math.random)
-          : randomLaw(params.numColors, params.minReach, Math.random),
+        round && i % 2 ? changedLaw(best[(i >> 1) % 4].law, 0.6) : strangeLaw(),
       ),
     );
     if (!round) input.resetView(0.8);
-    await fastForward(warmup);
-    const stats = await measureLife();
+    const scores = await judge();
     if (id !== searchId) return;
-    stats.forEach((s, i) => found.push({law: laws[i], score: lifeScore(s)}));
+    scores.forEach((score, i) => found.push({law: laws[i], score}));
   }
   const best = ranked(found);
   scatter();
   setLaws(Array.from({length: numPatches}, (_, i) => best[quilt ? i : 0].law));
+  if (turning) plantAll();
   await fastForward(warmup);
   if (id !== searchId) return;
   searching = false;
   showMode();
   syncUrl();
-  if (quilt) {
+  if (turning) {
+    say(
+      quilt
+        ? 'Of 48 laws, these 16 grew the most. Each patch starts with one cell.'
+        : 'Of 48 laws, this one grew the most.',
+      7,
+    );
+    if (!quilt) input.glideTo(...middleOf(firstPatch), dishZoom(), 2);
+  } else if (quilt) {
     say('Of 48 laws, these are the 16 liveliest. Tap one to spread it.', 7);
   } else {
     const stats = await measureLife();
@@ -646,6 +748,7 @@ const startWorld = async (hash) => {
   }
   scatter();
   setLaws(laws);
+  if (turning) plantAll();
   showMode();
   if (view.length === 3) {
     input.jumpTo(
@@ -663,10 +766,31 @@ const startWorld = async (hash) => {
 
 let touched = false;
 const introduce = async (id, place) => {
-  input.jumpTo(...place, closeZoom());
   touched = false;
   const wait = (s) => new Promise((resolve) => setTimeout(resolve, s * 1000));
   const over = () => id !== searchId || touched || subject;
+  if (turning) {
+    if (quilt) input.jumpTo(world / 2, world / 2, 0);
+    else input.jumpTo(...middleOf(firstPatch), dishZoom());
+    await wait(1);
+    if (over()) return;
+    if (quilt) {
+      say('16 laws, with one cell in each. Which will fill its patch?', 9);
+      return;
+    }
+    say(
+      'One cell in a dish of loose particles. It takes some in, then splits.',
+      7,
+    );
+    await wait(7.5);
+    if (over()) return;
+    say(
+      'No rule says to eat or split. Each particle just turns, by how many of each color are near it. Tap to start another cell.',
+      11,
+    );
+    return;
+  }
+  input.jumpTo(...place, closeZoom());
   await wait(1);
   if (over()) return;
   say(
@@ -691,7 +815,7 @@ for (const type of ['pointerdown', 'wheel']) {
 // ---------- URL hash ----------
 // Holds the settings that differ from the defaults, the laws, where the
 // particles started, and the view, so the address is always a link back to
-// this world. A quilt is packed into `quilt` (see laws.js). One law filling the
+// this world. `turning` says it's a world of cells. A quilt is packed into `quilt` (see laws.js). One law filling the
 // world is spelled out in `a` and `r`, as in links from before there were quilts.
 
 const makeHash = () => {
@@ -713,6 +837,7 @@ const makeHash = () => {
       ],
     ],
   );
+  if (turning) entries.push(['turning', 1]);
   if (thirdLaw) entries.push(['thirdLaw', 1]);
   if (quilt) entries.push(['quilt', encode(laws)]);
   else {
@@ -744,6 +869,8 @@ const pushUrl = () => {
  */
 const loadHash = (text) => {
   const hash = new URLSearchParams(text);
+  turning = hash.get('turning') === '1';
+  defaults = turning ? growing : swimming;
   // what this used to be called
   if (hash.has('stepsPerFrame')) hash.set('speed', hash.get('stepsPerFrame'));
   // links from before there were quilts leave out what were defaults then
@@ -797,10 +924,17 @@ const setColors = () => {
   params.paintColor = Math.min(params.paintColor, params.numColors - 1);
 };
 
+const kinds = {swimmers: $('#swimmers'), cells: $('#cells')};
+const emptyButton = $('#empty');
 const lawSwitch = $('#third-law');
 const quiltButton = $('#quilt');
 const showMode = () => {
-  lawSwitch.disabled = quiltButton.disabled = searching;
+  kinds.swimmers.setAttribute('aria-pressed', !turning);
+  kinds.cells.setAttribute('aria-pressed', turning);
+  lawSwitch.hidden = turning;
+  emptyButton.hidden = !turning;
+  for (const control of swimmersOnly) control.show(!turning);
+  for (const b of [lawSwitch, emptyButton, quiltButton]) b.disabled = searching;
   lawSwitch.setAttribute('aria-checked', thirdLaw);
   quiltButton.textContent = quilt ? 'Fill with one' : 'Make a quilt';
   quiltButton.title = quilt
@@ -811,6 +945,24 @@ const showMode = () => {
 $('#new-laws').addEventListener('click', () => {
   touched = true;
   findLife();
+});
+// the world of each kind that was last on screen
+const left = {};
+const switchTo = (cells) => {
+  if (cells === turning) return;
+  syncUrl(true);
+  left[turning] = location.hash.slice(1);
+  choice.preset = '';
+  startWorld(left[cells] || presets[cells ? 'dish' : 'garden']);
+  pushUrl();
+};
+kinds.swimmers.addEventListener('click', () => switchTo(false));
+kinds.cells.addEventListener('click', () => switchTo(true));
+emptyButton.addEventListener('click', () => {
+  touched = true;
+  newSeed();
+  scatter();
+  say('Nothing here is alive yet. Tap to start a cell.', 7);
 });
 lawSwitch.addEventListener('click', () => {
   touched = true;
@@ -835,18 +987,25 @@ quiltButton.addEventListener('click', () => {
   else {
     laws = laws.map(snap);
     spread(patch);
+    if (turning) {
+      laws.forEach((_, i) => i !== patch && plant(...middleOf(i)));
+    }
   }
   letGo();
   pushUrl();
   showMode();
   matrix.draw();
   if (quilt) input.resetView(2.5);
-  say(
-    quilt
-      ? '15 variations on these laws. Tap one you like to spread it.'
-      : 'One law everywhere. Tap a creature to see what moves it.',
-    7,
-  );
+  const messages = turning
+    ? [
+        '15 variations on these laws, with a cell in each.',
+        'One law everywhere.',
+      ]
+    : [
+        '15 variations on these laws. Tap one you like to spread it.',
+        'One law everywhere. Tap a creature to see what moves it.',
+      ];
+  say(messages[+!quilt], 7);
 });
 
 const gui = new GUI({title: 'More'});
@@ -858,6 +1017,10 @@ const matrix = makeMatrix({
   params,
   getLaw: () => laws[middlePatch()],
   getColors: () => colors,
+  describe: (a, r) =>
+    turning
+      ? `turns ${(17 * (1 + a)).toFixed(1)}° for each one within ${r.toFixed(2)}`
+      : `attraction ${a.toFixed(2)}, reach ${r.toFixed(2)}`,
   onChange: (law) => {
     if (quilt) law = snap(law);
     for (let i = 0; i < numPatches; i++) {
@@ -881,7 +1044,10 @@ gui
   .add(choice, 'preset', ['', ...Object.keys(presets)])
   .onChange((name) => name && startWorld(presets[name]));
 gui.add(params, 'speed', 0, 8, 0.05).onChange(syncUrl);
-gui.add(params, 'breeding').name('breeds by itself').onChange(syncUrl);
+const breeding = gui
+  .add(params, 'breeding')
+  .name('breeds by itself')
+  .onChange(syncUrl);
 const mouse = gui.addFolder('tool').close();
 mouse.add(params, 'tool', tools).onChange(() => input.showRing());
 mouse.add(params, 'brushSize', 5, 300, 1).onChange(() => input.showRing());
@@ -893,6 +1059,7 @@ gui
 const worldFolder = gui.addFolder('world').close();
 const restart = () => {
   scatter();
+  if (turning) plantAll();
   syncUrl();
 };
 worldFolder
@@ -909,8 +1076,10 @@ worldFolder
     setColors();
     findLife();
   });
-worldFolder.add(params, 'density', 2, 40, 0.5).onFinishChange(restart);
-worldFolder.add(params, 'friction', 0.5, 0.99, 0.01).onChange(syncUrl);
+worldFolder.add(params, 'density', 1, 40, 0.1).onFinishChange(restart);
+const friction = worldFolder
+  .add(params, 'friction', 0.5, 0.99, 0.01)
+  .onChange(syncUrl);
 // tuned together, and easy to make boil
 const physics = worldFolder.addFolder('physics').close();
 physics.add(params, 'force', 0.0001, 0.005, 0.0001).onChange(syncUrl);
@@ -922,7 +1091,8 @@ look.add(params, 'dotSize', 0.5, 8, 0.1).onChange(syncUrl);
 look.add(params, 'brightness', 0.1, 5, 0.1).onChange(syncUrl);
 look.add(params, 'glow', 0, 2, 0.05).onChange(syncUrl);
 look.add(params, 'trails', 0, 0.98, 0.01).onChange(syncUrl);
-look.add(params, 'streaks', 0, 20, 0.5).onChange(syncUrl);
+const streaks = look.add(params, 'streaks', 0, 20, 0.5).onChange(syncUrl);
+const swimmersOnly = [breeding, friction, physics, streaks];
 gui.close();
 
 // keep the link's view and the grid's law up to date once the camera settles
@@ -947,8 +1117,8 @@ resize();
 if (location.hash.length > 1) startWorld(location.hash.slice(1));
 else {
   // a first visit opens on one of the hand-picked quilts
-  const names = Object.keys(presets).filter((n) =>
-    presets[n].includes('quilt='),
+  const names = Object.keys(presets).filter(
+    (n) => presets[n].includes('quilt=') && !presets[n].includes('turning'),
   );
   choice.preset = names[Math.floor(Math.random() * names.length)] ?? '';
   startWorld(presets[choice.preset] ?? '');

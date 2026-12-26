@@ -9,12 +9,12 @@
     <title>Particle Life</title>
     <meta
       name="description"
-      content="Sixteen little universes side by side, each with its own laws for which colors chase which, full of creatures nobody designed. Tap one to spread its laws, or switch on Newton’s third law and watch them run down."
+      content="Sixteen little universes side by side, each with its own laws for which colors chase which, full of creatures nobody designed. Tap one to spread its laws, switch on Newton’s third law and watch them run down, or watch a cell eat, grow and split though no rule tells it to."
     />
     <meta property="og:title" content="Particle Life" />
     <meta
       property="og:description"
-      content="Sixteen little universes side by side, each with its own laws for which colors chase which, full of creatures nobody designed. Tap one to spread its laws, or switch on Newton’s third law and watch them run down."
+      content="Sixteen little universes side by side, each with its own laws for which colors chase which, full of creatures nobody designed. Tap one to spread its laws, switch on Newton’s third law and watch them run down, or watch a cell eat, grow and split though no rule tells it to."
     />
     <meta
       property="og:image"
@@ -105,6 +105,22 @@
         background: rgba(10, 12, 18, 0.72);
         pointer-events: auto;
       }
+      #kind {
+        position: fixed;
+        left: calc(12px + env(safe-area-inset-left));
+        top: calc(12px + env(safe-area-inset-top));
+        display: flex;
+        border-radius: 24px;
+        background: rgba(10, 12, 18, 0.72);
+      }
+      #kind button[aria-pressed='true'] {
+        color: white;
+        background: rgba(255, 255, 255, 0.18);
+      }
+      #bar button[hidden] {
+        display: none;
+      }
+      #kind button,
       #bar button {
         display: flex;
         align-items: center;
@@ -124,10 +140,12 @@
         opacity: 0.4;
         pointer-events: none;
       }
+      #kind button:hover,
       #bar button:hover {
         color: white;
         background: rgba(255, 255, 255, 0.1);
       }
+      #kind button:focus-visible,
       #bar button:focus-visible {
         outline: 2px solid white;
         outline-offset: -2px;
@@ -149,10 +167,17 @@
           #3f8cff;
       }
       @media (max-width: 480px) {
+        #kind button,
         #bar button {
           padding: 0 12px;
           font-size: 13px;
           line-height: 1.2;
+        }
+      }
+      @media (max-width: 480px) {
+        /* leaves room for the switch in the other corner */
+        .lil-gui.lil-root.lil-closed {
+          width: 96px;
         }
       }
       .fail {
@@ -179,6 +204,10 @@
     <canvas id="world"></canvas>
     <canvas id="forces"></canvas>
     <div id="patch"></div>
+    <div id="kind">
+      <button id="swimmers" aria-pressed="true">Swimmers</button>
+      <button id="cells" aria-pressed="false">Cells</button>
+    </div>
     <div id="controls">
       <div id="note" role="status"></div>
       <div id="bar">
@@ -186,6 +215,7 @@
         <button id="third-law" role="switch" aria-checked="false">
           Newton’s third law
         </button>
+        <button id="empty" hidden>Empty dish</button>
         <button id="quilt">Fill with one</button>
       </div>
     </div>

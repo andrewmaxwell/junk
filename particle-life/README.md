@@ -1,4 +1,4 @@
-Particle Life - A quilt of 16 little universes, each with its own laws for which colors chase which, full of creatures nobody designed. Tap one to spread its laws, or switch on Newton's third law and watch them all run down. 200,000 particles on WebGPU.
+Particle Life - A quilt of 16 little universes, each with its own laws for which colors chase which, full of creatures nobody designed. Tap one to spread its laws, switch on Newton's third law and watch them all run down, or drop a cell in a dish and watch it eat, grow and split, though no rule tells it to. 200,000 particles on WebGPU.
 
 Every pair of particles closer than `core` (a fraction of the interaction radius) pushes apart, whatever their colors, and the push grows the closer they get (like 1/distance, capped). Past the core, out to the pair's reach, each color is pulled toward or pushed away from each other color by its own attraction (-1 to 1), strongest halfway out and fading to zero at both ends. Reaches run from `minReach` to 1 times the radius, so red might feel blue from far away but only notice other reds up close, which makes layered things like cells with insides. That table of attractions and reaches is a law.
 
@@ -30,25 +30,37 @@ The score is `speed × together × min(clumping, 6)`. It was calibrated by eye a
 
 There are 200,000 particles, or 100,000 on phones and tablets. The world's size comes from the particle count and `density` (particles per radius × radius square), not from the window. Density 12 is the default. At 6 most worlds were a thin gas with few creatures, and at around 30 most were a fine froth.
 
+## Cells
+
+**Cells** (top left) is another kind of world, with a different rule. Nothing pushes or pulls. Every particle always moves at the same speed, and each step it turns around, then turns a little more for each neighbor, left or right depending on which side has more of them. That's the [primordial particle system](https://pmc.ncbi.nlm.nih.gov/articles/PMC5346932/) of Schmickl, Stefanec and Crailsheim (2016), where every neighbor adds 17°. A clump of about 35 particles closes into a ring that takes in loose particles, stretches, and pinches in two. The rule doesn't mention food, bodies or splitting. The `original` preset is their rule, in one color.
+
+Here a law sets the turn for each pair of colors: 17° × (1 + attraction), for neighbors within the pair's reach. So the same table that makes swimmers makes cells that are picky about which colors they take in, and some that keep one color in their skin and another in the middle. In the law grid, green turns more and red turns less.
+
+Tap to start a cell. That only squeezes the loose particles there together, and what they do next is up to them. **Empty dish** starts over with no cells. **New laws** tries 48 laws and keeps the 16 that clumped the most after getting one cell, compared with before. Those quilts don't breed by themselves, and tapping a patch doesn't spread its law, but **Make a quilt** and **Fill with one** still do.
+
+Particles never appear or vanish, so a colony grows until it has used up the loose ones it can use. One dish was still full of cells after 150,000 steps, about 10 minutes at `speed` 4. `density` is a trade-off: in a test of 100 laws, cells multiplied about twice as fast at 2.1 as at 1.8, but at 2.1 two thirds of the dishes that were given no cell started some by themselves, and at 1.8 one in eight. Dishes on this page start out evenly spread, which makes that rarer.
+
+The laws in the `dish` and `colonies` presets were bred, then checked at one of those densities in three pairs of dishes each. The dish that was given one cell always ended up with at least two, and the one without stayed empty.
+
 ## Using it
 
 Drag to stir. Scroll or pinch to zoom. Drag with two fingers, the right button or shift held to pan. Double-click to see the whole world. The **More** panel has the rest:
 
 - `tool`: `stir`, `pull` or `push` particles, `paint` them another color, or `pan`.
 - The grid of laws in the middle of the screen: each row is a color, each column is the color it reacts to, green pulls and red pushes, and the size of the square is how far it reaches. Click or tap a square to make it pull more. Right-click, shift-click or long-press to make it push more. Scroll over it to change its reach. Click a color along the top to paint with it.
-- `world` and `look`. Changing the particle count or density scatters the particles again, changing the number of colors finds new laws, and the rest change the world live.
+- `world` and `look`. Settings that only matter to swimmers are hidden for cells. Changing the particle count or density scatters the particles again, changing the number of colors finds new laws, and the rest change the world live.
 
-The link in the address bar holds the laws, the settings, where the particles started, and the view. It starts the world over from the beginning, so the same kinds of creatures grow, but not exactly the same ones: the GPU adds up forces in a different order each time, and the tiny differences grow. Links from before there were quilts still work.
+The link in the address bar holds the laws, the settings, where the particles started, and the view. It starts the world over from the beginning, so the same kinds of creatures grow, but not exactly the same ones (and cells you started by tapping aren't in it): the GPU adds up forces in a different order each time, and the tiny differences grow. Links from before there were quilts still work.
 
 ## The picture
 
-Particles are soft dots stretched back along their velocity (`streaks`), added up in linear light. Loose particles are dim and crowded ones bright, so creatures stand out from the dust. `trails` fade by the step rather than by the frame, so running faster doesn't smear them, and they stay put in the world while the camera moves. Bright bodies get a glow, which is weaker from far away. Tone mapping keeps the hue, so dense bodies glow in their own color, and on an HDR screen the brightest go past white.
+Particles are soft dots stretched back along their velocity (`streaks`), added up in linear light. Loose particles are dim and crowded ones bright, so creatures stand out from the dust. `trails` fade by the step rather than by the frame, so running faster doesn't smear them, and they stay put in the world while the camera moves. Bright bodies get a glow, which is weaker from far away. Cells are filled in with a wide, faint disk around each crowded particle. Tone mapping keeps the hue, so dense bodies glow in their own color, and on an HDR screen the brightest go past white.
 
 Time runs at 60 steps a second times `speed` whatever the screen's refresh rate, and particles are drawn partway between steps, so slow motion is smooth. If the GPU can't keep up, time slows down.
 
 ## Code
 
-- `sim.js` runs it on the GPU. Each step, particles are counted into grid cells one radius wide (atomic adds), a prefix sum turns the counts into where each cell starts, particles are copied into their cell's run, and then each one reads its 3x3 block of cells, adds up the forces, and moves. `measure` computes the stats above, and `catchNear` hands over the particles around a creature.
+- `sim.js` runs it on the GPU. Each step, particles are counted into grid cells one radius wide (atomic adds), a prefix sum turns the counts into where each cell starts, particles are copied into their cell's run, and then each one reads its 3x3 block of cells, adds up the forces, and moves (`interact`), or turns and moves in a world of cells (`steer`). `measure` computes the stats above, and `catchNear` hands over the particles around a creature.
 - `laws.js` has what a law is: random ones, changed ones, and packing 16 into a link.
 - `breed.js` decides which patch gets which law next.
 - `creature.js` finds the creature around a point and adds up its inner forces, with the same force as `sim.js`. `forces.js` draws them and puts them into words.

@@ -20,6 +20,7 @@ import {
   patchDistance,
   randomLaw,
 } from './laws.js';
+import {presets} from './presets.js';
 
 const random = makeRandom(1);
 const physics = {core: 0.3, repulsion: 5};
@@ -99,4 +100,20 @@ test('a creature is one clump, without its neighbors or loose particles', () => 
   assert.equal(found.length, 100);
   assert.ok(found.every((p) => near.includes(p)));
   assert.deepEqual(findCreature(dust), []);
+});
+
+test('every preset holds whole laws', () => {
+  for (const [name, hash] of Object.entries(presets)) {
+    const p = new URLSearchParams(hash);
+    const n = Number(p.get('numColors') ?? 8);
+    if (p.has('quilt')) assert.ok(decode(p.get('quilt'), n), name);
+    else {
+      const a = p.get('a').split(',').map(Number);
+      assert.equal(a.length, n * n, name);
+      assert.ok(
+        a.every((v) => v >= -1 && v <= 1),
+        name,
+      );
+    }
+  }
 });
