@@ -1757,17 +1757,17 @@
 /bus/16/grp %00000000 %100000
 /mtx/01/config "Hallway" 67 MG
 /mtx/01/preamp OFF
-/mtx/01/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 POST 100 OFF
+/mtx/01/dyn ON COMP RMS LOG -42.0 4.0 2 0.00 10 10.0  198 POST 100 OFF
 /mtx/01/dyn/filter OFF 3.0 990.9
 /mtx/01/insert OFF PRE OFF
-/mtx/01/eq OFF
-/mtx/01/eq/1 LShv 79.6 +0.00 2.0
+/mtx/01/eq ON
+/mtx/01/eq/1 LShv 91.4 +0.00 2.0
 /mtx/01/eq/2 PEQ 158.9 +0.00 2.0
-/mtx/01/eq/3 PEQ 496.6 +0.00 2.0
+/mtx/01/eq/3 PEQ 496.6 -0.50 0.3
 /mtx/01/eq/4 PEQ 1k97 +0.00 2.0
-/mtx/01/eq/5 PEQ 5k02 +0.00 2.0
+/mtx/01/eq/5 PEQ 8k14 +5.50 0.8
 /mtx/01/eq/6 HShv 10k02 +0.00 2.0
-/mtx/01/mix ON   0.0
+/mtx/01/mix ON  +1.5
 /mtx/02/config "" 1 OFF
 /mtx/02/preamp OFF
 /mtx/02/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 POST 100 OFF

@@ -82,8 +82,8 @@ test('the hallway gets the Aux Mix through Matrix 1, on Aux Out 1', () => {
   const m = master.matrices[0];
   assert.equal(m.name, 'Hallway');
   assert.equal(blocked(m, 'POST', true), '');
-  assert.equal(m.mix.fader, 0);
-  assert.equal(m.eq.on, false);
+  assert.equal(m.dyn.on, true);
+  assert.equal(m.eq.on, true);
 });
 test('retired strips are disconnected without losing cello or bass', () => {
   for (const [active, jack] of [
