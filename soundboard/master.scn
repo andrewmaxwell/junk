@@ -1539,7 +1539,7 @@
 /bus/05/eq/5 PEQ 5k02 +0.00 2.0
 /bus/05/eq/6 HShv 10k02 +0.00 2.0
 /bus/05/mix ON   0.0 OFF +0 OFF   -oo
-/bus/05/mix/01 OFF   -oo -100 EQ-> 0
+/bus/05/mix/01 ON   0.0 -100 PRE 0
 /bus/05/mix/02 OFF   -oo
 /bus/05/mix/03 OFF   -oo -100 POST 0
 /bus/05/mix/04 OFF   -oo
@@ -1755,7 +1755,7 @@
 /bus/16/mix/05 OFF   -oo +0 POST 0
 /bus/16/mix/06 OFF   -oo
 /bus/16/grp %00000000 %100000
-/mtx/01/config "" 1 OFF
+/mtx/01/config "Hallway" 67 MG
 /mtx/01/preamp OFF
 /mtx/01/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 POST 100 OFF
 /mtx/01/dyn/filter OFF 3.0 990.9
@@ -1767,7 +1767,7 @@
 /mtx/01/eq/4 PEQ 1k97 +0.00 2.0
 /mtx/01/eq/5 PEQ 5k02 +0.00 2.0
 /mtx/01/eq/6 HShv 10k02 +0.00 2.0
-/mtx/01/mix OFF   -oo
+/mtx/01/mix ON   0.0
 /mtx/02/config "" 1 OFF
 /mtx/02/preamp OFF
 /mtx/02/dyn OFF COMP RMS LOG 0.0 3.0 1 0.00 10 10.0  151 POST 100 OFF
@@ -1937,7 +1937,7 @@
 /outputs/main/15/delay OFF   0.3
 /outputs/main/16 2 POST OFF
 /outputs/main/16/delay OFF   0.3
-/outputs/aux/01 8 POST OFF
+/outputs/aux/01 20 POST OFF
 /outputs/aux/02 8 POST OFF
 /outputs/aux/03 8 POST OFF
 /outputs/aux/04 8 POST OFF

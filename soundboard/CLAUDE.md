@@ -49,7 +49,7 @@ The X32 is at **10.0.0.100** (X32-03-4A-B5, firmware 4.00), OSC over UDP port 10
 
 Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As of 2026-12-23: `2026_12_13` in slot 0, `2026_12_20` in 1, `2026_12_23` in 2.
 
-**Not on the board yet (changed in the files on 2026-12-23, after the last push):** ch 14's compressor release in `master.scn`, and presets 001–004, 037 and 041. Write those presets with `putpresets.mjs` before running `getpresets.mjs`, which would overwrite them with the board's old ones. Delete this paragraph once they're on.
+**Not on the board yet (changed in the files after the last push on 2026-12-23):** ch 14's compressor release and the hallway matrix (2026-12-27) in `master.scn`, and presets 001–004, 037 and 041. Write those presets with `putpresets.mjs` before running `getpresets.mjs`, which would overwrite them with the board's old ones. Delete this paragraph once they're on.
 
 ## Reading .scn lines (easy to get wrong)
 
@@ -80,10 +80,11 @@ Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As 
 - The drums are electronic (Roland TD-27KV2): ch 15 is the drum output and 16 the cymbals, both line level, so no low cut or bleed handling.
 - Bluetooth L/R (aux 3/4) are linked, so turning one off the main LR turns off both. The Mac's left arrives on Bluetooth R; use the Mac's channels to pick a side.
 - Keep unused channels and buses fully blank, copied from ch 26 or bus 10.
-- **Leave alone:** the P16 blocks in the AES50 routing, USB card block 3 (`UIN17-24`, odd but unexplained), and leftover settings in FX 5–8 and the matrices, which feed nothing.
+- **Leave alone:** the P16 blocks in the AES50 routing, USB card block 3 (`UIN17-24`, odd but unexplained), and leftover settings in FX 5–8 and Matrices 2–6, which feed nothing.
 
 ### Aux Mix, monitors and subs
-- **Every in-use channel sends 0.0 POST to the Aux Mix (bus 5),** which feeds the hallway, the stream and the 2-track USB recording. Set drifted sends back to 0.0. Crowd Mic (ch 25) is deliberately PRE at −16.5, because at +5.0 it rang in the hallway speakers.
+- **Every in-use channel sends 0.0 POST to the Aux Mix (bus 5),** which feeds the stream, the 2-track USB recording and, through Matrix 1, the hallway. Set drifted sends back to 0.0. Crowd Mic (ch 25) is deliberately PRE at −16.5, because at +5.0 it rang in the hallway speakers.
+- **The hallway has its own volume and EQ on Matrix 1** (in master since 2026-12-27), so it can be adjusted without changing the stream. The Aux Mix sends to it at 0.0 PRE, so the Aux Mix fader doesn't move the hallway, but the Aux Mix's EQ and limiter still apply. It goes out Aux Out 1, tapped POST so the matrix fader works. Aux Out 1 comes from the scenes up to July 2026, where it was the only output carrying the hallway matrix; it hasn't been checked at the board since. The EQ starts flat.
 - Personal monitors are Behringer P16s, all fed `<-EQ+M`: before the EQ, and silent when the channel is muted. Plain `<-EQ` would keep muted channels, if that ever turns out to be annoying. The old Aviom system is gone.
 - MON R points at Ryan, the worship leader, who mostly needs the other singers and the drums. Both wedges' EQs correct measured problems, so don't flatten them.
 - The subs' crossover is in the London DSP, so bus 8 needs no high cut. Only low sources feed it, not Piano High or Cymbals.
