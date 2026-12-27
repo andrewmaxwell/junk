@@ -8,7 +8,7 @@ Keep this file to rules, current settings with their reasons, and commands. Meas
 
 - `master.scn`: the scene each week starts from. When it changes, push it to the board and save it as that week's scene.
 - `presets/NNN-Name.chn`: the board's channel library, one file per slot (001–100).
-- `scenes/NN-name.scn`: all 23 scenes that were on the board on 2026-12-23, by the slot they were in then. Most have since been deleted from the board.
+- `scenes/NN-name.scn`: all 23 scenes that were on the board on 2026-12-23, by the slot they were in then. Most have since been deleted from the board. Newer ones are just `scenes/<name>.scn`.
 - `current.scn`: a temporary copy of the board from `getscene.mjs`. Don't commit it.
 - `index.html`, `main.js`, `scn.js` (parses a scene), `eq.js` (EQ curves), `routing.js` (what feeds what): the page. Test with `node --test routing.test.mjs`.
 
@@ -47,9 +47,7 @@ The X32 is at **10.0.0.100** (X32-03-4A-B5, firmware 4.00), OSC over UDP port 10
 
 **Two protections limit what a scene load changes. Leave them on.** `/-prefs/safe_masterlevels` (1) keeps the main LR fader where it is. `/-show/showfile/show/chan32` (128) leaves ch 24 alone, except some of its send tap points. To read stored scenes accurately, get the amps turned off, set both to 0, load and pull each scene, then load the current one again and set them back to 1 and 128.
 
-Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As of 2026-12-23: `2026_12_13` in slot 0, `2026_12_20` in 1, `2026_12_23` in 2.
-
-**Not on the board yet (changed in the files after the last push on 2026-12-23):** ch 14's compressor release in `master.scn`, and presets 001–004, 037 and 041. Write those presets with `putpresets.mjs` before running `getpresets.mjs`, which would overwrite them with the board's old ones. The hallway matrix is live on the board since 2026-12-27 but not in any scene stored there, so loading one undoes it. Delete this paragraph once they're all on.
+Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As of 2026-12-27: `2026_12_13` in slot 0, `2026_12_20` in 1, `2026_12_23` in 2, `2026_12_27` in 3.
 
 ## Reading .scn lines (easy to get wrong)
 
@@ -77,19 +75,19 @@ Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As 
 - Buses: 1 MON L, 2 MON R (separate wedge mixes, not a stereo pair), 5 Aux Mix, 8 Sub Woofers, 13–15 Vocal/Music/Drum FX, 16 Vocal Delay. The rest are blank.
 - Some jacks are dead, so inputs were moved: Cello is on jack 31, Bass on 32 and Piano High on 14. Ch 31/32 are labelled "DO NOT USE", with no jack and no main LR, so unmuting one can't double them. Jacks 11 and 13 are unused.
 - Ch 7 "Dave" is Dave Powell. LP-Guitar is mono on ch 17, and Djembe is on ch 23.
-- The drums are electronic (Roland TD-27KV2): ch 15 is the drum output and 16 the cymbals, both line level, so no low cut or bleed handling.
+- The drums are electronic (Roland TD-27KV2): ch 15 is the drum output (kick, snare, toms) and 16 the cymbals, both line level, so no low cut or bleed handling. Ch 16 also carries the module's simulated overhead mics, on kits 76, 77, 81, 90 and Roland's presets.
 - Bluetooth L/R (aux 3/4) are linked, so turning one off the main LR turns off both. The Mac's left arrives on Bluetooth R; use the Mac's channels to pick a side.
 - Keep unused channels and buses fully blank, copied from ch 26 or bus 10.
 - **Leave alone:** the P16 blocks in the AES50 routing, USB card block 3 (`UIN17-24`, odd but unexplained), and leftover settings in FX 5–8 and Matrices 2–6, which feed nothing.
 
 ### Aux Mix, monitors and subs
-- **Every in-use channel sends 0.0 POST to the Aux Mix (bus 5),** which feeds the stream, the 2-track USB recording and, through Matrix 1, the hallway. Set drifted sends back to 0.0. Crowd Mic (ch 25) is deliberately PRE at −16.5, because at +5.0 it rang in the hallway speakers.
+- **Every in-use channel sends 0.0 POST to the Aux Mix (bus 5),** which feeds the stream, the 2-track USB recording and, through Matrix 1, the hallway. Set drifted sends back to 0.0, except the ones Andrew chose to keep on 2026-12-27: Elders Mic +6.8, Piano Low −1.8 and Piano High −2.0. Crowd Mic (ch 25) is deliberately PRE at −16.5, because at +5.0 it rang in the hallway speakers.
 - **The hallway has its own volume and EQ on Matrix 1** (in master since 2026-12-27), so it can be adjusted without changing the stream. The Aux Mix sends to it at 0.0 PRE, so the Aux Mix fader doesn't move the hallway, but the Aux Mix's EQ and limiter still apply. It goes out Aux Out 1, tapped POST so the matrix fader works. Muting Matrix 1 on 2026-12-27 silenced the hallway, so Aux Out 1 is the right jack.
   - Its compressor is firm on purpose, to keep speech and music at a similar level: 4:1 at −42, which took off about 10 dB with the full band playing.
   - Andrew set the EQ (+5.5 dB at 8 kHz) and fader (+1.5) by ear that day and plans to refine the EQ with the UMIK-1.
-- Personal monitors are Behringer P16s, all fed `<-EQ+M`: before the EQ, and silent when the channel is muted. Plain `<-EQ` would keep muted channels, if that ever turns out to be annoying. The old Aviom system is gone.
+- Personal monitors are Behringer P16s, all fed `<-EQ+M`: before the EQ, and silent when the channel is muted. Plain `<-EQ` would keep muted channels, if that ever turns out to be annoying. The old Aviom system is gone. P16 16 carries Sarah G (as well as 14) since 2026-12-27, because 14 is dead on her unit; point it back at ch 8 (source 33) once that's fixed.
 - MON R points at Ryan, the worship leader, who mostly needs the other singers and the drums. Both wedges' EQs correct measured problems, so don't flatten them.
-- The subs' crossover is in the London DSP, so bus 8 needs no high cut. Only low sources feed it, not Piano High or Cymbals.
+- The subs' crossover is in the London DSP, so bus 8 needs no high cut. Only low sources feed it, not Piano High or Cymbals: the overheads in Cymbals would add a quieter second copy of the kick and toms, which ch 15 already sends.
 - The main LR EQ stays off, and the subs' polarity stays as it is. Both were tested.
 
 ### Effects
@@ -108,12 +106,13 @@ Weekly scenes are named by date (`2026_12_23`), each in the next empty slot. As 
   - Piano High has a 101 Hz low cut, because bass is what it picks up most from the speakers. Piano Low covers the low notes and has none.
 - **Cello (ch 11):** gain +35. The gate (−60.5) is deliberate, for room noise. The −4.75 dB shelf at 5.57 kHz was set by Ryan and the team; an old boost overwrote it once by mistake.
 - **Violin (ch 10):** the low cut is 149 Hz, below its open G (196 Hz).
+- **Drums (ch 15):** the compressor listens to the full signal: −24, 3:1, 20 ms attack, 124 ms release, about 4 dB off the loudest hits with the band playing. The old settings listened only around 2.4 kHz and did almost nothing; ch 16's still do.
 - **Bass (ch 14):** the compressor's release is 124 ms in master and every bass preset. At 9 ms it was shorter than one cycle of a low E, which can add grit.
 - **LP-Guitar (ch 17):** gain +4, down from +30 on 2026-12-20.
 
 ## Presets
 
-- When master changes a channel, update the matching preset's gain, low cut, gate, compressor, EQ and Aux Mix send (always 0.0). Names, faders, monitor sends and flags stay as they are.
+- When master changes a channel, update the matching preset's gain, low cut, gate, compressor, EQ and Aux Mix send (0.0, or the exceptions above). Names, faders, monitor sends and flags stay as they are.
 - **Singer presets are saved unmuted,** so a singer is live as soon as they're loaded. Loading a preset sets the channel's mute and fader. Mark Bass is saved muted.
 - Gain always loads too, onto the channel's jack. Files say `/headamp/025` because they're read through ch 26.
 - There's no way to read a preset directly, only by loading it onto a channel.

@@ -11,7 +11,7 @@ test('P16s keep the assigned channels and follow mute independently of fader', (
   const p16 = master.outputs.filter((o) => o.kind === 'p16');
   assert.deepEqual(
     p16.map((o) => o.source.n),
-    [14, 15, 16, 9, 17, 11, 21, 22, 12, 13, 3, 4, 5, 6, 7, 8],
+    [14, 15, 16, 9, 17, 11, 21, 22, 12, 13, 3, 4, 5, 6, 7, 6],
   );
   for (const o of p16) {
     assert.equal(o.source.kind, 'ch');

@@ -33,6 +33,15 @@ export function blocked(s, tap, loaded, followsMute = true) {
   return '';
 }
 
+// Aux Mix sends that are deliberately not 0.0
+const auxLevels = {
+  'crowd mic': -16.5,
+  'elders mic': 6.8,
+  'piano low': -1.8,
+  'piano high': -2,
+};
+export const auxLevel = (name) => auxLevels[name.toLowerCase()] ?? 0;
+
 export function auxChecks(scene) {
   if (scene.buses[4].name.toLowerCase() !== 'aux mix') return [];
   return scene.channels.filter((s) => {
@@ -41,7 +50,7 @@ export function auxChecks(scene) {
     const crowd = s.name.toLowerCase() === 'crowd mic';
     return (
       !x?.on ||
-      x.level !== (crowd ? -16.5 : 0) ||
+      x.level !== auxLevel(s.name) ||
       x.tap !== (crowd ? 'PRE' : 'POST')
     );
   });

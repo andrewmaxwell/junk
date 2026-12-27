@@ -1,4 +1,4 @@
-import {stages, blocked, auxChecks} from './routing.js';
+import {stages, blocked, auxChecks, auxLevel} from './routing.js';
 import {parseScene} from './scn.js';
 import {eqDb} from './eq.js';
 
@@ -1609,9 +1609,10 @@ function renderSheet(start) {
   if (checks.includes(start)) {
     const send = start.sends[4];
     const expected =
-      start.name.toLowerCase() === 'crowd mic'
-        ? '−16.5 dB pre fader'
-        : '0.0 dB post fader';
+      db(auxLevel(start.name)) +
+      (start.name.toLowerCase() === 'crowd mic'
+        ? ' dB pre fader'
+        : ' dB post fader');
     add(
       sheet,
       'p',
