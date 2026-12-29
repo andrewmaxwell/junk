@@ -3,8 +3,9 @@
 // window and the room: every pass lights the scene from one random direction
 // with real shadows, and the passes are averaged.
 import * as THREE from 'three';
-import {chart, stitches, WIDTH, GAUGE} from './pattern.js';
+import {chart, stitches, fringe, WIDTH, GAUGE} from './pattern.js';
 import {tubes, fibers, stitchCurves, stitchTypes} from './yarn.js';
+import {scenes, hookGeometry} from './working.js';
 import {STEP, makeGrid, frameAt, formGeometry, drape} from './surface.js';
 
 const params = new URLSearchParams(location.search);
@@ -14,6 +15,7 @@ const canvasWidth = number('w', 1200);
 const canvasHeight = number('h', 800);
 const passes = number('passes', 64);
 const pairs = number('pairs', chart.length); // how much has been crocheted
+const stop = number('stop', 0); // the last row is worked up to this stitch
 const finished = pairs === chart.length && !params.has('unfinished');
 
 const random = (() => {
@@ -52,7 +54,11 @@ const place = (type, u, v, up, flip, color) =>
 chart.slice(0, pairs).forEach(({color}, i) => {
   for (const wrongSide of [0, 1]) {
     if (wrongSide && i === pairs - 1 && params.has('halfPair')) continue;
+    const lastRow =
+      i === pairs - 1 && (wrongSide || params.has('halfPair')) && stop;
     for (let x = 0; x < WIDTH; x++) {
+      // right-side rows go from right to left
+      if (lastRow && (wrongSide ? x + 1 > stop : x + 1 < stop)) continue;
       const type = stitches[i][x];
       place(
         type === 'mdc' && wrongSide ? 'sc' : type,
@@ -307,7 +313,10 @@ const fragmentShader = /* glsl */ `
         wrap = .5;
       #endif
       #ifdef SOLID
-        #ifdef FORM
+        #ifdef METAL
+          vec3 h = normalize(uLight + toEye);
+          color = color * .75 + vec3(.5) * pow(max(0., dot(n, h)), 40.);
+        #elif defined(FORM)
           float weave = noise(vWorld * vec3(38, 30, 38)) + noise(vWorld * 90.);
           color *= .9 + .1 * weave;
         #else
@@ -390,14 +399,32 @@ for (const type of stitchTypes) {
   }
 }
 
-// Fringe: 21 at each end, four strands each, folded through the edge.
+// Yarn that isn't part of a stitch
+const addYarn = (paths, colors) => {
+  for (const [shape, defines, lines] of [
+    [tubes(paths, {segments: 60, sides: 12}), {YARN: 1}, false],
+    [fibers(paths, 60, random), {FIBER: 1}, true],
+  ]) {
+    const geometry = baseGeometry(shape, new THREE.BufferGeometry());
+    const color = [];
+    for (let i = 2; i < shape.coord.length; i += 4)
+      color.push(...colors[shape.coord[i]].toArray());
+    geometry.setAttribute(
+      'aColor',
+      new THREE.BufferAttribute(new Float32Array(color), 3),
+    );
+    addMesh(geometry, defines, lines);
+  }
+};
+
+// Fringe: four strands each, folded through the edge.
 if (finished) {
   const paths = [];
   const colors = [];
   const down = new THREE.Vector3(0, -1, 0);
   for (const end of [-1, 1]) {
-    for (let i = 0; i < 21; i++) {
-      const u = (i / 20 - 0.5) * (width + 3 * BORDER);
+    for (let i = 0; i < fringe.length; i++) {
+      const u = (i / (fringe.length - 1) - 0.5) * (width + 3 * BORDER);
       const v = end * (length / 2 + 2 * BORDER);
       const {p, across, along, out} = frameAt(grid, u, v);
       const away = along.multiplyScalar(end);
@@ -407,7 +434,7 @@ if (finished) {
           .addScaledVector(across, a)
           .addScaledVector(away, b)
           .addScaledVector(out, c);
-      const color = linear[['rust', 'mustard', 'olive'][i % 3]];
+      const color = linear[fringe[i]];
       // the knot: a bar across, holding down the strands
       for (const [b, c] of [
         [0.05, 0.13],
@@ -451,20 +478,7 @@ if (finished) {
       }
     }
   }
-  for (const [shape, defines, lines] of [
-    [tubes(paths, {segments: 40, sides: 10}), {YARN: 1}, false],
-    [fibers(paths, 60, random), {FIBER: 1}, true],
-  ]) {
-    const geometry = baseGeometry(shape, new THREE.BufferGeometry());
-    const color = [];
-    for (let i = 2; i < shape.coord.length; i += 4)
-      color.push(...colors[shape.coord[i]].toArray());
-    geometry.setAttribute(
-      'aColor',
-      new THREE.BufferAttribute(new Float32Array(color), 3),
-    );
-    addMesh(geometry, defines, lines);
-  }
+  addYarn(paths, colors);
 }
 
 const addSolid = ({position, index}, color, defines = {}) => {
@@ -493,12 +507,31 @@ const addSolid = ({position, index}, color, defines = {}) => {
   addMesh(geometry, {SOLID: 1, ...defines});
 };
 
+// The hook and loose yarn in a lesson picture
+if (params.has('scene')) {
+  const facing = params.has('wrongSide') ? -1 : 1;
+  const turn = (x, y, z) => new THREE.Vector3(x * facing, y, z * facing);
+  const at = (stitch, row, z) => {
+    const u = (stitch - (WIDTH + 1) / 2) * stitchWidth;
+    const v = row * rowHeight - length / 2;
+    const {p, out} = frameAt(grid, u, v);
+    return p.addScaledVector(out, z * facing);
+  };
+  const {strands, hook} = scenes[params.get('scene')]({at, turn});
+  addYarn(
+    strands.map(([, path]) => path),
+    strands.map(([color]) => linear[color]),
+  );
+  if (hook) addSolid(hookGeometry(hook), '#5d7f86', {METAL: 1});
+}
+
 const backdrop = params.get('backdrop') ?? '#d9cfc0';
 const quad = (corners) => ({
   position: corners.flat(),
   index: [0, 1, 2, 0, 2, 3],
 });
 const S = 400;
+const floor = params.has('scene') ? -0.35 : -0.06;
 if (view === 'worn') {
   addSolid(formGeometry(), '#d8c8ac', {FORM: 1});
   addSolid(
@@ -513,10 +546,10 @@ if (view === 'worn') {
 } else {
   addSolid(
     quad([
-      [-S, -S, -0.06],
-      [S, -S, -0.06],
-      [S, S, -0.06],
-      [-S, S, -0.06],
+      [-S, -S, floor],
+      [S, -S, floor],
+      [S, S, floor],
+      [-S, S, floor],
     ]),
     backdrop,
   );

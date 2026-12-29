@@ -3,8 +3,9 @@
 import {
   chart,
   stitches,
-  rowText,
+  rowParts,
   leafColors,
+  fringe,
   WIDTH,
   GAUGE,
   PAIRS_PER_LEAF as LEAF,
@@ -18,11 +19,12 @@ const colors = {
   olive: '#5f6430',
 };
 // Keep "ch 3" and "4 times" from breaking across lines
-const texts = stitches.map((s) =>
-  rowText(s)
+const tidy = (text) =>
+  text
     .replace(/(\w+|\)) (\d+|twice|times)\b/g, '$1\u00a0$2')
-    .replace(/ times/g, '\u00a0times'),
-);
+    .replace(/ times/g, '\u00a0times');
+const parts = stitches.map((s) => rowParts(s).map(tidy));
+const texts = parts.map((p) => p.join(', '));
 const MIDDLE = 3 * LEAF;
 const tipStart = (leaf) => leaf * LEAF;
 const stemStart = (leaf) => MIDDLE + 1 + leaf * LEAF;
@@ -85,42 +87,57 @@ const rowTable = (id, leaves, start, notes) => {
   const lines = Array.from({length: LEAF}, (_, i) => {
     const versions = leaves.map((_, n) => texts[start(n) + i]);
     const usual = versions[versions.length - 1];
+    const [before, center, after] = parts[start(leaves.length - 1) + i];
     const {color} = chart[start(0) + i];
     const shown = color === 'cream' ? 'cream' : 'leaf';
     const note = notes[i];
     if (!note && versions.some((v) => v !== usual))
       throw new Error(`${id} line ${i + 1} differs between leaves`);
-    return `<tr class="${shown}">
+    const before1 = note
+      ? `<tr class="${shown}"><td colspan="3"></td><td colspan="3">${note}</td></tr>`
+      : '';
+    return `${before1}<tr class="row ${shown}">
       <td class="ticks">${leaves.map(() => '<b></b>').join('')}</td>
       <td class="number">${2 * i + 1}</td>
       <td class="color">${shown}</td>
-      <td>${note ?? ''} <span class="row">${usual}</span></td>
+      <td class="part">${before}</td>
+      <td class="part center">${center}</td>
+      <td class="part">${after}</td>
     </tr>`;
   });
   document.querySelector(id).innerHTML = `<thead><tr>
       <th class="ticks">${leaves.map((n) => `<b>${n}</b>`).join('')}</th>
-      <th>Row</th><th>Yarn</th><th>Right side (tick the box when you’ve finished this row and the one back)</th>
+      <th>Row</th><th>Yarn</th><th>Stitches 1 to 18</th><th class="center">Stitch 19</th><th>Stitches 20 to 37</th>
     </tr></thead><tbody>${lines.join('')}</tbody>`;
 };
 rowTable('#tipFirst', [1, 2, 3], tipStart, {
-  0: '<em>Leaf 1:</em> sc in each ch (see above). <em>Leaves 2 and 3:</em>',
+  0: '<em>Leaf 1, row 1:</em> sc in each ch, as above. <em>Leaves 2 and 3, row 1:</em>',
 });
 rowTable('#stemFirst', [4, 5, 6], stemStart, {
-  0: `<em>Leaf 4:</em> <span class="first">${texts[stemStart(0)]}</span>. <em>Leaves 5 and 6:</em>`,
+  0: `<em>Leaf 4, row 1:</em> <span class="first">${texts[stemStart(0)]}</span>. <em>Leaves 5 and 6, row 1:</em>`,
 });
 document.querySelector('#middle').innerHTML =
   `<strong>Middle, row 1 (RS), cream:</strong> <span class="row">${texts[MIDDLE]}</span>. <strong>Row 2 (WS):</strong> work back as usual. The single gap in the center lets the two olive stems join.`;
 
+// How many strands to cut: 2 per fringe, both ends
+document.querySelector('#strands').textContent = leafColors
+  .map((c) => `${fringe.filter((f) => f === c).length * 4} ${c}`)
+  .join(', ');
+document.querySelector('#fringeOrder').innerHTML = fringe
+  .map((c) => `<i class="${c}"></i>`)
+  .join('');
+
 // Step pictures, with labels pinned to stitches
 for (const box of document.querySelectorAll('.shot')) {
-  const {file, x, y, tall, w, h, labels} = stepShots[box.dataset.steps];
+  const {file, query, x, y, tall, w, h, labels} = stepShots[box.dataset.steps];
   const wide = (tall * w) / h;
   box.innerHTML = `<img src="images/${file}.jpg" alt="">`;
+  const side = query.includes('wrongSide') ? -1 : 1;
   const place = ([stitch, row]) => {
     const u = (stitch - (WIDTH + 1) / 2) / GAUGE.stitches;
     const v = (row - 0.5) / GAUGE.rows - chart.length / GAUGE.rows;
     return [
-      50 + ((u - x) / wide) * 100,
+      50 + ((u - x) / wide) * 100 * side,
       (50 - ((v - y) / tall) * 100) * (h / w),
     ];
   };

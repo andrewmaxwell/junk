@@ -15,6 +15,9 @@ Sydney is an intermediate crocheter and likes earthy, warm colors. Andrew said t
 - `check.js` "crochets" the scarf from the words, following the stitch rules, and compares the result with the chart. `build.js` runs it on the text read back from the laid-out page, so what's printed is what's checked.
 - `pattern.html`, `pattern.css` and `document.js` are the PDF's pages. Text that isn't rows (materials, border counts, finishing) is typed by hand in `pattern.html`, and nothing checks it.
 - `render.html` and `render.js` draw the pictures stitch by stitch from `pattern.js`. `yarn.js` has the yarn's path in each stitch, `surface.js` has the flat and worn shapes (a small cloth simulation over a dress form), and `shots.js` lists the pictures and their labels.
+- `working.js` has the hook and loose yarn in the lesson pictures (a stitch caught halfway). A picture uses one with `scene=` in `shots.js`, and `stop=` leaves the last row unfinished.
+- Rows print as three parts (stitches 1 to 18, stitch 19, stitches 20 to 37) so it's easy to keep your place. `build.js` joins them again to check them.
+- `check.js` also checks the wider size (45 stitches) by applying the size page's rule to every row. If that rule's words change, change `widerRow` too.
 - `browser.js` serves this folder and opens Chrome with the real GPU.
 
 ## Inset mosaic rules (what makes a chart workable)
@@ -32,4 +35,7 @@ Sydney is an intermediate crocheter and likes earthy, warm colors. Andrew said t
 - Gauge 17 sts and 20 rows = 4 in, DK yarn, 5 mm hook. Chosen from published DK mosaic patterns (16 to 19 sts, 18 to 22 rows). A chart cell is about 1.7 times as tall as it is wide.
 - Yardage is an estimate: 1.8 in of yarn per sc, 3.2 in per mdc, 0.75 in per ch, plus border and fringe, then 15 to 20% extra. That gives about 330 yd cream, 104 rust, 75 each mustard and olive before the extra.
 - Border: 41 on a short end (37 with 3 in each corner) and 242 on a long side (5 of every 6 row ends), so 566, then 574.
+- Fringe: 21 per end in the order of `fringe` in `pattern.js`, which is the same from both sides. 2 strands each, 12 in long: 32 rust, 28 mustard, 24 olive.
+- Time (15 to 20 hours) is a guess from about 12,000 stitches at 10 to 13 a minute.
+- The closest published patterns found (December 2026) were Leafling, Folia (Mosaic Crochet Pattern #57), Star Leaf and Fall Leaves. None had this leaf or layout, judging only from listing photos (a thumbnail for Folia).
 - **Nobody has crocheted it yet**, and the PDF says so. If Sydney makes it, put her real gauge and yarn use here and in `pattern.html`.

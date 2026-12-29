@@ -45,6 +45,10 @@ export const GAUGE = {stitches: 17 / 4, rows: 20 / 4};
 
 export const leafColors = ['rust', 'mustard', 'olive'];
 
+// The fringe at one end, the same from either side.
+const halfFringe = Array.from({length: 10}, (_, i) => leafColors[i % 3]);
+export const fringe = [...halfFringe, 'mustard', ...halfFringe.toReversed()];
+
 // The whole scarf from the first row to the last. The first three leaves grow
 // tip first and the last three stem first, so the leaves point down at both
 // ends when it's worn. The two olive stems join in the middle.
@@ -89,11 +93,8 @@ const toRuns = (row) => {
   );
 };
 
-// The shortest way to write a list of runs using (…) N times. Rows are mirror
-// images of themselves, so short repeats stay on one side of the center, where
-// they'd otherwise hide that.
+// The shortest way to write a list of runs using (…) N times.
 const shorten = (runs) => {
-  const middle = (runs.length - 1) / 2;
   const best = [{cost: 0, parts: []}];
   for (let end = 1; end <= runs.length; end++) {
     const options = [];
@@ -104,8 +105,6 @@ const shorten = (runs) => {
         const block = runs.slice(start, start + size);
         const times = len / size;
         if (times === 1 && size > 1) continue;
-        const crossesCenter = start <= middle && end > middle;
-        if (times > 1 && times < 5 && crossesCenter) continue;
         if (!runs.slice(start, end).every((r, i) => r === block[i % size]))
           continue;
         const text =
@@ -123,7 +122,29 @@ const shorten = (runs) => {
   return best[runs.length].parts.join(', ');
 };
 
-export const rowText = (row) =>
-  row.every((s) => s === 'sc')
-    ? `sc in all ${WIDTH} sts`
-    : shorten(toRuns(row));
+// A row in words, as [up to the center, the center stitch, after it], so it's
+// easy to keep your place. A row of plain sc is a single part.
+export const CENTER = (WIDTH + 1) / 2;
+export const rowParts = (row) => {
+  if (row.every((s) => s === 'sc')) return [`sc in all ${WIDTH} sts`];
+  const parts = [
+    row.slice(0, CENTER - 1),
+    row.slice(CENTER - 1, CENTER),
+    row.slice(CENTER),
+  ];
+  // a chain can't be split between two parts
+  if (row[CENTER - 1] === 'ch' && row[CENTER] === 'ch')
+    throw new Error('a chain crosses the center');
+  return parts.map((part) => shorten(toRuns(part)));
+};
+export const rowText = (row) => rowParts(row).join(', ');
+
+// The wider scarf on the size page. The background repeats every 4 stitches, so
+// one more repeat goes in near each edge, 4 stitches before the last one.
+export const WIDER = WIDTH + 8;
+const widen = (row) => {
+  const half = row.slice(CENTER - 1);
+  const wide = [...half.slice(0, -1), ...half.slice(-5)];
+  return [...wide.slice(1).reverse(), ...wide];
+};
+export const widerCells = chart.map(({cells}) => widen(cells));

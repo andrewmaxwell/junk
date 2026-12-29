@@ -47,8 +47,19 @@ const words = async (selector) =>
   (await page.locator(selector).allInnerTexts()).map((t) =>
     t.replaceAll('\u00a0', ' '),
   );
-const tip = await words('#tipFirst .row');
-const stem = await words('#stemFirst .row');
+// Rows are split at the center stitch, so put their parts back together
+const rows = async (selector) => {
+  const parts = await page
+    .locator(selector)
+    .evaluateAll((all) =>
+      all.map((row) =>
+        [...row.querySelectorAll('.part')].map((p) => p.innerText),
+      ),
+    );
+  return parts.map((p) => p.join(', ').replaceAll('\u00a0', ' '));
+};
+const tip = await rows('#tipFirst .row');
+const stem = await rows('#stemFirst .row');
 const [first] = await words('#stemFirst .first');
 const [middle] = await words('#middle .row');
 if (tip.length !== PAIRS_PER_LEAF || stem.length !== PAIRS_PER_LEAF)
