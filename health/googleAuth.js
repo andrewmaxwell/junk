@@ -117,7 +117,10 @@ const getAccessToken = async (api) => {
     }
   }
 
-  await writeFile(tokenPath, JSON.stringify(await authorize(client), null, 2));
+  const token = await authorize(client);
+  if (!scopes.every((s) => token.scope.split(' ').includes(s)))
+    throw new Error('Tick every permission on the Google consent page');
+  await writeFile(tokenPath, JSON.stringify(token, null, 2));
   return getAccessToken(api);
 };
 

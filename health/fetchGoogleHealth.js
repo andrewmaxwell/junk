@@ -2,7 +2,7 @@
 // Usage: node health/fetchGoogleHealth.js [--since 2024-01] [--types sleep,heart-rate]
 // Setup steps are in README.md.
 
-import {mkdir, readdir, writeFile} from 'node:fs/promises';
+import {mkdir, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {dataDir, googleGet} from './googleAuth.js';
 
@@ -89,25 +89,30 @@ const nextMonth = (month) => {
   return d.toISOString().slice(0, 7);
 };
 
-// Each type is saved as one JSONL file per month. Months already on disk are
-// skipped, except the two most recent, which may have gained data since.
+// A month is done once its file was written a week or more after it ended,
+// which leaves time for the watch to sync.
+const isDone = async (file, month) => {
+  const written = await stat(file).then(
+    (s) => s.mtimeMs,
+    () => 0,
+  );
+  return written > Date.parse(`${nextMonth(month)}-08`);
+};
+
+// Each type is saved as one JSONL file per month. Finished months are skipped.
 const syncType = async (type, months) => {
   const dir = join(outDir, type);
   await mkdir(dir, {recursive: true});
-  const existing = new Set((await readdir(dir)).map((f) => f.slice(0, 7)));
-  const recent = months.slice(-2);
   let count = 0;
   for (const month of months) {
-    if (existing.has(month) && !recent.includes(month)) continue;
+    const file = join(dir, `${month}.jsonl`);
+    if (await isDone(file, month)) continue;
     const points = await fetchRange(
       type,
       `${month}-01`,
       `${nextMonth(month)}-01`,
     );
-    await writeFile(
-      join(dir, `${month}.jsonl`),
-      points.map((p) => JSON.stringify(p) + '\n').join(''),
-    );
+    await writeFile(file, points.map((p) => JSON.stringify(p) + '\n').join(''));
     count += points.length;
     process.stdout.write(`\r${type} ${month}: ${count} points`);
   }
@@ -131,6 +136,7 @@ const main = async () => {
       await syncType(type, months);
     } catch (e) {
       console.log(`\n${type} failed: ${e.message}`);
+      process.exitCode = 1; // so fetchAll.js reports it
     }
   }
 };

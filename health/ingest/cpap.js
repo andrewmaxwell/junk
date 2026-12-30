@@ -35,12 +35,29 @@ const local = (machineTime) => {
     .replace('T', ' ');
 };
 
+// The nightly summaries, from every STR-<start day>.edf (see copyCpapCard.js).
+// Where they overlap, the one that starts latest wins.
+const nights = async (dir) => {
+  const files = (await readdir(dir)).filter((f) => /^STR.*\.edf$/.test(f));
+  const byDate = new Map();
+  for (const file of files.sort()) {
+    for (const night of readStr(await readEdf(join(dir, file)))) {
+      byDate.set(night.row.date, night);
+    }
+  }
+  const all = [...byDate.values()].sort((a, b) =>
+    a.row.date.localeCompare(b.row.date),
+  );
+  return {
+    nightRows: all.map((n) => n.row),
+    sessions: all.flatMap((n) => n.sessions),
+  };
+};
+
 // STR.edf has one record per day, starting at noon. Mask on/off times are
 // minutes after that noon, with -1 for unused slots.
-const nights = async (dir) => {
-  const str = await readEdf(join(dir, 'STR.edf'));
-  const nightRows = [];
-  const sessions = [];
+const readStr = (str) => {
+  const out = [];
   for (let r = 0; r < str.records; r++) {
     const get = (label) => {
       const s = str.signal(label);
@@ -59,14 +76,12 @@ const nights = async (dir) => {
     const noon = new Date(get('Date')[0] * 86400e3 + 12 * 3600e3);
     const on = get('MaskOn').filter((v) => v >= 0);
     const off = get('MaskOff').filter((v) => v >= 0);
-    on.forEach((m, i) =>
-      sessions.push({
-        start: local(addSeconds(noon, m * 60)),
-        end: local(addSeconds(noon, off[i] * 60)),
-      }),
-    );
+    const sessions = on.map((m, i) => ({
+      start: local(addSeconds(noon, m * 60)),
+      end: local(addSeconds(noon, off[i] * 60)),
+    }));
 
-    nightRows.push({
+    const row = {
       date: local(noon).slice(0, 10),
       usage_min: usage,
       mask_on: local(addSeconds(noon, on[0] * 60)),
@@ -94,9 +109,10 @@ const nights = async (dir) => {
       tube_temp_setting: one('S.Temp'),
       epr_level: one('S.EPR.Level'),
       mode: one('Mode'),
-    });
+    };
+    out.push({row, sessions});
   }
-  return {nightRows, sessions};
+  return out;
 };
 
 const pldColumns = {

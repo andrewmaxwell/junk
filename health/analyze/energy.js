@@ -71,8 +71,8 @@ WITH cal AS (
   SELECT d.*, coalesce(cal.n, 0) AS events,
     epoch(s.sunset - s.sunrise) / 3600 AS daylight_h,
     -- hours since the midnight before the night, so 22.5 = 10:30pm, 24.5 = 12:30am
-    epoch(d.cpap_mask_on - (d.day - 1)::timestamp) / 3600 AS mask_on_h,
-    hour(d.cpap_mask_off) + minute(d.cpap_mask_off) / 60 AS mask_off_h,
+    epoch(d.bedtime - (d.day - 1)::timestamp) / 3600 AS mask_on_h,
+    hour(d.final_wake) + minute(d.final_wake) / 60 AS mask_off_h,
     (d.slept_km_from_home > 50)::int AS away_night
   FROM days d LEFT JOIN cal USING (day) LEFT JOIN sun s USING (day)
 )

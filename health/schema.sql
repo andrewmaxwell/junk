@@ -213,15 +213,19 @@ DROP TABLE timeline_signals;
 --
 
 -- CPAP (ResMed AirSense 11). cpap_nights.date is the evening the night
--- started, so day = date + 1.
+-- started, so day = date + 1. Its numbers include any nap after noon.
 CREATE TABLE cpap_nights AS
 SELECT date::DATE + 1 AS day, * EXCLUDE (date, mask_on, mask_off),
-  mask_on::TIMESTAMP AS mask_on, mask_off::TIMESTAMP AS mask_off
+  trip_local(mask_on::TIMESTAMP) AS mask_on, trip_local(mask_off::TIMESTAMP) AS mask_off
 FROM read_json('tables/cpap_nights.jsonl');
 --
+-- A nap starts between 11am and 6pm and lasts under 4 hours.
 CREATE TABLE cpap_sessions AS
-SELECT trip_local(start::TIMESTAMP) AS start, trip_local("end"::TIMESTAMP) AS "end"
-FROM read_json('tables/cpap_sessions.jsonl');
+SELECT *, hour(start) BETWEEN 11 AND 17 AND "end" - start < INTERVAL 4 HOUR AS nap
+FROM (
+  SELECT trip_local(start::TIMESTAMP) AS start, trip_local("end"::TIMESTAMP) AS "end"
+  FROM read_json('tables/cpap_sessions.jsonl')
+);
 --
 CREATE TABLE cpap_events AS
 SELECT trip_local(time::TIMESTAMP) AS ts, type, duration_s
@@ -372,6 +376,11 @@ SELECT start, "end", title
 FROM calendar_events
 WHERE title ILIKE '%headache%' OR title ILIKE '%triptan%' OR title ILIKE '%migraine%';
 --
+-- Whether a headache title or journal note says he took a triptan, and not
+-- "no rizatriptan" or "out of rizatriptan".
+CREATE MACRO took_triptan(s) AS coalesce(regexp_matches(s, '(?i)triptan')
+  AND NOT regexp_matches(s, '(?i)\b(no|without|out of)\s+\w*triptan'), false);
+--
 
 -- Tags Claude assigned to journal notes (vocabulary in data/tags/README.md),
 -- one row per day and tag.
@@ -399,24 +408,24 @@ cal AS (
   SELECT start::DATE AS day,
     count(*) AS headache_events,
     min(start)::TIME AS headache_first_time,
-    bool_or(title ILIKE '%triptan%' AND NOT regexp_matches(title, '(?i)no\s+\w*triptan')) AS triptan,
+    bool_or(took_triptan(title)) AS triptan,
     nullif(string_agg(nullif(regexp_extract(title, '\((.*)\)', 1), ''), '; '), '') AS headache_note
   FROM headaches GROUP BY ALL
 ),
 cpap AS (
-  SELECT n.day, n.usage_min AS cpap_usage_min, n.mask_on AS cpap_mask_on,
-    n.mask_off AS cpap_mask_off, n.mask_sessions - 1 AS cpap_breaks,
+  SELECT n.day, n.usage_min AS cpap_usage_min,
     n.ahi, n.obstructive_ai, n.central_ai, n.hypopnea_index, n.leak_95,
     n.resp_rate_50 AS cpap_resp_rate
   FROM cpap_nights n
 ),
--- Bedtime, final wake, and insomnia from mask on/off sessions. Naps
--- (sessions entirely between 11am and 6pm) don't count. Andrew's insomnia
+-- Bedtime, final wake, and insomnia from mask on/off sessions, not counting
+-- naps. Andrew's insomnia
 -- happens 3-6am and takes 90+ min to pass, so an insomnia wake is a mask-off
 -- between 3:00 and 5:59 followed by 30+ minutes without the mask (lying
 -- awake, or up for the day).
 cpap_sleep AS (
   SELECT day, min(start) AS bedtime, max("end") AS final_wake,
+    count(*) - 1 AS cpap_breaks,
     min("end") FILTER (WHERE hour("end") BETWEEN 3 AND 5
       AND coalesce(date_diff('minute', "end", next_start), 999) >= 30) AS insomnia_wake,
     coalesce(sum(date_diff('minute', "end", next_start)) FILTER (
@@ -426,7 +435,7 @@ cpap_sleep AS (
     SELECT night_day("end") AS day, start, "end",
       lead(start) OVER (PARTITION BY night_day("end") ORDER BY start) AS next_start
     FROM cpap_sessions
-    WHERE NOT (hour(start) BETWEEN 11 AND 17 AND hour("end") BETWEEN 11 AND 17)
+    WHERE NOT nap
   )
   GROUP BY ALL
 ),
@@ -486,7 +495,13 @@ bedroom AS (
   SELECT night_day(ts) AS day,
     round(avg(co2_ppm)) AS bedroom_co2_avg, max(co2_ppm) AS bedroom_co2_max,
     round(avg(temp_c), 1) AS bedroom_temp_c, round(avg(humidity_pct)) AS bedroom_humidity
-  FROM air WHERE hour(ts) >= 22 OR hour(ts) < 6 GROUP BY ALL
+  FROM air
+  -- Skip nights the Aranet was in another room: the timeline's latest
+  -- aranet_room says where it is, and it starts out in the bedroom.
+  ASOF LEFT JOIN (SELECT day AS moved, event AS room FROM timeline WHERE kind = 'aranet_room') r
+    ON night_day(ts) > r.moved
+  WHERE (hour(ts) >= 22 OR hour(ts) < 6) AND coalesce(room, 'bedroom') = 'bedroom'
+  GROUP BY ALL
 ),
 indoor_day AS (
   SELECT ts::DATE AS day, round(avg(co2_ppm)) AS indoor_co2_day_avg
@@ -575,16 +590,19 @@ SELECT
   spine.day,
   dayname(spine.day) AS weekday,
   j.energy, j.mood, j.anxiety, j.headache, j.exercise, j.notes,
-  coalesce(cal.headache_events, 0) AS headache_events,
+  -- Null outside the log: before it started, and after the last calendar fetch.
+  CASE WHEN spine.day BETWEEN DATE '2021-08-27'
+      AND (SELECT max(start)::DATE FROM calendar_events WHERE start <= now()::TIMESTAMP)
+    THEN coalesce(cal.headache_events, 0) END AS headache_events,
   cal.headache_first_time,
   -- Calendar titles name the triptan inconsistently; the journal often does.
-  coalesce(cal.triptan, false) OR regexp_matches(coalesce(j.notes, ''), '(?i)triptan')
-    AS triptan,
+  coalesce(cal.triptan, false) OR took_triptan(j.notes) AS triptan,
   cal.headache_note,
   coalesce(tag_days.tags, []) AS tags,
   cpap.* EXCLUDE (day), cpap_ev.cpap_arousals,
-  cs.bedtime, cs.final_wake, cs.awake_mid_night_min, cs.insomnia_wake,
-  cs.insomnia_wake IS NOT NULL AS insomnia,
+  cs.bedtime, cs.final_wake, cs.cpap_breaks, cs.awake_mid_night_min, cs.insomnia_wake,
+  -- Null, not false, on nights without the CPAP.
+  CASE WHEN cs.day IS NOT NULL THEN cs.insomnia_wake IS NOT NULL END AS insomnia,
   fit.* EXCLUDE (day),
   fn.* EXCLUDE (day),
   fd.* EXCLUDE (day),

@@ -1,6 +1,7 @@
 // Downloads the exports saved to Google Drive by hand from the phone:
-// - Aranet4 CSVs (any file named Aranet4*.csv) into data/aranet/. Each export
-//   holds the app's whole history; schema.sql drops the overlap.
+// - Aranet4 CSVs (any file named Aranet4*.csv) into data/aranet/. An "all"
+//   export only holds the last 90 days, so export at least that often;
+//   schema.sql drops the overlap.
 // - The newest Google Maps Timeline export ("Timeline.json" or the phone's
 //   "Timeline (2).json" duplicates) into data/Timeline.json, if it's newer
 //   than the copy there and doesn't start later, which would lose history.

@@ -3,7 +3,7 @@
 // Then query with: node health/query.js "select * from days order by day desc limit 7"
 // Also writes data/viz.json for index.html.
 
-import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {DuckDBInstance} from '@duckdb/node-api';
 import {ingestCpap} from './ingest/cpap.js';
@@ -11,6 +11,9 @@ import {ingestCpap} from './ingest/cpap.js';
 const dataDir = join(import.meta.dirname, 'data');
 const tablesDir = join(dataDir, 'tables');
 const dbPath = join(dataDir, 'health.duckdb');
+// Built here and moved into place at the end, so a failed build leaves the
+// last good database alone.
+const newDbPath = `${dbPath}.new`;
 
 // EDF files need parsing in JS; everything else DuckDB reads directly.
 console.log('Parsing CPAP files...');
@@ -24,8 +27,8 @@ for (const [name, rows] of Object.entries(
   );
 }
 
-await rm(dbPath, {force: true});
-const db = await DuckDBInstance.create(dbPath);
+await rm(newDbPath, {force: true});
+const db = await DuckDBInstance.create(newDbPath);
 const con = await db.connect();
 await con.run(`SET file_search_path = '${dataDir}'`);
 
@@ -70,7 +73,7 @@ const viz = {
     FROM days WHERE day < current_date + 1 ORDER BY day`,
   timeline: `SELECT day, kind, event FROM timeline ORDER BY day`,
   headaches: `SELECT start, title FROM headaches ORDER BY start`,
-  sessions: `SELECT start, "end" FROM cpap_sessions ORDER BY start`,
+  sessions: `SELECT start, "end" FROM cpap_sessions WHERE NOT nap ORDER BY start`,
   cpapEvents: `SELECT ts, type FROM cpap_events ORDER BY ts`,
   cpapMinutes: `SELECT time_bucket(INTERVAL 2 MINUTE, ts) AS ts,
       round(avg(leak), 2) AS leak, round(avg(resp_rate), 1) AS resp_rate,
@@ -88,5 +91,8 @@ const viz = {
 for (const [key, sql] of Object.entries(viz)) {
   viz[key] = (await con.runAndReadAll(sql)).getRowObjectsJson();
 }
+con.closeSync();
+db.closeSync();
+await rename(newDbPath, dbPath);
 await writeFile(join(dataDir, 'viz.json'), JSON.stringify(viz));
 console.log('viz.json written');

@@ -87,6 +87,7 @@ const rows = await query(`
     epoch(final_wake - (day - 1 + TIME '18:00')) / 3600 AS wake_hour
   FROM d
   WHERE day BETWEEN DATE '2021-08-28' AND current_date - 1
+    AND headache_events IS NOT NULL
 `);
 
 // Benjamini-Hochberg q-values, in the input order.

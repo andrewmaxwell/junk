@@ -26,16 +26,7 @@ function draw(raw) {
     byDay,
     timeline: raw.timeline.map((e) => ({...e, date: parseDay(e.day)})),
     headaches: ts(raw.headaches, 'start'),
-    // Naps (entirely 11am-6pm) aren't part of a night, same as schema.sql.
-    sessions: ts(raw.sessions, 'start', 'end').filter(
-      (s) =>
-        !(
-          s.start.getHours() >= 11 &&
-          s.start.getHours() < 18 &&
-          s.end.getHours() >= 11 &&
-          s.end.getHours() < 18
-        ),
-    ),
+    sessions: ts(raw.sessions, 'start', 'end'),
     cpapEvents: ts(raw.cpapEvents, 'ts'),
     cpapMinutes: ts(raw.cpapMinutes, 'ts'),
     heartRate: ts(raw.heartRate, 'ts'),
@@ -145,7 +136,9 @@ function columnPath(x, y0, y1, w, r = 4) {
 // Life events as hoverable dots on a row above a time axis.
 function drawEvents(g, x, events, y) {
   const shown = events.filter(
-    (e) => !['data', 'aranet_away'].includes(e.kind) && x(e.date) >= 0,
+    (e) =>
+      !['data', 'aranet_away', 'aranet_room'].includes(e.kind) &&
+      x(e.date) >= 0,
   );
   const line = g
     .append('line')
@@ -200,8 +193,10 @@ function drawTiles({days, sessions}) {
         d.date > d3.timeDay.offset(today, -n - offset) &&
         d.date <= d3.timeDay.offset(today, -offset),
     );
-  const headacheRate = (rows) =>
-    (d3.sum(rows, (d) => d.headache_events > 0) / rows.length) * 30;
+  const headacheRate = (rows) => {
+    const logged = rows.filter((d) => d.headache_events != null);
+    return d3.mean(logged, (d) => +(d.headache_events > 0)) * 30;
+  };
   const recent = within(90);
   const yearAgo = within(90, 365);
   const nights = within(30).filter((d) => d.final_wake);
@@ -252,7 +247,7 @@ function drawTiles({days, sessions}) {
 
 const lanes = [
   ['Journal', (d) => d.energy != null],
-  ['Headache log', (d) => d.date >= parseDay('2021-08-27')],
+  ['Headache log', (d) => d.headache_events != null],
   ['CPAP', (d) => d.cpap_usage_min > 0],
   ['Bedroom air', (d) => d.bedroom_co2_avg != null],
   ['Fitbit sleep', (d) => d.minutes_asleep != null || d.resting_hr != null],
@@ -851,10 +846,11 @@ function drawNight(data, night, sessionsByNight, headachesByDay) {
     }
   }
   if (d.bedroom_co2_avg) fact('Bedroom CO₂', `${round(d.bedroom_co2_avg)} ppm`);
-  fact(
-    'Outdoor',
-    `${round(d.outdoor_temp_min)}–${round(d.outdoor_temp_max)}°C`,
-  );
+  if (d.outdoor_temp_max != null)
+    fact(
+      'Outdoor',
+      `${round(d.outdoor_temp_min)}–${round(d.outdoor_temp_max)}°C`,
+    );
   if (d.slept_km_from_home >= 1)
     fact('Slept', `${round(d.slept_km_from_home)} km from home`);
   head.append(facts);
@@ -915,7 +911,7 @@ function drawNight(data, night, sessionsByNight, headachesByDay) {
       s: lineSeries(leak, 'resp_rate', '/min', 1),
     },
     {
-      label: 'Bedroom CO₂',
+      label: 'Indoor CO₂',
       height: 70,
       kind: 'line',
       s: lineSeries(air, 'co2', 'ppm'),
