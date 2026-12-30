@@ -32,6 +32,10 @@ node health/query.js "select day, energy, headache, bedtime, final_wake, ahi, ta
 
 `build.js` also writes `data/viz.json`, which `index.html` draws: data coverage, headaches by month, journal trends, every CPAP night, and one night in detail (CPAP, sleep stages, heart rate, leak, CO2, weather). Open it at http://localhost:3000/health/ with `npm run dev`. The data never leaves this machine, so the deployed copy only shows how to set it up. Don't add an `image.png` screenshot, since that would put the data on the public homepage.
 
+### Backup
+
+`node health/backup.js` uploads everything in `data/` to a "Health backups" folder in Google Drive, except the Google credentials and what `build.js` makes. It can only see files it made itself. To restore, unpack a backup into `data/`, put back `google-client.json` (see Google setup), and run `build.js`.
+
 ### Rules that matter
 
 - **Times** are local wall clock time everywhere, as plain timestamps.

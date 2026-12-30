@@ -22,6 +22,8 @@ const apiScopes = {
   calendar: ['https://www.googleapis.com/auth/calendar.readonly'],
   // Covers the Sheets API too, for the journal.
   drive: ['https://www.googleapis.com/auth/drive.readonly'],
+  // Only reaches files this app made, for backup.js.
+  backup: ['https://www.googleapis.com/auth/drive.file'],
 };
 const scopes = Object.values(apiScopes).flat();
 
@@ -126,16 +128,19 @@ const getAccessToken = async (api) => {
 
 const accessTokens = {};
 
-// GETs a Google API URL, retrying rate limits and server errors, and getting
-// a fresh access token when the current one expires mid-run. Returns parsed
-// JSON, or text with `as = 'text'`.
-export const googleGet = async (api, url, as = 'json') => {
+// Calls a Google API URL, retrying rate limits and server errors, and getting
+// a fresh access token when the current one expires mid-run.
+export const googleFetch = async (api, url, options = {}) => {
   accessTokens[api] ??= await getAccessToken(api);
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, {
-      headers: {Authorization: `Bearer ${accessTokens[api]}`},
+      ...options,
+      headers: {
+        ...options.headers,
+        Authorization: `Bearer ${accessTokens[api]}`,
+      },
     });
-    if (res.ok) return res[as]();
+    if (res.ok) return res;
     if (res.status === 401 && attempt === 0) {
       accessTokens[api] = await getAccessToken(api);
       continue;
@@ -147,3 +152,7 @@ export const googleGet = async (api, url, as = 'json') => {
     throw new Error(`${res.status}: ${await res.text()}`);
   }
 };
+
+// GETs parsed JSON, or text with `as = 'text'`.
+export const googleGet = async (api, url, as = 'json') =>
+  (await googleFetch(api, url))[as]();
