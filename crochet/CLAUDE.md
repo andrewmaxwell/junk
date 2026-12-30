@@ -8,6 +8,7 @@ Sydney is an intermediate crocheter and likes earthy, warm colors. Andrew said t
 
 - `node build.js` renders the pictures, checks the written rows, and prints the PDF. `node build.js --no-images` skips the pictures, and `node build.js corner worn` renders only those two.
 - `node check.js` checks the pattern alone and prints every row.
+- `node make-video.js` films `windfall.mp4` (1440p, about 9 minutes long, about 40 minutes to render) for YouTube, with `youtube.txt` (title, description, chapters) and `youtube-thumbnail.jpg`. Name scenes to refilm only those, or use `--join` to redo just the music and joining. The video isn't in git.
 
 ## How it fits together
 
@@ -19,6 +20,15 @@ Sydney is an intermediate crocheter and likes earthy, warm colors. Andrew said t
 - Rows print as three parts (stitches 1 to 18, stitch 19, stitches 20 to 37) so it's easy to keep your place. `build.js` joins them again to check them.
 - `check.js` also checks the wider size (45 stitches) by applying the size page's rule to every row. If that rule's words change, change `widerRow` too.
 - `browser.js` serves this folder and opens Chrome with the real GPU.
+
+### The video
+
+- `scenes.js` is the script: each scene's length, camera, how many stitches have been made, and the words. The written rows come from `pattern.js`, but the captions are typed by hand.
+- `video.js` (in `video.html`) draws a frame with `drawFrame` from `render.js` and puts the words on top. `make-video.js` collects the frames.
+- Stitches appear in the order they're worked. `makeStitch` in `working.js` moves the hook and loops through an sc, ch or mdc, and it's the only place that knows how a stitch is made.
+- `detail` below 1 and the `from` and `to` rows keep wide shots fast. The GPU is the limit, so more pages at once don't help.
+- `music.js` makes the guitar from scratch, so there's nothing to license.
+- Sydney's name isn't in the video or its description, because it's public.
 
 ## Inset mosaic rules (what makes a chart workable)
 

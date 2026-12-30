@@ -248,3 +248,190 @@ export const hookGeometry = ({tip, handle, viewer}, long = 6) => {
   });
   return {position, index};
 };
+
+// How far t is from a to b, easing in and out.
+export const ease = (a, b, t) => {
+  const s = Math.min(Math.max((t - a) / (b - a), 0), 1);
+  return s * s * (3 - 2 * s);
+};
+const mix = (a, b, t) => a + (b - a) * t;
+
+// When each part of a stitch happens, from 0 to 1. `done` is when it looks
+// finished.
+const timing = {
+  mdc: {over: [0.02, 0.14], down: [0.14, 0.32], up: [0.4, 0.56], done: 0.86},
+  sc: {down: [0, 0.3], up: [0.38, 0.6], done: 0.8},
+  ch: {done: 0.6},
+};
+export const isDone = (type, f) => f >= timing[type].done;
+
+// The hook and yarn partway (f, from 0 to 1) through a stitch at x, whose top
+// will be the top of `row`. The loop on the hook starts at the last stitch and
+// ends at this one, so stitches run together.
+export const makeStitch = ({at, turn, side}, {x, row, type, f}) => {
+  const {over: yo, down, up} = timing[type];
+  const long = type === 'mdc';
+  const last = x + side; // the stitch before this one, to the viewer's right
+  const wound = yo ? ease(...yo, f) : 0;
+  const pulled = up ? ease(...up, f) : 0;
+  const dive = down ? ease(...down, f) - pulled : 0;
+  const first = long ? ease(0.6, 0.73, f) : 0; // through 2 loops
+  const final = long
+    ? ease(0.77, 0.9, f)
+    : type === 'sc'
+      ? ease(0.66, 0.84, f)
+      : ease(0.25, 0.65, f);
+  const move = long ? ease(0.8, 1, f) : ease(type === 'sc' ? 0.7 : 0.2, 1, f);
+
+  const at0 = mix(last, x, move);
+  const deep = long ? row - 3.25 : row - 1.25;
+  const inside = turn(0.42, 0.78, 0.48).normalize();
+  const handle = turn(0.86, 0.42, 0.28).normalize().lerp(inside, dive);
+  handle.normalize();
+  const tip = at(at0 - 1.5 * side, row - 0.2, 0.24)
+    .lerp(at(x, deep, 0.06).addScaledVector(inside, -0.26), dive)
+    // swing out in front of the fabric on the way, and tug on each pull
+    .addScaledVector(turn(0, 0, 1), 0.6 * dive * (1 - dive))
+    .addScaledVector(handle, 0.12 * Math.sin(Math.PI * first))
+    .addScaledVector(handle, 0.12 * Math.sin(Math.PI * final));
+  const hook = {tip, handle, viewer: turn(0, 0, 1)};
+
+  const slide = dive * (long ? 0.62 : 0.2);
+  const loop = (left, right, along, grip = 1, to) => [
+    ...left,
+    ...wrap(hook, along, over).map((p) => (to ? p.lerp(to, 1 - grip) : p)),
+    ...right,
+  ];
+  const top = at(x, row, 0.05);
+  const strands = [];
+  if (!isDone(type, f)) {
+    // the loop that was already on the hook
+    strands.push(
+      loop(
+        [at(last - 0.25 * side, row - 0.05, 0)],
+        [at(last - 0.05 * side, row, -0.02)],
+        0.42 + slide + 0.15 * (wound + pulled - first),
+        1 - final,
+        top,
+      ),
+    );
+    if (wound > 0 && first < 1)
+      strands.push(
+        loop(
+          [at(last - 0.3 * side, row - 0.15, -0.08)],
+          [at(last - 0.15 * side, row - 0.2, -0.08)],
+          0.42 + slide + 0.15 * pulled,
+          first ? 1 - first : wound,
+          first ? at(x, row - 0.55, 0.13) : at(last - side, row + 0.3, -0.1),
+        ),
+      );
+    // the loop pulled up from below
+    if (pulled > 0) {
+      const leg = (s) => {
+        const u = x + 0.17 * s * side;
+        return long
+          ? [
+              at(x + 0.08 * s * side, deep, -0.03),
+              at(u, row - 2.7, 0.12),
+              at(u, row - 1.4, 0.14),
+            ]
+          : [at(x + 0.08 * s * side, deep, -0.03), at(u, row - 0.8, 0.08)];
+      };
+      strands.push(
+        loop(
+          leg(-1),
+          leg(1).reverse(),
+          mix(0.18, 0.42, pulled),
+          1 - (long ? first : final),
+          long ? at(x, row - 0.55, 0.13) : top,
+        ),
+      );
+    }
+    if (first > 0)
+      strands.push(
+        loop(
+          [at(x - 0.12 * side, row - 0.6, 0.1)],
+          [at(x + 0.12 * side, row - 0.6, 0.1)],
+          mix(0.18, 0.42, first),
+          1 - final,
+          top,
+        ),
+      );
+  }
+  // the new loop, pulled through the others
+  if (final > 0)
+    strands.push(
+      loop(
+        [at(x - 0.25 * side, row - 0.05, 0)],
+        [at(x - 0.05 * side, row, -0.02)],
+        mix(0.18, 0.42, ease(0, 1, final)),
+      ),
+    );
+  // the yarn from the ball
+  strands.push([
+    at(at0 - 0.1 * side, row - 0.2, -0.12),
+    at(at0 - 1.3 * side, row + 0.1, -0.1),
+    at(at0 - 4 * side, row + 0.8, 0.04),
+    at(at0 - 9 * side, row + 1, 0.06),
+    at(at0 - 20 * side, row + 0.4, 0.06),
+  ]);
+  // the stitch it goes into, stretched around the hook
+  const open = down ? ease(0.55, 1, dive) : 0;
+  const arch = (s, up, z) => at(x + s * side, deep + up, z * open);
+  const mouth = open > 0 && [
+    arch(-0.85, 0.25, 0),
+    arch(-0.42, 0.35, 0.2),
+    arch(0.13, 0.45, 0.31),
+    arch(0.68, 0.35, 0.2),
+    arch(0.9, 0.25, 0),
+  ];
+  return {hook, strands, mouth};
+};
+
+// Changing color in the last sc of a wrong-side row, from 0 to 1
+export const changeColor = (spot, t) => {
+  const {hook, strands} = scenes.change(spot);
+  const {at} = spot;
+  const laid = ease(0.15, 0.4, t);
+  const pulled = ease(0.55, 0.8, t);
+  hook.tip.addScaledVector(hook.handle, 0.3 * pulled);
+  const top = at(37, 2, 0.05);
+  const [, , waiting, [, rust]] = strands;
+  const wound = wrap(hook, mix(0.2, 0.42, pulled), over);
+  const tail = rust.slice(-3);
+  const ball = rust.slice(0, 3);
+  // pulling through takes the two cream loops off the hook
+  const cream = strands.slice(0, 2).map(([color, path]) => {
+    const roots = path.length - over.length;
+    const start = Math.floor(roots / 2);
+    return [
+      color,
+      path.map((p, i) =>
+        i < start || i >= start + over.length
+          ? p
+          : p
+              .clone()
+              .addScaledVector(hook.handle, 0.3 * pulled)
+              .lerp(top, pulled),
+      ),
+    ];
+  });
+  return {
+    hook,
+    strands: [
+      ...cream,
+      waiting,
+      [
+        'rust',
+        [
+          ...ball,
+          ...wound.map((p, i) =>
+            p.lerp(at(38.6 - 0.1 * i, 0.4, 0.3), 1 - laid),
+          ),
+          ...(pulled > 0.5 ? [at(37.1, 1.9, 0.12)] : [tail[0]]),
+          ...tail.slice(1),
+        ],
+      ],
+    ],
+  };
+};

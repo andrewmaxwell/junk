@@ -2,10 +2,10 @@
 import express from 'express';
 import {chromium} from 'playwright';
 
-export const openBrowser = async () => {
-  const server = express()
-    .use(express.static(import.meta.dirname))
-    .listen(0);
+export const openBrowser = async (addRoutes = () => {}) => {
+  const app = express().use(express.static(import.meta.dirname));
+  addRoutes(app);
+  const server = app.listen(0);
   const browser = await chromium.launch({
     channel: 'chrome',
     args: ['--use-angle=metal', '--enable-gpu'],

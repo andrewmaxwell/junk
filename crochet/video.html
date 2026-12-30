@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<title>Windfall Scarf video</title>
+<link
+  rel="stylesheet"
+  href="https://cdn.jsdelivr.net/npm/@fontsource/young-serif@5/index.css"
+/>
+<link
+  rel="stylesheet"
+  href="https://cdn.jsdelivr.net/npm/@fontsource-variable/instrument-sans@5/index.css"
+/>
+<style>
+  body {
+    margin: 0;
+  }
+  #out {
+    display: block;
+    width: 100%;
+  }
+  canvas:not(#out) {
+    display: none;
+  }
+</style>
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js"
+    }
+  }
+</script>
+<canvas id="out"></canvas>
+<script type="module" src="video.js"></script>

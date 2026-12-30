@@ -16,17 +16,18 @@ const canvasHeight = number('h', 800);
 const passes = number('passes', 64);
 const pairs = number('pairs', chart.length); // how much has been crocheted
 const stop = number('stop', 0); // the last row is worked up to this stitch
+const from = number('from', 0); // draw only the pairs of rows from here
+const to = number('to', Infinity); // to here
+const video = params.has('video'); // video.js draws the frames
 const finished = pairs === chart.length && !params.has('unfinished');
 
-const random = (() => {
-  let s = 12345;
-  return () => {
-    s = (s + 0x6d2b79f5) | 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-})();
+const seededRandom = (s) => () => {
+  s = (s + 0x6d2b79f5) | 0;
+  let t = Math.imul(s ^ (s >>> 15), 1 | s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+let random = seededRandom(12345);
 
 const stitchWidth = 1 / GAUGE.stitches;
 const rowHeight = 1 / GAUGE.rows;
@@ -48,10 +49,13 @@ const linear = Object.fromEntries(
 // Every stitch: where its bottom left corner is on the fabric, which way is up
 // for it, whether it was made from the wrong side, and its yarn.
 const placed = Object.fromEntries(stitchTypes.map((t) => [t, []]));
-const place = (type, u, v, up, flip, color) =>
-  placed[type].push({u, v, up, flip, color: linear[color]});
+const place = (type, u, v, up, flip, color, order) =>
+  placed[type].push({u, v, up, flip, color: linear[color], order});
 
+// `order` counts the stitches in the order they're made, starting with the
+// chain. Right-side rows go from right to left.
 chart.slice(0, pairs).forEach(({color}, i) => {
+  if (i < from || i >= to) return;
   for (const wrongSide of [0, 1]) {
     if (wrongSide && i === pairs - 1 && params.has('halfPair')) continue;
     const lastRow =
@@ -67,6 +71,7 @@ chart.slice(0, pairs).forEach(({color}, i) => {
         [0, 1],
         wrongSide,
         color,
+        WIDTH * (1 + 2 * i + wrongSide) + (wrongSide ? x : WIDTH - 1 - x),
       );
     }
   }
@@ -75,23 +80,47 @@ chart.slice(0, pairs).forEach(({color}, i) => {
 // the starting chain, under the first row
 for (let x = 0; x < WIDTH; x++) {
   const u = x * stitchWidth - width / 2;
-  place('ch', u, -length / 2 - 0.85 * rowHeight, [0, 1], 0, 'cream');
+  place(
+    'ch',
+    u,
+    -length / 2 - 0.85 * rowHeight,
+    [0, 1],
+    0,
+    'cream',
+    from ? Infinity : x,
+  );
 }
 
+export const ROWS_DONE = WIDTH * (1 + 2 * chart.length);
+export const BORDER_ROUNDS = [566, 574];
 if (finished) {
+  // Where a border stitch comes in its round: from the top right corner to the
+  // left, then down, along the bottom and back up
+  const around = (u, v, round) => {
+    const w = width / 2 + BORDER;
+    const l = length / 2 + BORDER;
+    const [along, side] =
+      Math.abs(v) / l > 1 - 0.1 / l && Math.abs(v) - l > Math.abs(u) - w
+        ? v > 0
+          ? [(w - u) / (2 * w), 0]
+          : [(u + w) / (2 * w), 2]
+        : u < 0
+          ? [(l - v) / (2 * l), 1]
+          : [(v + l) / (2 * l), 3];
+    return ROWS_DONE + round * 566 + 141.5 * (side + Math.min(along, 0.999));
+  };
   ['cream', 'rust'].forEach((color, round) => {
     const out = round * BORDER;
+    const placeEdge = (u, v, up) =>
+      place('sc', u, v, up, 0, color, around(u, v, round));
     const edge = (count, from, to, up) => {
       for (let i = 0; i < count; i++) {
         const t = (i + 0.5) / count;
         // the stitch's corner is half a stitch back from its middle
-        place(
-          'sc',
+        placeEdge(
           from[0] + (to[0] - from[0]) * t - (up[1] * stitchWidth) / 2,
           from[1] + (to[1] - from[1]) * t + (up[0] * stitchWidth) / 2,
           up,
-          0,
-          color,
         );
       }
     };
@@ -106,13 +135,10 @@ if (finished) {
         for (let i = 0; i < 3 + round * 2; i++) {
           const a = ((i + 0.5) / (3 + round * 2)) * (Math.PI / 2);
           const up = [su * Math.cos(a), sv * Math.sin(a)];
-          place(
-            'sc',
+          placeEdge(
             su * (width / 2 - 0.02) + up[0] * out - (up[1] * stitchWidth) / 2,
             sv * (length / 2 - 0.02) + up[1] * out + (up[0] * stitchWidth) / 2,
             up,
-            0,
-            color,
           );
         }
       }
@@ -341,20 +367,26 @@ const fragmentShader = /* glsl */ `
 `;
 
 const scene = new THREE.Scene();
+const materials = {};
+const material = (defines) =>
+  (materials[Object.keys(defines)] ??= new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: vertexShader.replace('precision highp float;', ''),
+    fragmentShader: fragmentShader.replace('precision highp float;', ''),
+    uniforms: shared,
+    defines,
+    side: THREE.DoubleSide,
+  }));
 const addMesh = (geometry, defines, lines = false) => {
-  const make = (extra) =>
-    new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: vertexShader.replace('precision highp float;', ''),
-      fragmentShader: fragmentShader.replace('precision highp float;', ''),
-      uniforms: shared,
-      defines: {...defines, ...extra},
-      side: THREE.DoubleSide,
-    });
   const mesh = new (lines ? THREE.LineSegments : THREE.Mesh)(geometry);
   mesh.frustumCulled = false;
-  mesh.userData = {color: make({}), depth: make({DEPTH: 1}), lines};
+  mesh.userData = {
+    color: material(defines),
+    depth: material({...defines, DEPTH: 1}),
+    lines,
+  };
   scene.add(mesh);
+  return mesh;
 };
 
 const baseGeometry = ({center, dir, coord, index}, geometry) => {
@@ -374,10 +406,18 @@ const baseGeometry = ({center, dir, coord, index}, geometry) => {
 const close = number('detail', 1);
 for (const type of stitchTypes) {
   const list = placed[type];
+  if (video) list.sort((a, b) => a.order - b.order);
   if (!list.length) continue;
   const paths = stitchCurves(type, stitchWidth, rowHeight);
   const shapes = [
-    [tubes(paths, {segments: 10 * close, sides: 8 * close}), {YARN: 1}, false],
+    [
+      tubes(paths, {
+        segments: Math.round(10 * close),
+        sides: Math.round(8 * close),
+      }),
+      {YARN: 1},
+      false,
+    ],
     [fibers(paths, 45 * close, random), {FIBER: 1}, true],
   ];
   const seeds = list.map(random);
@@ -395,16 +435,16 @@ for (const type of stitchTypes) {
     set('iPlace', 4, (s) => [s.u, s.v, ...s.up]);
     set('iColor', 3, (s) => s.color.toArray());
     set('iFlipSeed', 2, (s, i) => [s.flip, seeds[i]]);
-    addMesh(geometry, {...defines, ON_FABRIC: 1}, lines);
+    addMesh(geometry, {...defines, ON_FABRIC: 1}, lines).userData.list = list;
   }
 }
 
 // Yarn that isn't part of a stitch
-const addYarn = (paths, colors) => {
-  for (const [shape, defines, lines] of [
+const addYarn = (paths, colors, seeded = random) =>
+  [
     [tubes(paths, {segments: 60, sides: 12}), {YARN: 1}, false],
-    [fibers(paths, 60, random), {FIBER: 1}, true],
-  ]) {
+    [fibers(paths, 60, seeded), {FIBER: 1}, true],
+  ].map(([shape, defines, lines]) => {
     const geometry = baseGeometry(shape, new THREE.BufferGeometry());
     const color = [];
     for (let i = 2; i < shape.coord.length; i += 4)
@@ -413,14 +453,14 @@ const addYarn = (paths, colors) => {
       'aColor',
       new THREE.BufferAttribute(new Float32Array(color), 3),
     );
-    addMesh(geometry, defines, lines);
-  }
-};
+    return addMesh(geometry, defines, lines);
+  });
 
 // Fringe: four strands each, folded through the edge.
+const fringes = [];
 if (finished) {
-  const paths = [];
-  const colors = [];
+  let paths = [];
+  let colors = [];
   const down = new THREE.Vector3(0, -1, 0);
   for (const end of [-1, 1]) {
     for (let i = 0; i < fringe.length; i++) {
@@ -476,9 +516,14 @@ if (finished) {
         paths.push(path);
         colors.push(color);
       }
+      if (video) {
+        fringes.push(addYarn(paths, colors));
+        paths = [];
+        colors = [];
+      }
     }
   }
-  addYarn(paths, colors);
+  if (!video) addYarn(paths, colors);
 }
 
 const addSolid = ({position, index}, color, defines = {}) => {
@@ -504,34 +549,47 @@ const addSolid = ({position, index}, color, defines = {}) => {
       3,
     ),
   );
-  addMesh(geometry, {SOLID: 1, ...defines});
+  return addMesh(geometry, {SOLID: 1, ...defines});
 };
 
-// The hook and loose yarn in a lesson picture
-if (params.has('scene')) {
-  const facing = params.has('wrongSide') ? -1 : 1;
-  const turn = (x, y, z) => new THREE.Vector3(x * facing, y, z * facing);
-  const at = (stitch, row, z) => {
+// The hook and loose yarn, as working.js describes them
+const facing = params.has('wrongSide') ? -1 : 1;
+export const spot = {
+  // which way the work goes: 1 if the last stitch made is a higher number
+  side: facing,
+  turn: (x, y, z) => new THREE.Vector3(x * facing, y, z * facing),
+  at: (stitch, row, z) => {
     const u = (stitch - (WIDTH + 1) / 2) * stitchWidth;
     const v = row * rowHeight - length / 2;
     const {p, out} = frameAt(grid, u, v);
     return p.addScaledVector(out, z * facing);
-  };
-  const {strands, hook} = scenes[params.get('scene')]({at, turn});
-  addYarn(
-    strands.map(([, path]) => path),
-    strands.map(([color]) => linear[color]),
-  );
-  if (hook) addSolid(hookGeometry(hook), '#5d7f86', {METAL: 1});
-}
+  },
+};
+let loose = [];
+const setLoose = ({strands = [], hook}) => {
+  for (const mesh of loose) {
+    scene.remove(mesh);
+    mesh.geometry.dispose();
+  }
+  loose = strands.length
+    ? addYarn(
+        strands.map(([, path]) => path),
+        strands.map(([color]) => linear[color]),
+        seededRandom(5),
+      )
+    : [];
+  if (hook) loose.push(addSolid(hookGeometry(hook), '#5d7f86', {METAL: 1}));
+};
+if (params.has('scene')) setLoose(scenes[params.get('scene')](spot));
 
 const backdrop = params.get('backdrop') ?? '#d9cfc0';
 const quad = (corners) => ({
   position: corners.flat(),
-  index: [0, 1, 2, 0, 2, 3],
+  index: facing < 0 && video ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3],
 });
 const S = 400;
-const floor = params.has('scene') ? -0.35 : -0.06;
+const deep = params.has('scene') || params.has('deep');
+const floor = (deep ? -0.35 : -0.06) * (video ? facing : 1);
 if (view === 'worn') {
   addSolid(formGeometry(), '#d8c8ac', {FORM: 1});
   addSolid(
@@ -556,48 +614,61 @@ if (view === 'worn') {
 }
 
 // Camera: aimed at (x, y) in inches, showing `tall` inches from top to bottom.
-const target = new THREE.Vector3(number('x', 0), number('y', 0), 0);
-const tall = number('tall', 10);
 const fov = 14;
-const distance = tall / 2 / Math.tan((fov / 2) * (Math.PI / 180));
-const camera = new THREE.PerspectiveCamera(
-  fov,
-  canvasWidth / canvasHeight,
-  distance * 0.3,
-  distance * 4 + 100,
+const target = new THREE.Vector3();
+const camera = new THREE.PerspectiveCamera(fov, canvasWidth / canvasHeight);
+const aim = ({x = 0, y = 0, tall = 10, tilt = 0, turn = 0}) => {
+  const distance = tall / 2 / Math.tan((fov / 2) * (Math.PI / 180));
+  const a = tilt * (Math.PI / 180);
+  const b = turn * (Math.PI / 180);
+  target.set(x, y, 0);
+  camera.near = distance * 0.3;
+  camera.far = distance * 4 + 100;
+  camera.updateProjectionMatrix();
+  camera.up.set(0, 1, 0);
+  if (params.has('sideways')) camera.up.set(1, 0, 0);
+  if (params.has('upsideDown')) camera.up.set(0, -1, 0);
+  camera.position
+    .set(
+      Math.sin(b) * Math.cos(a),
+      -Math.sin(a),
+      Math.cos(b) * Math.cos(a) * facing,
+    )
+    .multiplyScalar(distance)
+    .add(target);
+  camera.lookAt(target);
+};
+const tall = number('tall', 10);
+aim(
+  Object.fromEntries(
+    ['x', 'y', 'tall', 'tilt', 'turn']
+      .filter((k) => params.has(k))
+      .map((k) => [k, number(k)]),
+  ),
 );
-const tiltAngle = number('tilt', 0) * (Math.PI / 180);
-const turnAngle = number('turn', 0) * (Math.PI / 180);
-camera.up.set(0, 1, 0);
-const eye = new THREE.Vector3(
-  Math.sin(turnAngle) * Math.cos(tiltAngle),
-  -Math.sin(tiltAngle),
-  Math.cos(turnAngle) * Math.cos(tiltAngle),
-);
-if (params.has('sideways')) camera.up.set(1, 0, 0);
-if (params.has('upsideDown')) camera.up.set(0, -1, 0);
-if (params.has('wrongSide')) eye.z *= -1;
-camera.position.copy(target).addScaledVector(eye, distance);
-camera.lookAt(target);
-if (params.has('wrongSide')) scene.children.at(-1).visible = false;
+if (params.has('wrongSide') && !video) scene.children.at(-1).visible = false;
 
 const renderScene = (kind, cam) => {
   scene.traverse((o) => {
     if (o.userData[kind]) o.material = o.userData[kind];
-    if (o.userData.lines) o.visible = kind === 'color' && !params.has('noFuzz');
+    if (o.userData.lines && !o.userData.hidden)
+      o.visible = kind === 'color' && !params.has('noFuzz');
   });
   renderer.render(scene, cam);
 };
 
-const floatTarget = (w, h, depthBuffer) =>
+const floatTarget = (w, h, depthBuffer, options) =>
   new THREE.WebGLRenderTarget(w, h, {
     type: THREE.FloatType,
     minFilter: THREE.NearestFilter,
     magFilter: THREE.NearestFilter,
     depthBuffer,
+    ...options,
   });
-const SHADOW = 4096;
-const shadowTarget = floatTarget(SHADOW, SHADOW, true);
+const SHADOW = number('shadow', 4096);
+const shadowTarget = floatTarget(SHADOW, SHADOW, true, {
+  format: THREE.RedFormat,
+});
 const passTarget = floatTarget(canvasWidth, canvasHeight, true);
 const sumTarget = floatTarget(canvasWidth, canvasHeight, false);
 
@@ -726,15 +797,41 @@ const drawPass = (i) => {
   renderer.render(addPass, camera);
 };
 
-let pass = 0;
-const frame = () => {
-  drawPass(pass++);
-  if (pass % 16 === 0 || pass === passes) {
-    renderer.setRenderTarget(null);
-    develop.children[0].material.uniforms.passes.value = pass;
-    renderer.render(develop, camera);
-  }
-  if (pass < passes) requestAnimationFrame(frame);
-  else window.done = true;
+const show = (count) => {
+  renderer.setRenderTarget(null);
+  develop.children[0].material.uniforms.passes.value = count;
+  renderer.render(develop, camera);
 };
-frame();
+if (!video) {
+  let pass = 0;
+  const frame = () => {
+    drawPass(pass++);
+    if (pass % 16 === 0 || pass === passes) show(pass);
+    if (pass < passes) requestAnimationFrame(frame);
+    else window.done = true;
+  };
+  frame();
+}
+
+// One frame of a video: where the camera is, how many stitches and fringes have
+// been made, and the hook and loose yarn. The light is the same every time, so
+// nothing flickers.
+export const canvas = renderer.domElement;
+export const drawFrame = ({made = Infinity, fringed = Infinity, ...frame}) => {
+  random = seededRandom(1);
+  aim(frame);
+  for (const {userData, geometry} of scene.children)
+    if (userData.list) {
+      const next = userData.list.findIndex((s) => s.order >= made);
+      geometry.instanceCount = next < 0 ? userData.list.length : next;
+    }
+  fringes.forEach((meshes, i) =>
+    meshes.forEach((m) => {
+      m.userData.hidden = i >= fringed;
+      m.visible = !m.userData.hidden;
+    }),
+  );
+  setLoose(frame);
+  for (let i = 0; i < passes; i++) drawPass(i);
+  show(passes);
+};
