@@ -15,7 +15,6 @@ import {
   drawScores,
   drawStatus,
   drawTitle,
-  formatTime,
 } from './screens.js';
 import {goFullScreen} from './fullScreen.js';
 import {getBoards, getPersonalBest, startTiming} from './scores.js';
@@ -69,17 +68,16 @@ const endGame = async () => {
   endedAt = performance.now();
   shareLabel = 'Share';
   const {popped, biggestChain, accuracy} = game;
-  const seconds = Math.floor(game.time);
   const score = {
     name: name.trim() || 'Ninja',
-    seconds,
-    best: getPersonalBest(), // before this game
     popped,
+    seconds: Math.floor(game.time),
+    best: getPersonalBest(), // before this game
     biggestChain,
     accuracy,
   };
   lastScore = score;
-  Object.assign(score, await reportScore(score.name, seconds));
+  Object.assign(score, await reportScore(score.name, popped, score.seconds));
 };
 
 const resume = () => {
@@ -88,9 +86,9 @@ const resume = () => {
 };
 
 const shareScore = () => {
-  const time = formatTime(lastScore.seconds);
+  const {popped} = lastScore;
   onRelease(async () => {
-    const text = `I survived ${time} in Penguin Popper! Can you last longer?`;
+    const text = `I scored ${popped} in Penguin Popper! Can you beat that?`;
     shareLabel = (await share(text)) ?? shareLabel;
   });
 };

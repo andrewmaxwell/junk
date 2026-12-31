@@ -1,8 +1,9 @@
 // The shared leader boards.
 //
-// A score is how long someone survived, so the server can time them itself: it writes down when each
-// game starts, and turns away any time longer than has really gone by since. Faking ten minutes
-// takes ten minutes.
+// A score is how many penguins someone popped. The server can't count those, but it can time the
+// game: it writes down when each one starts, and turns away any time longer than has really gone by
+// since. And only so many penguins show up in that time, so it turns away any score above that.
+import {penguinsBy} from '../game.js';
 import {cleanName} from './nameFilter.js';
 
 const ROWS = 15; // on each board
@@ -36,27 +37,31 @@ const start = async (_, {DB}) => {
 
 const finish = async (request, {DB}) => {
   const body = await request.json().catch(() => null);
-  const {ticket, seconds, name} = body ?? {};
-  if (typeof ticket !== 'string' || !Number.isInteger(seconds) || seconds < 0)
+  const {ticket, popped, seconds, name} = body ?? {};
+  const isCount = (value) => Number.isInteger(value) && value >= 0;
+  if (typeof ticket !== 'string' || !isCount(popped) || !isCount(seconds))
     return reply({error: 'Bad request'}, 400);
+  // the time was rounded down, and the first penguin doesn't wait
+  if (popped > penguinsBy(seconds + 1) + 1)
+    return reply({error: "There weren't that many penguins"}, 403);
 
   // Checking the ticket and using it up in one statement means it can't be used twice.
   const now = Date.now();
   const game = await DB.prepare(
-    `UPDATE games SET seconds = ?1, name = ?2, date = ?3
+    `UPDATE games SET seconds = ?1, name = ?2, date = ?3, popped = ?7
      WHERE ticket = ?4 AND seconds IS NULL
        AND started >= ?3 - ?5 AND started <= ?3 - (?1 - ?6) * 1000
      RETURNING id`,
   )
-    .bind(seconds, cleanName(name), now, ticket, LONGEST_GAME, SLACK)
+    .bind(seconds, cleanName(name), now, ticket, LONGEST_GAME, SLACK, popped)
     .first();
   if (!game) return reply({error: 'That game never happened'}, 403);
 
   const {better, betterThisWeek} = await DB.prepare(
     `SELECT COUNT(*) AS better, COUNT(IIF(date >= ?2, 1, NULL)) AS betterThisWeek
-     FROM games WHERE seconds > ?1`,
+     FROM games WHERE popped > ?1`,
   )
-    .bind(seconds, now - WEEK)
+    .bind(popped, now - WEEK)
     .first();
   return reply({id: game.id, rank: better + 1, weekRank: betterThisWeek + 1});
 };
@@ -64,9 +69,9 @@ const finish = async (request, {DB}) => {
 const scores = async (_, {DB}) => {
   const bestSince = (date) =>
     DB.prepare(
-      `SELECT id, name, seconds, date FROM games
-       WHERE seconds IS NOT NULL AND date >= ?
-       ORDER BY seconds DESC, date LIMIT ?`,
+      `SELECT id, name, popped, seconds, date FROM games
+       WHERE popped IS NOT NULL AND date >= ?
+       ORDER BY popped DESC, date LIMIT ?`,
     ).bind(date, ROWS);
   const [week, allTime] = await DB.batch([
     bestSince(Date.now() - WEEK),

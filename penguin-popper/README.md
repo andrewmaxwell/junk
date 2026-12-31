@@ -6,6 +6,7 @@ The original was a Java applet I wrote in about a week for my senior capstone at
 
 - Aim with the mouse and click to throw a star. It only hurts penguins of its own color, and any of that color huddled together pop in a chain.
 - A star that hits nothing of its color brings 12 more penguins.
+- Your score is how many penguins you pop, but the 12 from a miss don't count.
 - Press the space bar (or click the bomb at the bottom) to throw a bomb next. Popping ten penguins within a second with stars earns another one.
 - Escape pauses.
 - On a phone, the game goes full screen when it starts. Hold it sideways, tap to throw, and tap the bomb to throw a bomb next.
@@ -31,16 +32,18 @@ The penguins don't chase you. You actually push them away, but new ones keep squ
 - If the logo didn't load, the menu crashed.
 - The game froze while it sent your score to the server, and anyone could send a fake one. Now it's sent in the background, and the server checks it.
 
-## Added since 2010
+## Changed since 2010
 
-- Missing says "+12 penguins!" where the star gave up, so you know what it cost.
+- The score was how long you survived. But doing nothing at all survives 87 seconds, longer than most first tries, so now it's how many penguins you pop. The ones a miss brings don't count, because otherwise spraying stars everywhere beats careful aim.
+- The game was 4:3, and now it's 16:9 to suit phones and laptops. The ice has the same area, so it's just as hard.
+- Missing says so where the star gave up, so you know what it cost.
 - The edges of the ice turn red once half your health is gone.
-- When you're trampled, you see your personal best, how many penguins you popped, your biggest chain and your accuracy, and you can share your time.
+- When you're trampled, you see your personal best, how many penguins you popped, your biggest chain and your accuracy, and you can share your score.
 - There's a leader board for the past seven days beside the all-time one.
 
 ## Leader boards
 
-`server/` is a Cloudflare Worker with a D1 database. A score is how long you survived, so the server times you itself: it writes down when each game starts and turns away any time longer than has really gone by. Faking ten minutes takes ten minutes. Rude names are replaced with "Ninja".
+`server/` is a Cloudflare Worker with a D1 database. The server can't count your penguins, but it can time you: it writes down when each game starts and turns away any time longer than has really gone by. Only so many penguins show up in that time, so it turns away any score above that too. Rude names are replaced with "Ninja".
 
 In `server/`, after `npm install`:
 

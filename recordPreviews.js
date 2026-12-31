@@ -25,21 +25,44 @@ const setup = {
   // past the tour that greets a first visit
   langViz: {act: (page) => page.click('#tourSkip')},
   bz: {warmup: 8000}, // let the broken fronts curl up into spirals
-  // a crowd gathering around the ninja, who throws stars in all directions until the page closes
+  // a crowd around the ninja, who throws stars at penguins that match them until the page closes
   'penguin-popper': {
-    warmup: 6000,
+    warmup: 4000,
     act: async (page) => {
+      await page.evaluate(async () => {
+        const {Game, HEIGHT, NINJA, WIDTH} = await import('./game.js');
+        const {step} = Game.prototype;
+        Game.prototype.step = function () {
+          if (!window.game) for (let i = 0; i < 90; i++) this.addPenguin();
+          window.game = this;
+          step.call(this);
+        };
+        const distance = ({x, y}) => Math.hypot(x - NINJA.x, y - NINJA.y);
+        // where to click to hit the closest match, as a fraction of the canvas
+        window.findTarget = () => {
+          const [closest] = window.game.bodies
+            .filter((b) => b.type === 'penguin' && !b.margin && !b.popping)
+            .filter((b) => b.color === window.game.starColor)
+            .sort((a, b) => distance(a) - distance(b));
+          return (
+            closest && {x: closest.x / WIDTH, y: closest.y / (HEIGHT + 20)}
+          );
+        };
+      });
       await page.keyboard.press('Enter');
       const fight = async () => {
-        for (let i = 0; ; i++) {
-          const x = WIDTH / 2 + 160 * Math.cos(i * 2.1);
-          const y = HEIGHT / 2 + 160 * Math.sin(i * 2.1);
-          if (i % 12 === 11) await page.keyboard.press('Space');
-          await page.mouse.click(x, y);
-          await page.waitForTimeout(260);
+        for (;;) {
+          await page.waitForTimeout(350);
+          const target = await page.evaluate(() => window.findTarget());
+          if (!target) continue;
+          const box = await page.locator('canvas').boundingBox();
+          await page.mouse.click(
+            box.x + target.x * box.width,
+            box.y + target.y * box.height,
+          );
         }
       };
-      fight().catch(() => {});
+      fight().catch(() => {}); // the page closed
     },
   },
   // a maze's horns growing, without the hint, the card and the settings

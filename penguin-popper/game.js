@@ -3,8 +3,10 @@
 // Nothing chases the ninja. In fact the ninja pushes penguins away, but new ones keep squeezing in
 // from the edges and shoving the others, until the crowd is packed tightly enough to trample him.
 
-export const WIDTH = 800;
-export const HEIGHT = 580;
+// 16:9 with the status bar, and the same area as the original's 800 by 580, so it takes just as many
+// penguins to fill it.
+export const WIDTH = 928;
+export const HEIGHT = 502;
 export const RADIUS = 25; // of penguins, stars and bombs
 export const NINJA = {x: WIDTH / 2, y: HEIGHT / 2};
 export const COLORS = 4;
@@ -25,6 +27,12 @@ const BOUNCE = 0.5;
 const SPAWN_RATE = 1; // penguins per second at the start
 const SPAWN_GROWTH = 0.03; // and how much that goes up every second
 export const MISS_PENALTY = 12; // penguins that show up when a star hits nothing of its color
+
+// How many penguins have shown up by some time, not counting the ones that misses bring. So this is
+// also the most points anyone could have.
+export const penguinsBy = (time) =>
+  SPAWN_RATE * time + (SPAWN_GROWTH * time ** 2) / 2;
+
 const ENTRY_MARGIN = 2 * RADIUS; // new penguins start behind walls this far outside the real ones
 const ENTRY_SPEED = 30; // how fast those walls close in, and how hard they nudge
 
@@ -89,7 +97,7 @@ export class Game {
     this.armAngle = 0;
     this.spawnDue = 0;
     this.recentPops = []; // when each one happened
-    this.popped = 0;
+    this.popped = 0; // the score
     this.biggestChain = 0;
     this.hits = 0; // stars that popped something
     this.misses = []; // where and when each of the others gave up
@@ -229,7 +237,7 @@ export class Game {
 
   pop(penguin) {
     penguin.dead = true;
-    this.popped++;
+    if (penguin.counts) this.popped++;
     this.playSound('pop');
     this.burst(penguin, 1 / 11);
   }
@@ -253,7 +261,7 @@ export class Game {
 
   miss({x, y}) {
     this.misses.push({x, y, time: this.time});
-    for (let i = 0; i < MISS_PENALTY; i++) this.addPenguin();
+    for (let i = 0; i < MISS_PENALTY; i++) this.addPenguin(false);
   }
 
   countChain(chain) {
@@ -341,8 +349,9 @@ export class Game {
     for (; this.spawnDue > 0; this.spawnDue--) this.addPenguin();
   }
 
-  // Just outside a random edge.
-  addPenguin() {
+  // Just outside a random edge. The ones a miss brings don't count toward the score, or else missing
+  // on purpose would be the best way to play.
+  addPenguin(counts = true) {
     const color = randomColor();
     const edge = Math.floor(Math.random() * 4);
     const along = Math.random();
@@ -355,6 +364,7 @@ export class Game {
     this.bodies.push({
       ...makeBody('penguin', color, x, y),
       margin: ENTRY_MARGIN,
+      counts,
     });
   }
 

@@ -10,7 +10,7 @@ const CENTER = WIDTH / 2;
 const logo = new Image();
 logo.src = new URL('logo.png', import.meta.url);
 
-export const formatTime = (seconds) => {
+const formatTime = (seconds) => {
   const whole = Math.floor(seconds);
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 };
@@ -31,13 +31,13 @@ const formatAge = (date) => {
 // Draws the logo and instructions. Returns where to put what goes under them.
 const drawIntro = (ui) => {
   if (logo.complete && logo.naturalWidth)
-    ui.ctx.drawImage(logo, CENTER - logo.width / 2, 35);
+    ui.ctx.drawImage(logo, CENTER - logo.width / 2, 10);
   ui.setFont(24);
   return ui.paragraph(
-    `How long can you survive? Defend yourself from the onslaught of penguins by hitting them with like-colored ninja stars. ${TOUCH ? 'Tap the bomb below' : 'Press the space bar'} for bombs!`,
+    `How many can you pop? Defend yourself from the onslaught of penguins by hitting them with like-colored ninja stars. ${TOUCH ? 'Tap the bomb below' : 'Press the space bar'} for bombs!`,
     CENTER,
-    HEIGHT / 2 + 50,
-    400,
+    320,
+    600,
     DARK_BLUE,
   );
 };
@@ -69,31 +69,30 @@ export const drawPaused = (
   ui,
   {soundOn, onResume, onRestart, onSound, onQuit},
 ) => {
-  let y = drawIntro(ui);
-  for (const [text, onClick] of [
+  const y = drawIntro(ui) + 30;
+  [
     ['resume', onResume],
     ['restart', onRestart],
     [soundOn ? 'sound off' : 'sound on', onSound],
     ['quit', onQuit],
-  ]) {
-    ui.centeredButton(text, CENTER, y, onClick);
-    y += ui.lineHeight() + 1;
-  }
+  ].forEach(([text, onClick], i) =>
+    ui.centeredButton(text, (WIDTH * (i + 1)) / 5, y, onClick),
+  );
 };
 
 const rankLabel = ({rank, localRank}) =>
   localRank ? `Rank here: ${localRank}` : `Rank: ${rank ?? '...'}`;
 
-const describeBest = ({seconds, best}) => {
-  if (best === undefined) return 'Now you have a time to beat!';
-  return seconds > best
-    ? `New personal best! It was ${formatTime(best)}.`
-    : `Your best: ${formatTime(best)}`;
+const describeBest = ({popped, best}) => {
+  if (best === undefined) return 'Now you have a score to beat!';
+  return popped > best
+    ? `New personal best! It was ${best}.`
+    : `Your best: ${best}`;
 };
 
-const describeGame = ({popped, biggestChain, accuracy}) =>
+const describeGame = ({seconds, biggestChain, accuracy}) =>
   [
-    `Penguins popped: ${popped}`,
+    `Time: ${formatTime(seconds)}`,
     `Biggest chain: ${biggestChain}`,
     `Accuracy: ${isNaN(accuracy) ? '-' : `${Math.round(accuracy * 100)}%`}`,
   ].join('     ');
@@ -105,46 +104,39 @@ export const drawGameOver = (
   ui.ctx.fillStyle = SHADOW;
   ui.ctx.fillRect(0, 0, WIDTH, HEIGHT);
   ui.setFont(42);
-  const y = HEIGHT / 3;
-  ui.centered("You've been trampled. You dead.", CENTER, y, 'white');
+  ui.centered("You've been trampled. You dead.", CENTER, 110, 'white');
   ui.centered(
-    `Final Time: ${formatTime(score.seconds)}   ${rankLabel(score)}`,
+    `Score: ${score.popped}   ${rankLabel(score)}`,
     CENTER,
-    y + ui.lineHeight() + 5,
+    170,
     'white',
   );
   ui.setFont(24);
-  const smallY = y + 103;
-  ui.centered(describeBest(score), CENTER, smallY, 'white');
-  ui.centered(
-    describeGame(score),
-    CENTER,
-    smallY + ui.lineHeight() + 5,
-    'white',
-  );
+  ui.centered(describeBest(score), CENTER, 215, 'white');
+  ui.centered(describeGame(score), CENTER, 250, 'white');
   if (!showButtons) return;
   ui.setFont(42);
-  const buttonY = 2 * y + 20;
-  ui.centeredButton('Try Again', CENTER, buttonY, onRestart);
-  ui.centeredButton('Leader Boards', CENTER, buttonY + 60, onScores);
-  ui.centeredButton(shareLabel, CENTER, buttonY + 120, onShare);
+  ui.centeredButton('Try Again', CENTER, 325, onRestart);
+  ui.centeredButton('Leader Boards', CENTER, 385, onScores);
+  ui.centeredButton(shareLabel, CENTER, 445, onShare);
 };
 
 const ROWS = 15; // on each board
-const BOARD_TOP = 100;
-const ROW_HEIGHT = 27;
+const BOARD_TOP = 78;
+const ROW_HEIGHT = 23.5;
 
 // only scores from the server have ids
 const isSame = (a, b) => !!b && (a.id ? a.id === b.id : a.date === b.date);
 
-const drawScore = (ui, {name, seconds, date}, x, y, highlighted) => {
+const drawScore = (ui, {name, popped, seconds, date}, x, y, highlighted) => {
   if (highlighted) {
     ui.ctx.fillStyle = ORANGE;
-    ui.ctx.fillRect(x - 10, y - 19, CENTER - 40, ROW_HEIGHT);
+    ui.ctx.fillRect(x - 10, y - 17, CENTER - 30, ROW_HEIGHT);
   }
-  ui.text(formatTime(seconds), x, y, DARK_BLUE);
-  ui.text(name, x + 80, y, DARK_BLUE, 115);
-  ui.text(formatAge(date), x + 205, y, DARK_BLUE);
+  ui.text(popped, x, y, DARK_BLUE);
+  ui.text(name, x + 60, y, DARK_BLUE, 125);
+  ui.text(formatTime(seconds), x + 200, y, DARK_BLUE);
+  ui.text(formatAge(date), x + 265, y, DARK_BLUE);
 };
 
 // Boards go side by side. Your last score is highlighted, and goes underneath any board it's too low
@@ -152,15 +144,15 @@ const drawScore = (ui, {name, seconds, date}, x, y, highlighted) => {
 export const drawScores = (ui, {boards, lastScore, onBack}) => {
   const rowY = (row) => BOARD_TOP + ROW_HEIGHT * row;
   ui.setFont(42);
-  ui.centered('Leader Boards', CENTER, 5 + ui.lineHeight(), DARK_BLUE);
+  ui.centered('Leader Boards', CENTER, 45, DARK_BLUE);
   ui.setFont(18);
   if (!boards) ui.centered('Loading...', CENTER, HEIGHT / 2, DARK_BLUE);
   boards?.forEach(({title, scores, rank}, column) => {
-    const x = column ? CENTER : 30;
+    const x = column ? CENTER + 20 : 30;
     const shown = scores.slice(0, ROWS);
     ui.text(title, x, rowY(0), DARK_BLUE);
     if (!shown.length)
-      ui.text('Nobody has been trampled yet.', x, rowY(1), DARK_BLUE);
+      ui.text('Nobody has popped a penguin yet.', x, rowY(1), DARK_BLUE);
     shown.forEach((score, i) =>
       drawScore(ui, score, x, rowY(i + 1), isSame(score, lastScore)),
     );
@@ -175,7 +167,7 @@ export const drawScores = (ui, {boards, lastScore, onBack}) => {
       );
   });
   ui.setFont(24);
-  ui.centeredButton('back', CENTER, HEIGHT - 10, onBack);
+  ui.centeredButton('back', CENTER, HEIGHT - 8, onBack);
 };
 
 export const drawBar = ({ctx}) => {
@@ -193,7 +185,7 @@ export const drawMisses = (ui, {misses, time}) => {
     if (age > 1) continue;
     ui.ctx.globalAlpha = Math.min(1, 2 - 2 * age);
     const y = Math.min(HEIGHT - 10, Math.max(60, miss.y)) - 25 * age;
-    ui.outlined(`+${MISS_PENALTY} penguins!`, miss.x, y, WIDTH);
+    ui.outlined(`Missed! ${MISS_PENALTY} more, no points`, miss.x, y, WIDTH);
   }
   ui.ctx.globalAlpha = 1;
 };
@@ -214,10 +206,10 @@ export const drawStatus = (ui, {game, onPause, onBomb}) => {
     ctx.fillRect(x, HEIGHT + 2, 2, BAR_HEIGHT - 4);
   ui.text(`${health}%`, x + 3, baseline, COLORS[1]);
 
-  const time = `Time: ${formatTime(game.time)}`;
+  const score = `Score: ${game.popped}   Time: ${formatTime(game.time)}`;
   const bombs = `x${game.bombs}`;
-  x = WIDTH - ui.width(time) - 15;
-  ui.text(time, x, baseline, 'white');
+  x = WIDTH - ui.width(score) - 15;
+  ui.text(score, x, baseline, 'white');
   x -= ui.width(bombs) + 15;
   ui.text(bombs, x, baseline, 'white');
   // a new bomb starts out huge at the top of the screen and falls into place

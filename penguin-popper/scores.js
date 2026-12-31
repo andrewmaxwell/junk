@@ -20,32 +20,35 @@ const request = async (path, body) => {
 };
 
 const getLocalScores = () => {
-  const scores = load('scores', []);
+  const scores = load('popped', []);
   return Array.isArray(scores) ? scores : [];
 };
 
 const addLocalScore = (score) => {
   const scores = [...getLocalScores(), score].sort(
-    (a, b) => b.seconds - a.seconds,
+    (a, b) => b.popped - a.popped,
   );
-  save('scores', scores.slice(0, KEPT));
+  save('popped', scores.slice(0, KEPT));
   return scores.indexOf(score) + 1;
 };
 
-// The longest anyone has survived in this browser, in seconds, or undefined.
-export const getPersonalBest = () => getLocalScores()[0]?.seconds;
+// The most anyone has popped in this browser, or undefined.
+export const getPersonalBest = () => getLocalScores()[0]?.popped;
 
-// Tells the server a game is starting, so it can vouch for the time later. Returns a function that
+// Tells the server a game is starting, so it can vouch for the score later. Returns a function that
 // reports how the game ended and gives back the score with its ranks, where 1 is the best. If it
 // never got to the server, it only has a localRank, among this browser's scores.
 export const startTiming = () => {
   const starting = request('/start', {}).catch(() => null);
-  return async (name, seconds) => {
-    const score = {name, seconds, date: Date.now()};
+  return async (name, popped, seconds) => {
+    const score = {name, popped, seconds, date: Date.now()};
     const localRank = addLocalScore(score);
     try {
       const {ticket} = await starting;
-      return {...score, ...(await request('/finish', {ticket, name, seconds}))};
+      return {
+        ...score,
+        ...(await request('/finish', {ticket, name, popped, seconds})),
+      };
     } catch {
       return {...score, localRank};
     }
