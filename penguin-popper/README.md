@@ -9,7 +9,7 @@ The original was a Java applet I wrote in about a week for my senior capstone at
 - Your score is how many penguins you pop, but the 12 from a miss don't count.
 - Press the space bar (or click the bomb at the bottom) to throw a bomb next. Popping ten penguins within a second with stars earns another one.
 - Escape pauses.
-- On a phone, the game goes full screen when it starts. Hold it sideways, tap to throw, and tap the bomb to throw a bomb next.
+- On a phone, hold it sideways (it works even with rotation locked), tap to throw, and tap the bomb to throw a bomb next. The game goes full screen when it starts, except on iPhones, which don't allow it.
 
 The penguins don't chase you. You actually push them away, but new ones keep squeezing in from the edges until the crowd is packed tightly enough to trample you.
 

@@ -2,8 +2,8 @@
 
 import {TOUCH} from './ui.js';
 
-// Fills a phone's screen, sideways, since the browser's own bars leave so little of it. iPhones
-// don't allow this, so there it does nothing.
+// Hides the browser's own bars on a phone, and turns the page sideways even if rotation is locked.
+// iPhones don't allow this, so there index.html lays the game on its side instead.
 export const goFullScreen = async () => {
   if (!TOUCH || document.fullscreenElement) return;
   try {
