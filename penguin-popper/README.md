@@ -19,6 +19,7 @@ The penguins don't chase you. You actually push them away, but new ones keep squ
 - `screens.js` has the menus, leader boards and status bar, built from the text and buttons in `ui.js`.
 - `sounds.js` plays the original sound effects.
 - `scores.js` gets the leader boards from the server in `server/`, or from this browser when the server can't be reached.
+- `share.js` sends your score through the phone's share menu, or copies it on a computer.
 - `main.js` ties it together: which screen is showing, the clock, the mouse and the keyboard.
 
 ## Fixed since 2010
@@ -28,6 +29,13 @@ The penguins don't chase you. You actually push them away, but new ones keep squ
 - The instructions promised a bomb for ten penguins, but it took eleven.
 - If the logo didn't load, the menu crashed.
 - The game froze while it sent your score to the server, and anyone could send a fake one. Now it's sent in the background, and the server checks it.
+
+## Added since 2010
+
+- Missing says "+12 penguins!" where the star gave up, so you know what it cost.
+- The edges of the ice turn red once half your health is gone.
+- When you're trampled, you see your personal best, how many penguins you popped, your biggest chain and your accuracy, and you can share your time.
+- There's a leader board for the past seven days beside the all-time one.
 
 ## Leader boards
 

@@ -44,6 +44,17 @@ export class Ui {
     this.text(text, x - this.width(text) / 2, y, color);
   }
 
+  // Stands out against anything, and stays between the left and right edges.
+  outlined(text, x, y, right) {
+    const width = this.width(text);
+    const left = Math.min(right - width - 5, Math.max(5, x - width / 2));
+    this.ctx.strokeStyle = DARK_BLUE;
+    this.ctx.lineWidth = 5;
+    this.ctx.lineJoin = 'round';
+    this.ctx.strokeText(text, left, y);
+    this.text(text, left, y, 'white');
+  }
+
   // Breaks lines at the first space past minWidth. Returns where the next line would go.
   paragraph(text, x, y, minWidth, color) {
     let line = '';

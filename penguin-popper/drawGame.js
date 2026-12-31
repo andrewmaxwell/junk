@@ -1,5 +1,13 @@
 // Draws the ice and everything on it.
-import {HAND_DISTANCE, HEIGHT, NINJA, RADIUS, STEP, WIDTH} from './game.js';
+import {
+  HAND_DISTANCE,
+  HEIGHT,
+  MAX_HEALTH,
+  NINJA,
+  RADIUS,
+  STEP,
+  WIDTH,
+} from './game.js';
 import * as art from './art.js';
 import {ORANGE} from './ui.js';
 
@@ -18,6 +26,20 @@ export const drawIce = (ctx) => {
   ctx.fillRect(0, 0, WIDTH, HEIGHT + BAR_HEIGHT);
   drawShape(ctx, art.surface, 0, HEIGHT - BAR_HEIGHT, HEIGHT / 2);
   drawShape(ctx, art.surface, WIDTH, BAR_HEIGHT, HEIGHT / 2, Math.PI);
+};
+
+// Reddens the edges of the ice once half the health is gone. It goes under the penguins, because a
+// white one tinted red would look like a pink one.
+export const drawDanger = (ctx, health) => {
+  const danger = 1 - Math.max(0, health) / (MAX_HEALTH / 2);
+  if (danger <= 0) return;
+  const pulse = 0.85 + 0.15 * Math.sin(performance.now() / 200);
+  const {x, y} = NINJA;
+  const gradient = ctx.createRadialGradient(x, y, HEIGHT / 4, x, y, WIDTH / 2);
+  gradient.addColorStop(0, 'rgba(255, 0, 0, 0)');
+  gradient.addColorStop(1, `rgba(255, 0, 0, ${(0.15 + 0.3 * danger) * pulse})`);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
 };
 
 // `ahead` is how far the screen is past the last step, from 0 to 1. Things are drawn that far

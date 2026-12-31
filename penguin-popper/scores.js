@@ -32,8 +32,11 @@ const addLocalScore = (score) => {
   return scores.indexOf(score) + 1;
 };
 
+// The longest anyone has survived in this browser, in seconds, or undefined.
+export const getPersonalBest = () => getLocalScores()[0]?.seconds;
+
 // Tells the server a game is starting, so it can vouch for the time later. Returns a function that
-// reports how the game ended and gives back the score with its rank, where 1 is the best.
+// reports how the game ended and gives back the score with its ranks, where 1 is the best.
 export const startTiming = () => {
   const starting = request('/start', {}).catch(() => null);
   return async (name, seconds) => {
@@ -48,11 +51,20 @@ export const startTiming = () => {
   };
 };
 
-// Returns the best scores, and whether they had to come from this browser.
-export const getBoard = async () => {
+// Returns the boards to show, side by side. `rank` is which of a score's ranks goes with each.
+export const getBoards = async () => {
   try {
-    return {...(await request('/scores')), offline: false};
+    const {week, scores} = await request('/scores');
+    return [
+      {title: 'This Week', scores: week, rank: 'weekRank'},
+      {title: 'All Time', scores, rank: 'rank'},
+    ];
   } catch {
-    return {scores: getLocalScores(), offline: true};
+    return [
+      {
+        title: "Can't reach the server, so these are just from this browser:",
+        scores: getLocalScores(),
+      },
+    ];
   }
 };

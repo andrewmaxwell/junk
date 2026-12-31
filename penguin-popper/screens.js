@@ -1,6 +1,6 @@
 // Everything drawn over the ice: the menus, the leader boards and the status bar. Each of these
 // gets the Ui to draw with, what to show, and what its buttons do.
-import {HEIGHT, RADIUS, WIDTH} from './game.js';
+import {HEIGHT, MISS_PENALTY, RADIUS, WIDTH} from './game.js';
 import {bomb1, drawShape} from './art.js';
 import {BAR_HEIGHT, COLORS, SHADOW} from './drawGame.js';
 import {DARK_BLUE, ORANGE, TOUCH} from './ui.js';
@@ -10,7 +10,7 @@ const CENTER = WIDTH / 2;
 const logo = new Image();
 logo.src = new URL('logo.png', import.meta.url);
 
-const formatTime = (seconds) => {
+export const formatTime = (seconds) => {
   const whole = Math.floor(seconds);
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 };
@@ -87,7 +87,24 @@ const rankLabel = ({id, rank}) => {
   return id ? `Rank: ${rank}` : `Rank here: ${rank}`;
 };
 
-export const drawGameOver = (ui, {score, showButtons, onRestart, onScores}) => {
+const describeBest = ({seconds, best}) => {
+  if (best === undefined) return 'Now you have a time to beat!';
+  return seconds > best
+    ? `New personal best! It was ${formatTime(best)}.`
+    : `Your best: ${formatTime(best)}`;
+};
+
+const describeGame = ({popped, biggestChain, accuracy}) =>
+  [
+    `Penguins popped: ${popped}`,
+    `Biggest chain: ${biggestChain}`,
+    `Accuracy: ${isNaN(accuracy) ? '-' : `${Math.round(accuracy * 100)}%`}`,
+  ].join('     ');
+
+export const drawGameOver = (
+  ui,
+  {score, showButtons, shareLabel, onRestart, onScores, onShare},
+) => {
   ui.ctx.fillStyle = SHADOW;
   ui.ctx.fillRect(0, 0, WIDTH, HEIGHT);
   ui.setFont(42);
@@ -99,13 +116,25 @@ export const drawGameOver = (ui, {score, showButtons, onRestart, onScores}) => {
     y + ui.lineHeight() + 5,
     'white',
   );
+  ui.setFont(24);
+  const smallY = y + 103;
+  ui.centered(describeBest(score), CENTER, smallY, 'white');
+  ui.centered(
+    describeGame(score),
+    CENTER,
+    smallY + ui.lineHeight() + 5,
+    'white',
+  );
   if (!showButtons) return;
-  ui.centeredButton('Try Again', CENTER, 2 * y, onRestart);
-  ui.centeredButton('Leader Boards', CENTER, 2 * y + 60, onScores);
+  ui.setFont(42);
+  const buttonY = 2 * y + 20;
+  ui.centeredButton('Try Again', CENTER, buttonY, onRestart);
+  ui.centeredButton('Leader Boards', CENTER, buttonY + 60, onScores);
+  ui.centeredButton(shareLabel, CENTER, buttonY + 120, onShare);
 };
 
-const ROWS = 15; // in each of two columns
-const BOARD_TOP = 102;
+const ROWS = 15; // on each board
+const BOARD_TOP = 100;
 const ROW_HEIGHT = 27;
 
 // only scores from the server have ids
@@ -121,49 +150,33 @@ const drawScore = (ui, {name, seconds, date}, x, y, highlighted) => {
   ui.text(formatAge(date), x + 205, y, DARK_BLUE);
 };
 
-// Your last score is highlighted. If it's too low for the board, it goes underneath.
-export const drawScores = (ui, {scores, offline, lastScore, onBack}) => {
+// Boards go side by side. Your last score is highlighted, and goes underneath any board it's too low
+// for.
+export const drawScores = (ui, {boards, lastScore, onBack}) => {
+  const rowY = (row) => BOARD_TOP + ROW_HEIGHT * row;
   ui.setFont(42);
   ui.centered('Leader Boards', CENTER, 5 + ui.lineHeight(), DARK_BLUE);
   ui.setFont(18);
-  const left = 30;
-  const bottom = BOARD_TOP + ROW_HEIGHT * ROWS;
-  const shown = scores?.slice(0, 2 * ROWS) ?? [];
-  shown.forEach((score, i) =>
-    drawScore(
-      ui,
-      score,
-      i < ROWS ? left : CENTER,
-      BOARD_TOP + ROW_HEIGHT * (i % ROWS),
-      isSame(score, lastScore),
-    ),
-  );
-  if (!shown.length)
-    ui.centered(
-      scores ? 'Nobody has been trampled yet.' : 'Loading...',
-      CENTER,
-      HEIGHT / 2,
-      DARK_BLUE,
+  if (!boards) ui.centered('Loading...', CENTER, HEIGHT / 2, DARK_BLUE);
+  boards?.forEach(({title, scores, rank}, column) => {
+    const x = column ? CENTER : 30;
+    const shown = scores.slice(0, ROWS);
+    ui.text(title, x, rowY(0), DARK_BLUE);
+    if (!shown.length)
+      ui.text('Nobody has been trampled yet.', x, rowY(1), DARK_BLUE);
+    shown.forEach((score, i) =>
+      drawScore(ui, score, x, rowY(i + 1), isSame(score, lastScore)),
     );
-  if (offline)
-    ui.centered(
-      "Can't reach the server, so these are just from this browser.",
-      CENTER,
-      bottom,
-      DARK_BLUE,
-    );
-  else if (
-    scores &&
-    lastScore?.id &&
-    !shown.some((score) => isSame(score, lastScore))
-  )
-    drawScore(
-      ui,
-      {...lastScore, name: `${lastScore.name} (#${lastScore.rank})`},
-      left,
-      bottom,
-      true,
-    );
+    const lastRank = lastScore?.[rank];
+    if (lastRank && !shown.some((score) => isSame(score, lastScore)))
+      drawScore(
+        ui,
+        {...lastScore, name: `${lastScore.name} (#${lastRank})`},
+        x,
+        rowY(ROWS + 1),
+        true,
+      );
+  });
   ui.setFont(24);
   ui.centeredButton('back', CENTER, HEIGHT - 10, onBack);
 };
@@ -171,6 +184,21 @@ export const drawScores = (ui, {scores, offline, lastScore, onBack}) => {
 export const drawBar = ({ctx}) => {
   ctx.fillStyle = SHADOW;
   ctx.fillRect(0, HEIGHT, WIDTH, BAR_HEIGHT);
+};
+
+const MISS_SHOWN = 1.5; // seconds
+
+// Says what missing just cost, where the star gave up.
+export const drawMisses = (ui, {misses, time}) => {
+  ui.setFont(24);
+  for (const miss of misses) {
+    const age = (time - miss.time) / MISS_SHOWN;
+    if (age > 1) continue;
+    ui.ctx.globalAlpha = Math.min(1, 2 - 2 * age);
+    const y = Math.min(HEIGHT - 10, Math.max(60, miss.y)) - 25 * age;
+    ui.outlined(`+${MISS_PENALTY} penguins!`, miss.x, y, WIDTH);
+  }
+  ui.ctx.globalAlpha = 1;
 };
 
 export const drawStatus = (ui, {game, onPause, onBomb}) => {

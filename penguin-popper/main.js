@@ -2,6 +2,7 @@ import {Game, HEIGHT, NINJA, STEP, WIDTH} from './game.js';
 import {
   BAR_HEIGHT,
   drawBodies,
+  drawDanger,
   drawIce,
   drawNinja,
   drawParticles,
@@ -9,12 +10,15 @@ import {
 import {
   drawBar,
   drawGameOver,
+  drawMisses,
   drawPaused,
   drawScores,
   drawStatus,
   drawTitle,
+  formatTime,
 } from './screens.js';
-import {getBoard, startTiming} from './scores.js';
+import {getBoards, getPersonalBest, startTiming} from './scores.js';
+import {share} from './share.js';
 import {Sounds} from './sounds.js';
 import {load, save} from './storage.js';
 import {TOUCH, Ui} from './ui.js';
@@ -33,9 +37,10 @@ let screen = 'title'; // or 'playing', 'paused', 'gameOver' or 'scores'
 let game;
 let reportScore; // tells the leader boards how this game ended
 let name = String(load('name', '')).slice(0, MAX_NAME_LENGTH);
-let lastScore; // from the latest game to end, with its rank once that's known
+let lastScore; // from the latest game to end, with its ranks once they're known
 let endedAt;
-let board; // undefined while it loads
+let boards; // undefined while they load
+let shareLabel;
 
 const goTo = (next) => () => {
   screen = next;
@@ -49,17 +54,39 @@ const start = () => {
 
 const showScores = async () => {
   screen = 'scores';
-  board = undefined;
-  board = await getBoard();
+  boards = undefined;
+  boards = await getBoards();
 };
 
 const endGame = async () => {
   screen = 'gameOver';
   endedAt = performance.now();
+  shareLabel = 'Share';
+  const {popped, biggestChain, accuracy} = game;
   const seconds = Math.floor(game.time);
-  const score = {name: name.trim() || 'Ninja', seconds};
+  const score = {
+    name: name.trim() || 'Ninja',
+    seconds,
+    best: getPersonalBest(), // before this game
+    popped,
+    biggestChain,
+    accuracy,
+  };
   lastScore = score;
   Object.assign(score, await reportScore(score.name, seconds));
+};
+
+const shareScore = () => {
+  const time = formatTime(lastScore.seconds);
+  // Phones only allow this once the finger lifts.
+  addEventListener(
+    'pointerup',
+    async () => {
+      const text = `I survived ${time} in Penguin Popper! Can you last longer?`;
+      shareLabel = (await share(text)) ?? shareLabel;
+    },
+    {once: true},
+  );
 };
 
 const rename = (newName) => {
@@ -111,10 +138,12 @@ const drawScreen = {
     drawGameOver(ui, {
       score: lastScore,
       showButtons: performance.now() > endedAt + GAME_OVER_PAUSE,
+      shareLabel,
       onRestart: start,
       onScores: showScores,
+      onShare: shareScore,
     }),
-  scores: () => drawScores(ui, {...board, lastScore, onBack: goTo('title')}),
+  scores: () => drawScores(ui, {boards, lastScore, onBack: goTo('title')}),
 };
 
 const draw = (ahead) => {
@@ -127,11 +156,15 @@ const draw = (ahead) => {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ui.startFrame();
   drawIce(ctx);
+  if (screen === 'playing') drawDanger(ctx, game.health);
   if (screen === 'playing' || screen === 'gameOver') {
     drawBodies(ctx, game.bodies, ahead);
     drawParticles(ctx, game.particles, ahead);
   }
-  if (screen === 'playing') drawNinja(ctx, game);
+  if (screen === 'playing') {
+    drawNinja(ctx, game);
+    drawMisses(ui, game);
+  }
   drawBar(ui);
   drawScreen[screen]();
 };

@@ -13,7 +13,7 @@ export const COLORS = 4;
 // exactly that rate gives the same feel on any screen.
 export const STEP = 1 / 50;
 
-const MAX_HEALTH = 100;
+export const MAX_HEALTH = 100;
 const TRAMPLE_DAMAGE = 50; // health per second, for each penguin touching the ninja
 const TOUCHING = 2 * RADIUS;
 
@@ -24,7 +24,7 @@ const BOUNCE = 0.5;
 
 const SPAWN_RATE = 1; // penguins per second at the start
 const SPAWN_GROWTH = 0.03; // and how much that goes up every second
-const MISS_PENALTY = 12; // penguins that show up when a star hits nothing of its color
+export const MISS_PENALTY = 12; // penguins that show up when a star hits nothing of its color
 const ENTRY_MARGIN = 2 * RADIUS; // new penguins start behind walls this far outside the real ones
 const ENTRY_SPEED = 30; // how fast those walls close in, and how hard they nudge
 
@@ -68,6 +68,7 @@ const makeBody = (type, color, x, y, vx = 0, vy = 0) => ({
   waddle: 1, // which way it's leaning
   life: THROW_LIFE, // seconds left, once it's thrown or popping
   popping: false,
+  chain: null, // the chain it's popping in, or for a star, the one it starts
   dead: false,
 });
 
@@ -88,10 +89,19 @@ export class Game {
     this.armAngle = 0;
     this.spawnDue = 0;
     this.recentPops = []; // when each one happened
+    this.popped = 0;
+    this.biggestChain = 0;
+    this.hits = 0; // stars that popped something
+    this.misses = []; // where and when each of the others gave up
   }
 
   get over() {
     return this.health <= 0;
+  }
+
+  // from 0 to 1, or NaN if no star has landed yet
+  get accuracy() {
+    return this.hits / (this.hits + this.misses.length);
   }
 
   throw() {
@@ -172,8 +182,9 @@ export class Game {
         const matching = a.type !== 'bomb' && a.color === b.color;
 
         if (matching && ((thrown && touching) || a.popping || b.popping)) {
-          this.startPopping(a);
-          this.startPopping(b);
+          const chain = a.chain ?? b.chain;
+          this.startPopping(a, chain);
+          this.startPopping(b, chain);
         }
         if (!touching) continue;
         // a star goes straight through penguins of its own color
@@ -198,9 +209,10 @@ export class Game {
     b.vy -= dy / STEP;
   }
 
-  startPopping(body) {
+  startPopping(body, chain) {
     if (body.popping) return;
     body.popping = true;
+    body.chain = chain;
     body.life = POP_DELAY;
   }
 
@@ -217,6 +229,7 @@ export class Game {
 
   pop(penguin) {
     penguin.dead = true;
+    this.popped++;
     this.playSound('pop');
     this.burst(penguin, 1 / 11);
   }
@@ -228,12 +241,24 @@ export class Game {
       body.life -= STEP;
     } else if (body.type === 'penguin') {
       this.pop(body);
+      this.countChain(body.chain);
       this.countCombo();
     } else {
       body.dead = true;
-      if (body.type === 'star' && !body.popping)
-        for (let i = 0; i < MISS_PENALTY; i++) this.addPenguin();
+      if (body.type !== 'star') return;
+      if (body.popping) this.hits++;
+      else this.miss(body);
     }
+  }
+
+  miss({x, y}) {
+    this.misses.push({x, y, time: this.time});
+    for (let i = 0; i < MISS_PENALTY; i++) this.addPenguin();
+  }
+
+  countChain(chain) {
+    chain.size++;
+    this.biggestChain = Math.max(this.biggestChain, chain.size);
   }
 
   // Only pops from stars count. Otherwise one bomb would pay for the next.
@@ -283,8 +308,8 @@ export class Game {
   release() {
     const x = Math.cos(this.aim);
     const y = Math.sin(this.aim);
-    this.bodies.push(
-      makeBody(
+    this.bodies.push({
+      ...makeBody(
         this.bombReady ? 'bomb' : 'star',
         this.starColor,
         NINJA.x + x * HAND_DISTANCE,
@@ -292,7 +317,8 @@ export class Game {
         x * THROW_SPEED,
         y * THROW_SPEED,
       ),
-    );
+      chain: {size: 0},
+    });
     if (this.bombReady) this.bombs--;
     else this.playSound('swoosh');
     this.bombReady = false;
