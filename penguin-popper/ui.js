@@ -5,6 +5,9 @@ export const ORANGE = '#ffbb00';
 // so probably no keyboard
 export const TOUCH = matchMedia('(pointer: coarse)').matches;
 
+// How far off a click can be. Fingers are bigger than buttons, especially on a phone.
+const REACH = TOUCH ? 35 : 0;
+
 const FONT = 'Futura, Jost, "Century Gothic", "Trebuchet MS", sans-serif';
 
 export class Ui {
@@ -76,13 +79,24 @@ export class Ui {
     this.buttons.push({area, onClick});
   }
 
-  // Clicks whatever button is under the pointer. Returns whether there was one.
+  // Clicks the button at the pointer, if there is one, and returns whether there was.
   click() {
-    const button = this.buttons.find((b) => contains(b.area, this.pointer));
-    button?.onClick();
-    return !!button;
+    const [closest] = this.buttons
+      .map((button) => ({
+        ...button,
+        distance: distanceTo(button.area, this.pointer),
+      }))
+      .filter(({distance}) => distance <= REACH)
+      .sort((a, b) => a.distance - b.distance);
+    closest?.onClick();
+    return !!closest;
   }
 }
 
-const contains = ({x, y, width, height}, point) =>
-  point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
+const distanceTo = ({x, y, width, height}, point) =>
+  Math.hypot(
+    Math.max(x - point.x, 0, point.x - x - width),
+    Math.max(y - point.y, 0, point.y - y - height),
+  );
+
+const contains = (area, point) => distanceTo(area, point) === 0;

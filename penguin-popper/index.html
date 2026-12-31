@@ -16,11 +16,31 @@
         width: min(100vw, 100dvh * 4 / 3);
         aspect-ratio: 4 / 3;
         touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      p {
+        display: none;
+        margin: 1em;
+        font: 20px Futura, Jost, 'Century Gothic', 'Trebuchet MS', sans-serif;
+        color: #264a80;
+        text-align: center;
+      }
+      @media (pointer: coarse) and (orientation: portrait) {
+        body {
+          align-content: center;
+        }
+        p {
+          display: block;
+        }
       }
     </style>
   </head>
   <body>
     <canvas></canvas>
+    <p>Turn your phone sideways for bigger penguins!</p>
     <script type="module" src="main.js"></script>
   </body>
 </html>

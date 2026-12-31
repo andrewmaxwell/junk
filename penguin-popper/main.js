@@ -162,6 +162,7 @@ canvas.addEventListener('pointerdown', (event) => {
   aiming = !ui.click() && screen === 'playing';
 });
 canvas.addEventListener('pointerup', () => {
+  sounds.unlock(); // for touchscreens, where touching down isn't enough
   if (aiming && screen === 'playing') game.throw();
   aiming = false;
 });
