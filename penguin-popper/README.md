@@ -1,4 +1,4 @@
-Penguin Popper - Fend off a crowd of penguins with ninja stars that match their colors, in a remake of my 2010 college capstone.
+Penguin Popper - 2010 - Fend off a crowd of penguins with ninja stars that match their colors, in a remake of my college capstone.
 
 The original was a Java applet I wrote in about a week for my senior capstone at Truman State University. Its source is in `orig/`. Browsers stopped running applets years ago, so this is a rewrite in JavaScript with the original artwork, logo, sounds, colors and physics.
 
