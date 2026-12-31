@@ -1,7 +1,7 @@
 -- One row per game. It's added when the game starts and filled in when it ends.
 CREATE TABLE games (
   id INTEGER PRIMARY KEY,
-  ticket TEXT UNIQUE, -- the secret the player needs to finish this game; NULL for games from 2010
+  ticket TEXT UNIQUE, -- the secret the player needs to finish this game
   started INTEGER, -- when, in milliseconds
   seconds INTEGER, -- how long they survived, or NULL until then
   name TEXT,

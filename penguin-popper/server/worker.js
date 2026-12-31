@@ -1,12 +1,11 @@
-// The shared leader boards.
+// The shared leader board.
 //
 // A score is how long someone survived, so the server can time them itself: it writes down when each
 // game starts, and turns away any time longer than has really gone by since. Faking ten minutes
 // takes ten minutes.
 import {cleanName} from './nameFilter.js';
 
-const ROWS = 15; // on each board
-const NEW_ERA = Date.UTC(2020, 0); // scores before this are from the original game
+const ROWS = 30; // on the board
 const SLACK = 5; // seconds of forgiveness, for a slow connection when the game started
 const LONGEST_GAME = 3 * 60 * 60 * 1000; // a ticket is good for this long, pauses included
 
@@ -53,22 +52,21 @@ const finish = async (request, {DB}) => {
   if (!game) return reply({error: 'That game never happened'}, 403);
 
   const {better} = await DB.prepare(
-    'SELECT COUNT(*) AS better FROM games WHERE seconds > ? AND date >= ?',
+    'SELECT COUNT(*) AS better FROM games WHERE seconds > ?',
   )
-    .bind(seconds, NEW_ERA)
+    .bind(seconds)
     .first();
   return reply({id: game.id, rank: better + 1});
 };
 
 const scores = async (_, {DB}) => {
-  const best = (when) =>
-    DB.prepare(
-      `SELECT id, name, seconds, date FROM games
-       WHERE seconds IS NOT NULL AND date ${when} ?
-       ORDER BY seconds DESC, date LIMIT ?`,
-    ).bind(NEW_ERA, ROWS);
-  const [now, original] = await DB.batch([best('>='), best('<')]);
-  return reply({now: now.results, original: original.results});
+  const {results} = await DB.prepare(
+    `SELECT id, name, seconds, date FROM games
+     WHERE seconds IS NOT NULL ORDER BY seconds DESC, date LIMIT ?`,
+  )
+    .bind(ROWS)
+    .all();
+  return reply({scores: results});
 };
 
 const routes = {

@@ -31,8 +31,6 @@ The penguins don't chase you. You actually push them away, but new ones keep squ
 
 ## Leader boards
 
-The scores from 2010 are the real ones, 791 of them, from a backup of the original site's database.
-
 `server/` is a Cloudflare Worker with a D1 database. A score is how long you survived, so the server times you itself: it writes down when each game starts and turns away any time longer than has really gone by. Faking ten minutes takes ten minutes. Rude names are replaced with "Ninja".
 
 In `server/`, after `npm install`:

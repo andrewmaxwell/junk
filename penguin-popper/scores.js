@@ -48,20 +48,11 @@ export const startTiming = () => {
   };
 };
 
-// Returns the boards to show, side by side.
-export const getBoards = async () => {
+// Returns the best scores, and whether they had to come from this browser.
+export const getBoard = async () => {
   try {
-    const {now, original} = await request('/scores');
-    return [
-      {title: 'Now', scores: now},
-      {title: '2010', scores: original},
-    ];
+    return {...(await request('/scores')), offline: false};
   } catch {
-    return [
-      {
-        title: "This browser (can't reach the server)",
-        scores: getLocalScores(),
-      },
-    ];
+    return {scores: getLocalScores(), offline: true};
   }
 };

@@ -104,9 +104,9 @@ export const drawGameOver = (ui, {score, showButtons, onRestart, onScores}) => {
   ui.centeredButton('Leader Boards', CENTER, 2 * y + 60, onScores);
 };
 
-const ROWS = 15;
-const BOARD_TOP = 75;
-const ROW_HEIGHT = (HEIGHT - 2 * BOARD_TOP) / (ROWS + 1);
+const ROWS = 15; // in each of two columns
+const BOARD_TOP = 102;
+const ROW_HEIGHT = 27;
 
 // only scores from the server have ids
 const isSame = (a, b) => !!b && (a.id ? a.id === b.id : a.date === b.date);
@@ -121,33 +121,49 @@ const drawScore = (ui, {name, seconds, date}, x, y, highlighted) => {
   ui.text(formatAge(date), x + 205, y, DARK_BLUE);
 };
 
-// Boards go side by side. Your last score is highlighted, and if the server has it but it didn't
-// make the first board, it goes underneath.
-export const drawScores = (ui, {boards, lastScore, onBack}) => {
-  const rowY = (row) => BOARD_TOP + ROW_HEIGHT * (row + 1);
+// Your last score is highlighted. If it's too low for the board, it goes underneath.
+export const drawScores = (ui, {scores, offline, lastScore, onBack}) => {
   ui.setFont(42);
   ui.centered('Leader Boards', CENTER, 5 + ui.lineHeight(), DARK_BLUE);
   ui.setFont(18);
-  if (!boards) ui.centered('Loading...', CENTER, HEIGHT / 2, DARK_BLUE);
-  boards?.forEach(({title, scores}, column) => {
-    const x = 30 + column * (CENTER - 30);
-    const shown = scores.slice(0, ROWS);
-    const madeIt = shown.some((score) => isSame(score, lastScore));
-    ui.text(title, x, rowY(0), DARK_BLUE);
-    if (!shown.length)
-      ui.text('Nobody has been trampled yet.', x, rowY(1), DARK_BLUE);
-    shown.forEach((score, i) =>
-      drawScore(ui, score, x, rowY(i + 1), isSame(score, lastScore)),
+  const left = 30;
+  const bottom = BOARD_TOP + ROW_HEIGHT * ROWS;
+  const shown = scores?.slice(0, 2 * ROWS) ?? [];
+  shown.forEach((score, i) =>
+    drawScore(
+      ui,
+      score,
+      i < ROWS ? left : CENTER,
+      BOARD_TOP + ROW_HEIGHT * (i % ROWS),
+      isSame(score, lastScore),
+    ),
+  );
+  if (!shown.length)
+    ui.centered(
+      scores ? 'Nobody has been trampled yet.' : 'Loading...',
+      CENTER,
+      HEIGHT / 2,
+      DARK_BLUE,
     );
-    if (column === 0 && lastScore?.id && !madeIt)
-      drawScore(
-        ui,
-        {...lastScore, name: `${lastScore.name} (#${lastScore.rank})`},
-        x,
-        rowY(ROWS + 1),
-        true,
-      );
-  });
+  if (offline)
+    ui.centered(
+      "Can't reach the server, so these are just from this browser.",
+      CENTER,
+      bottom,
+      DARK_BLUE,
+    );
+  else if (
+    scores &&
+    lastScore?.id &&
+    !shown.some((score) => isSame(score, lastScore))
+  )
+    drawScore(
+      ui,
+      {...lastScore, name: `${lastScore.name} (#${lastScore.rank})`},
+      left,
+      bottom,
+      true,
+    );
   ui.setFont(24);
   ui.centeredButton('back', CENTER, HEIGHT - 10, onBack);
 };

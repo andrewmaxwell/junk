@@ -14,7 +14,7 @@ import {
   drawStatus,
   drawTitle,
 } from './screens.js';
-import {getBoards, startTiming} from './scores.js';
+import {getBoard, startTiming} from './scores.js';
 import {Sounds} from './sounds.js';
 import {load, save} from './storage.js';
 import {TOUCH, Ui} from './ui.js';
@@ -35,7 +35,7 @@ let reportScore; // tells the leader boards how this game ended
 let name = String(load('name', '')).slice(0, MAX_NAME_LENGTH);
 let lastScore; // from the latest game to end, with its rank once that's known
 let endedAt;
-let boards; // undefined while they load
+let board; // undefined while it loads
 
 const goTo = (next) => () => {
   screen = next;
@@ -49,8 +49,8 @@ const start = () => {
 
 const showScores = async () => {
   screen = 'scores';
-  boards = undefined;
-  boards = await getBoards();
+  board = undefined;
+  board = await getBoard();
 };
 
 const endGame = async () => {
@@ -114,7 +114,7 @@ const drawScreen = {
       onRestart: start,
       onScores: showScores,
     }),
-  scores: () => drawScores(ui, {boards, lastScore, onBack: goTo('title')}),
+  scores: () => drawScores(ui, {...board, lastScore, onBack: goTo('title')}),
 };
 
 const draw = (ahead) => {
