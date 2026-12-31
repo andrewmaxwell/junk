@@ -25,15 +25,14 @@ const setup = {
   // past the tour that greets a first visit
   langViz: {act: (page) => page.click('#tourSkip')},
   bz: {warmup: 8000}, // let the broken fronts curl up into spirals
-  // stirred crescents swimming and leaving trails, without the hint and the info card
+  // a maze's horns growing, without the hint, the card and the settings
   reactionDiffusion: {
-    warmup: 6000,
+    warmup: 4000,
     act: async (page) => {
-      await page.goto(page.url() + '#crescents&stir=0.4', {waitUntil: 'load'});
-      await page.reload({waitUntil: 'load'});
-      await page.evaluate(() => {
-        document.querySelector('#hint').remove();
-        document.querySelector('#card').remove();
+      await page.goto(page.url() + '?clip#maze&seed=3', {waitUntil: 'load'});
+      await page.addStyleTag({
+        content:
+          '#hint, #card, .lil-gui.lil-root {visibility: hidden !important}',
       });
     },
   },
