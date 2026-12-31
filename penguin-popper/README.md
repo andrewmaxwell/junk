@@ -20,8 +20,7 @@ The penguins don't chase you. You actually push them away, but new ones keep squ
 - `screens.js` has the menus, leader boards and status bar, built from the text and buttons in `ui.js`.
 - `sounds.js` plays the original sound effects.
 - `scores.js` gets the leader boards from the server in `server/`, or from this browser when the server can't be reached.
-- `fullScreen.js` fills a phone's screen.
-- `share.js` sends your score through the phone's share menu, or copies it on a computer.
+- `phone.js` fills a phone's screen, and sends your score through its share menu (or copies it on a computer).
 - `main.js` ties it together: which screen is showing, the clock, the mouse and the keyboard.
 
 ## Fixed since 2010

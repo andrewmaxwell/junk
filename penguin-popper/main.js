@@ -16,9 +16,8 @@ import {
   drawStatus,
   drawTitle,
 } from './screens.js';
-import {goFullScreen} from './fullScreen.js';
+import {goFullScreen, share} from './phone.js';
 import {getBoards, getPersonalBest, startTiming} from './scores.js';
-import {share} from './share.js';
 import {Sounds} from './sounds.js';
 import {load, save} from './storage.js';
 import {TOUCH, Ui} from './ui.js';
