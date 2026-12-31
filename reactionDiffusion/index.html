@@ -4,48 +4,68 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Reaction Diffusion</title>
-<meta name="description" content="Two simulated chemicals feed on and spread through each other, forming spots that divide, coral, mazes and worms. Drag to paint; explore the whole feed/kill map.">
+<meta name="description" content="Two chemicals grow coral, horns and pollen: wherever one of them gathers, the body swells. Turn it, carve it, and explore the map of everything they can make.">
+<meta property="og:type" content="website">
 <meta property="og:title" content="Reaction Diffusion">
-<meta property="og:description" content="Two simulated chemicals feed on and spread through each other, forming spots that divide, coral, mazes and worms. Drag to paint; explore the whole feed/kill map.">
+<meta property="og:description" content="Two chemicals grow coral, horns and pollen: wherever one of them gathers, the body swells. Turn it, carve it, and explore the map of everything they can make.">
+<meta property="og:url" content="https://andrewmaxwell.github.io/junk/reactionDiffusion/">
 <meta property="og:image" content="https://andrewmaxwell.github.io/junk/reactionDiffusion/image.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#04070b">
 <style>
-  html,body{margin:0;height:100%;overflow:hidden;background:#071a2c;color:#eef3f6;
+  html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:#04070b;color:#eef3f6;
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
-  canvas#sim{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+  #flat,#body{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+  #body{cursor:grab;} #body:active{cursor:grabbing;} #flat{cursor:crosshair;}
+  [hidden]{display:none!important;}
   #card{position:fixed;left:calc(12px + env(safe-area-inset-left));bottom:calc(12px + env(safe-area-inset-bottom));
-    width:220px;padding:10px 12px 8px;border-radius:12px;background:rgba(8,14,22,.62);
-    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:12px;line-height:1.35;
+    box-sizing:border-box;width:324px;padding:12px;border-radius:14px;background:rgba(8,14,22,.6);
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-size:13px;line-height:1.4;
     user-select:none;-webkit-user-select:none;}
-  #name{font-size:15px;font-weight:600;}
-  #desc{opacity:.8;margin:2px 0 8px;min-height:2.7em;}
-  #map{display:block;width:100%;aspect-ratio:4/3;border-radius:6px;cursor:crosshair;touch-action:none;}
-  #fk{display:flex;flex-wrap:wrap;gap:0 8px;justify-content:space-between;opacity:.75;margin-top:5px;font-variant-numeric:tabular-nums;}
+  #name{font-size:17px;font-weight:600;}
+  #desc{opacity:.8;margin:2px 0 10px;min-height:2.8em;}
+  #map{display:block;width:100%;aspect-ratio:4/3;border-radius:8px;cursor:crosshair;touch-action:none;}
+  #foot{display:flex;align-items:center;gap:12px;margin-top:8px;font-variant-numeric:tabular-nums;}
+  #foot span{opacity:.75;white-space:nowrap;}
+  #view{margin-left:auto;min-height:32px;padding:0 12px;border:0;border-radius:999px;background:rgba(255,255,255,.14);
+    color:inherit;font:inherit;cursor:pointer;white-space:nowrap;}
+  #view:hover{background:rgba(255,255,255,.24);}
+  #view:focus-visible{outline:2px solid #ffcf5a;}
   #hint{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top));transform:translateX(-50%);
-    padding:8px 14px;border-radius:999px;background:rgba(0,0,0,.5);font-size:14px;white-space:nowrap;
-    pointer-events:none;transition:opacity 1s;}
+    padding:8px 14px;border-radius:18px;background:rgba(0,0,0,.55);font-size:14px;text-align:center;
+    width:max-content;max-width:min(70vw,440px);box-sizing:border-box;pointer-events:none;transition:opacity 1s;}
   #hint.gone{opacity:0;}
   #error{position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:24px;line-height:1.5;}
-  #error[hidden]{display:none;}
-  .lil-gui.root{margin-top:env(safe-area-inset-top);margin-right:env(safe-area-inset-right);}
-  @media (max-width:600px){
-    #card{width:170px;padding:8px 10px 6px;}
-    #desc{display:none;}
-    #name{margin-bottom:6px;font-size:14px;}
-    #fk{font-size:11px;}
-    #hint{top:auto;bottom:calc(16px + env(safe-area-inset-bottom));left:auto;right:12px;transform:none;
-      white-space:normal;max-width:140px;font-size:13px;border-radius:12px;}
+  .lil-gui.root,.lil-gui.lil-root{margin-top:env(safe-area-inset-top);margin-right:env(safe-area-inset-right);}
+  @media (min-width:700px){ #hint{max-width:min(440px,calc(100vw - 520px));} }
+  @media (pointer:coarse){
+    .lil-gui.lil-root.lil-root{--widget-height:40px;--spacing:5px;--title-height:44px;--slider-knob-width:4px;}
+    #view{min-height:44px;}
+  }
+  @media (max-width:699px){
+    #card{right:calc(12px + env(safe-area-inset-right));width:auto;display:grid;grid-template-columns:1fr 216px;
+      column-gap:12px;grid-template-rows:auto 1fr auto;}
+    #name,#desc,#foot{grid-column:1;} #map{grid-column:2;grid-row:1/4;align-self:center;}
+    #desc{margin-bottom:0;font-size:12px;}
+    #foot{flex-wrap:wrap;gap:2px 10px;font-size:11px;}
+    #view{margin:4px 0 0;min-height:44px;font-size:13px;}
+    #hint{top:calc(52px + env(safe-area-inset-top));max-width:88vw;}
+  }
+  @media (max-height:500px){
+    #card{width:230px;right:auto;display:block;} #desc{display:none;}
   }
 </style>
 </head>
 <body>
-<canvas id="sim"></canvas>
+<canvas id="flat" hidden></canvas>
+<canvas id="body"></canvas>
 <div id="card">
   <div id="name"></div>
   <div id="desc"></div>
-  <canvas id="map" title="Feed rate F (up) against kill rate k (right). Drag to change them."></canvas>
-  <div id="fk"><span id="fVal"></span><span id="kVal"></span></div>
+  <canvas id="map" title="Feed rate F (up) against kill rate k (right). Drag to choose them."></canvas>
+  <div id="foot"><span id="fVal"></span><span id="kVal"></span><button id="view" type="button"></button></div>
 </div>
-<div id="hint"></div>
+<div id="hint" class="gone"></div>
 <div id="error" hidden></div>
 <script type="module" src="main.js"></script>
 </body>
