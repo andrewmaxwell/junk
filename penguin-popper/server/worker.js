@@ -1,0 +1,91 @@
+// The shared leader boards.
+//
+// A score is how long someone survived, so the server can time them itself: it writes down when each
+// game starts, and turns away any time longer than has really gone by since. Faking ten minutes
+// takes ten minutes.
+import {cleanName} from './nameFilter.js';
+
+const ROWS = 15; // on each board
+const NEW_ERA = Date.UTC(2020, 0); // scores before this are from the original game
+const SLACK = 5; // seconds of forgiveness, for a slow connection when the game started
+const LONGEST_GAME = 3 * 60 * 60 * 1000; // a ticket is good for this long, pauses included
+
+const HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Cache-Control': 'no-store',
+};
+
+const reply = (body, status = 200) =>
+  Response.json(body, {status, headers: HEADERS});
+
+const start = async (_, {DB}) => {
+  const now = Date.now();
+  const ticket = crypto.randomUUID();
+  await DB.batch([
+    DB.prepare('DELETE FROM games WHERE seconds IS NULL AND started < ?').bind(
+      now - LONGEST_GAME,
+    ),
+    DB.prepare('INSERT INTO games (ticket, started) VALUES (?, ?)').bind(
+      ticket,
+      now,
+    ),
+  ]);
+  return reply({ticket});
+};
+
+const finish = async (request, {DB}) => {
+  const body = await request.json().catch(() => null);
+  const {ticket, seconds, name} = body ?? {};
+  if (typeof ticket !== 'string' || !Number.isInteger(seconds) || seconds < 0)
+    return reply({error: 'Bad request'}, 400);
+
+  // Checking the ticket and using it up in one statement means it can't be used twice.
+  const now = Date.now();
+  const game = await DB.prepare(
+    `UPDATE games SET seconds = ?1, name = ?2, date = ?3
+     WHERE ticket = ?4 AND seconds IS NULL
+       AND started >= ?3 - ?5 AND started <= ?3 - (?1 - ?6) * 1000
+     RETURNING id`,
+  )
+    .bind(seconds, cleanName(name), now, ticket, LONGEST_GAME, SLACK)
+    .first();
+  if (!game) return reply({error: 'That game never happened'}, 403);
+
+  const {better} = await DB.prepare(
+    'SELECT COUNT(*) AS better FROM games WHERE seconds > ? AND date >= ?',
+  )
+    .bind(seconds, NEW_ERA)
+    .first();
+  return reply({id: game.id, rank: better + 1});
+};
+
+const scores = async (_, {DB}) => {
+  const best = (when) =>
+    DB.prepare(
+      `SELECT id, name, seconds, date FROM games
+       WHERE seconds IS NOT NULL AND date ${when} ?
+       ORDER BY seconds DESC, date LIMIT ?`,
+    ).bind(NEW_ERA, ROWS);
+  const [now, original] = await DB.batch([best('>='), best('<')]);
+  return reply({now: now.results, original: original.results});
+};
+
+const routes = {
+  'POST /start': start,
+  'POST /finish': finish,
+  'GET /scores': scores,
+};
+
+export default {
+  async fetch(request, env) {
+    if (request.method === 'OPTIONS')
+      return new Response(null, {status: 204, headers: HEADERS});
+    const route = routes[`${request.method} ${new URL(request.url).pathname}`];
+    if (!route) return reply({error: 'Not found'}, 404);
+    const visitor = request.headers.get('CF-Connecting-IP') ?? 'local';
+    const {success} = await env.LIMIT.limit({key: visitor});
+    if (!success) return reply({error: 'Slow down'}, 429);
+    return route(request, env);
+  },
+};

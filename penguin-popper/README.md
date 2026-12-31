@@ -16,7 +16,8 @@ The penguins don't chase you. You actually push them away, but new ones keep squ
 - `game.js` has the rules and physics, with no drawing or input. It always steps 50 times a second, the original's top frame rate, and drawing blends between steps, so it plays the same on any screen.
 - `art.js` has the original vector art, converted from the strings in `orig/shoot.java`, and `drawGame.js` draws the ice, penguins and ninja with it.
 - `screens.js` has the menus, leader boards and status bar, built from the text and buttons in `ui.js`.
-- `sounds.js` plays the original sound effects, and `scores.js` keeps the leader boards in the browser.
+- `sounds.js` plays the original sound effects.
+- `scores.js` gets the leader boards from the server in `server/`, or from this browser when the server can't be reached.
 - `main.js` ties it together: which screen is showing, the clock, the mouse and the keyboard.
 
 ## Fixed since 2010
@@ -25,4 +26,15 @@ The penguins don't chase you. You actually push them away, but new ones keep squ
 - A bomb touching several penguins at once went off several times.
 - The instructions promised a bomb for ten penguins, but it took eleven.
 - If the logo didn't load, the menu crashed.
-- The game froze while it sent your score to the server, and anyone could send a fake one. Scores now stay in your browser.
+- The game froze while it sent your score to the server, and anyone could send a fake one. Now it's sent in the background, and the server checks it.
+
+## Leader boards
+
+The scores from 2010 are the real ones, 791 of them, from a backup of the original site's database.
+
+`server/` is a Cloudflare Worker with a D1 database. A score is how long you survived, so the server times you itself: it writes down when each game starts and turns away any time longer than has really gone by. Faking ten minutes takes ten minutes. Rude names are replaced with "Ninja".
+
+In `server/`, after `npm install`:
+
+- `npm run dev` runs it locally with its own empty database, which the game uses when it's opened from localhost.
+- `npm run migrate` and `npm run deploy` update the real one. They use the `fuelish` Wrangler login, which is Andrew's personal account, because the default login on his computer is a different one. Pushing to GitHub doesn't deploy it.

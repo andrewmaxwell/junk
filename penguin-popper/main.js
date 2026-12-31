@@ -14,23 +14,28 @@ import {
   drawStatus,
   drawTitle,
 } from './screens.js';
-import {addScore, getScores} from './scores.js';
+import {getBoards, startTiming} from './scores.js';
 import {Sounds} from './sounds.js';
-import {Ui} from './ui.js';
+import {load, save} from './storage.js';
+import {TOUCH, Ui} from './ui.js';
 
 const MAX_NAME_LENGTH = 13;
 const LONGEST_FRAME = 0.1; // seconds to catch up on after a hiccup, at most
+const GAME_OVER_PAUSE = 500; // ms before the buttons show, since you're probably still clicking
 
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
 const ui = new Ui(ctx);
 const sounds = new Sounds();
+sounds.on = load('sound', true) !== false;
 
 let screen = 'title'; // or 'playing', 'paused', 'gameOver' or 'scores'
 let game;
-let name = '';
-let rank;
-let scores = [];
+let reportScore; // tells the leader boards how this game ended
+let name = String(load('name', '')).slice(0, MAX_NAME_LENGTH);
+let lastScore; // from the latest game to end, with its rank once that's known
+let endedAt;
+let boards; // undefined while they load
 
 const goTo = (next) => () => {
   screen = next;
@@ -38,17 +43,38 @@ const goTo = (next) => () => {
 
 const start = () => {
   game = new Game((sound) => sounds.play(sound));
+  reportScore = startTiming();
   screen = 'playing';
 };
 
-const showScores = () => {
-  scores = getScores();
+const showScores = async () => {
   screen = 'scores';
+  boards = undefined;
+  boards = await getBoards();
 };
 
-const endGame = () => {
-  rank = addScore(name.trim() || 'Ninja', Math.floor(game.time));
+const endGame = async () => {
   screen = 'gameOver';
+  endedAt = performance.now();
+  const seconds = Math.floor(game.time);
+  const score = {name: name.trim() || 'Ninja', seconds};
+  lastScore = score;
+  Object.assign(score, await reportScore(score.name, seconds));
+};
+
+const rename = (newName) => {
+  name = newName.slice(0, MAX_NAME_LENGTH);
+  save('name', name);
+};
+
+const askName = () => {
+  const answer = prompt('Your name:', name);
+  if (answer !== null) rename(answer);
+};
+
+const toggleSound = () => {
+  sounds.on = !sounds.on;
+  save('sound', sounds.on);
 };
 
 // The game goes on behind the final score.
@@ -60,7 +86,13 @@ const update = () => {
 };
 
 const drawScreen = {
-  title: () => drawTitle(ui, {name, onStart: start, onScores: showScores}),
+  title: () =>
+    drawTitle(ui, {
+      name,
+      onName: TOUCH ? askName : null,
+      onStart: start,
+      onScores: showScores,
+    }),
   playing: () =>
     drawStatus(ui, {
       game,
@@ -72,17 +104,17 @@ const drawScreen = {
       soundOn: sounds.on,
       onResume: goTo('playing'),
       onRestart: start,
-      onSound: () => (sounds.on = !sounds.on),
+      onSound: toggleSound,
       onQuit: goTo('title'),
     }),
   gameOver: () =>
     drawGameOver(ui, {
-      time: game.time,
-      rank,
+      score: lastScore,
+      showButtons: performance.now() > endedAt + GAME_OVER_PAUSE,
       onRestart: start,
       onScores: showScores,
     }),
-  scores: () => drawScores(ui, {scores, onBack: goTo('title')}),
+  scores: () => drawScores(ui, {boards, lastScore, onBack: goTo('title')}),
 };
 
 const draw = (ahead) => {
@@ -146,8 +178,8 @@ addEventListener('keydown', (event) => {
     if (key === 'Escape') screen = 'playing';
   } else if (screen === 'title') {
     if (key === 'Enter') start();
-    else if (key === 'Backspace') name = name.slice(0, -1);
-    else if (key.length === 1 && name.length < MAX_NAME_LENGTH) name += key;
+    else if (key === 'Backspace') rename(name.slice(0, -1));
+    else if (key.length === 1) rename(name + key);
   }
 });
 

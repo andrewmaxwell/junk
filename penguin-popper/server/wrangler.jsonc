@@ -1,0 +1,25 @@
+// The shared leader boards: one Cloudflare Worker and one D1 (SQLite) database.
+{
+  "name": "penguin-popper",
+  // Pinned, because the logins on Andrew's computer can reach other people's accounts too.
+  "account_id": "d559eef7d175e4069c592f3ee26b14c7",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "observability": {"enabled": true},
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "penguin-popper",
+      "database_id": "ce7e1fec-ba60-4422-9d4f-f3ea70aee430",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // per visitor
+  "ratelimits": [
+    {
+      "name": "LIMIT",
+      "namespace_id": "2010",
+      "simple": {"limit": 60, "period": 60}
+    }
+  ]
+}

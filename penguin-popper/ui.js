@@ -2,6 +2,9 @@
 export const DARK_BLUE = '#264a80';
 export const ORANGE = '#ffbb00';
 
+// so probably no keyboard
+export const TOUCH = matchMedia('(pointer: coarse)').matches;
+
 const FONT = 'Futura, Jost, "Century Gothic", "Trebuchet MS", sans-serif';
 
 export class Ui {

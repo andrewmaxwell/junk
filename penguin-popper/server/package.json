@@ -1,0 +1,16 @@
+{
+  "name": "penguin-popper-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply penguin-popper --local && wrangler dev",
+    "migrate": "wrangler d1 migrations apply penguin-popper --remote --profile fuelish",
+    "deploy": "wrangler deploy --profile fuelish"
+  },
+  "dependencies": {
+    "obscenity": "^0.4.6"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

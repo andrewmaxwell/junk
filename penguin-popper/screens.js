@@ -3,7 +3,7 @@
 import {HEIGHT, RADIUS, WIDTH} from './game.js';
 import {bomb1, drawShape} from './art.js';
 import {BAR_HEIGHT, COLORS, SHADOW} from './drawGame.js';
-import {DARK_BLUE} from './ui.js';
+import {DARK_BLUE, ORANGE, TOUCH} from './ui.js';
 
 const CENTER = WIDTH / 2;
 
@@ -18,6 +18,7 @@ const formatTime = (seconds) => {
 const formatAge = (date) => {
   const seconds = (Date.now() - date) / 1000;
   const [unit, length] = [
+    ['year', 365.25 * 86400],
     ['day', 86400],
     ['hour', 3600],
     ['minute', 60],
@@ -33,7 +34,7 @@ const drawIntro = (ui) => {
     ui.ctx.drawImage(logo, CENTER - logo.width / 2, 35);
   ui.setFont(24);
   return ui.paragraph(
-    'How long can you survive? Defend yourself from the onslaught of penguins by hitting them with like-colored ninja stars. Press the space bar for bombs!',
+    `How long can you survive? Defend yourself from the onslaught of penguins by hitting them with like-colored ninja stars. ${TOUCH ? 'Tap the bomb below' : 'Press the space bar'} for bombs!`,
     CENTER,
     HEIGHT / 2 + 50,
     400,
@@ -41,15 +42,20 @@ const drawIntro = (ui) => {
   );
 };
 
-export const drawTitle = (ui, {name, onStart, onScores}) => {
+// onName is only there for people who can't just type.
+export const drawTitle = (ui, {name, onName, onStart, onScores}) => {
   const y = drawIntro(ui) + 15;
-  const label = `Your name: ${name}`;
+  const label = `Your name: ${name || (onName ? 'tap here' : '')}`;
   const left = WIDTH / 4;
   const right = (WIDTH * 3) / 4;
   ui.text(label, left, y, DARK_BLUE);
+  const top = y - 22;
+  const height = ui.lineHeight();
   const cursorOn = Math.floor(performance.now() / 500) % 2 === 0;
-  if (cursorOn)
-    ui.ctx.fillRect(left + ui.width(label) + 2, y - 22, 2, ui.lineHeight());
+  if (onName)
+    ui.clickable({x: left, y: top, width: ui.width(label), height}, onName);
+  else if (cursorOn)
+    ui.ctx.fillRect(left + ui.width(label) + 2, top, 2, height);
   ui.button('Start!', right - ui.width('Start!'), y, onStart);
   ui.centeredButton(
     'View the leader boards!',
@@ -75,38 +81,72 @@ export const drawPaused = (
   }
 };
 
-export const drawGameOver = (ui, {time, rank, onRestart, onScores}) => {
+// Without an id, the score never got to the server, so the rank is only among this browser's own.
+const rankLabel = ({id, rank}) => {
+  if (!rank) return 'Rank: ...';
+  return id ? `Rank: ${rank}` : `Rank here: ${rank}`;
+};
+
+export const drawGameOver = (ui, {score, showButtons, onRestart, onScores}) => {
   ui.ctx.fillStyle = SHADOW;
   ui.ctx.fillRect(0, 0, WIDTH, HEIGHT);
   ui.setFont(42);
   const y = HEIGHT / 3;
   ui.centered("You've been trampled. You dead.", CENTER, y, 'white');
   ui.centered(
-    `Final Time: ${formatTime(time)}   Rank: ${rank}`,
+    `Final Time: ${formatTime(score.seconds)}   ${rankLabel(score)}`,
     CENTER,
     y + ui.lineHeight() + 5,
     'white',
   );
+  if (!showButtons) return;
   ui.centeredButton('Try Again', CENTER, 2 * y, onRestart);
   ui.centeredButton('Leader Boards', CENTER, 2 * y + 60, onScores);
 };
 
-// Two columns of fifteen.
-export const drawScores = (ui, {scores, onBack}) => {
-  const rows = 15;
-  const top = 75;
-  const spacing = (HEIGHT - 2 * top) / rows;
+const ROWS = 15;
+const BOARD_TOP = 75;
+const ROW_HEIGHT = (HEIGHT - 2 * BOARD_TOP) / (ROWS + 1);
+
+// only scores from the server have ids
+const isSame = (a, b) => !!b && (a.id ? a.id === b.id : a.date === b.date);
+
+const drawScore = (ui, {name, seconds, date}, x, y, highlighted) => {
+  if (highlighted) {
+    ui.ctx.fillStyle = ORANGE;
+    ui.ctx.fillRect(x - 10, y - 19, CENTER - 40, ROW_HEIGHT);
+  }
+  ui.text(formatTime(seconds), x, y, DARK_BLUE);
+  ui.text(name, x + 80, y, DARK_BLUE, 115);
+  ui.text(formatAge(date), x + 205, y, DARK_BLUE);
+};
+
+// Boards go side by side. Your last score is highlighted, and if the server has it but it didn't
+// make the first board, it goes underneath.
+export const drawScores = (ui, {boards, lastScore, onBack}) => {
+  const rowY = (row) => BOARD_TOP + ROW_HEIGHT * (row + 1);
   ui.setFont(42);
   ui.centered('Leader Boards', CENTER, 5 + ui.lineHeight(), DARK_BLUE);
   ui.setFont(18);
-  if (!scores.length)
-    ui.centered('Nobody has been trampled yet.', CENTER, HEIGHT / 2, DARK_BLUE);
-  scores.slice(0, 2 * rows).forEach(({name, seconds, date}, i) => {
-    const x = i < rows ? 30 : CENTER;
-    const y = top + spacing * (1 + (i % rows));
-    ui.text(formatTime(seconds), x, y, DARK_BLUE);
-    ui.text(name, x + 80, y, DARK_BLUE, 115);
-    ui.text(formatAge(date), x + 205, y, DARK_BLUE);
+  if (!boards) ui.centered('Loading...', CENTER, HEIGHT / 2, DARK_BLUE);
+  boards?.forEach(({title, scores}, column) => {
+    const x = 30 + column * (CENTER - 30);
+    const shown = scores.slice(0, ROWS);
+    const madeIt = shown.some((score) => isSame(score, lastScore));
+    ui.text(title, x, rowY(0), DARK_BLUE);
+    if (!shown.length)
+      ui.text('Nobody has been trampled yet.', x, rowY(1), DARK_BLUE);
+    shown.forEach((score, i) =>
+      drawScore(ui, score, x, rowY(i + 1), isSame(score, lastScore)),
+    );
+    if (column === 0 && lastScore?.id && !madeIt)
+      drawScore(
+        ui,
+        {...lastScore, name: `${lastScore.name} (#${lastScore.rank})`},
+        x,
+        rowY(ROWS + 1),
+        true,
+      );
   });
   ui.setFont(24);
   ui.centeredButton('back', CENTER, HEIGHT - 10, onBack);
