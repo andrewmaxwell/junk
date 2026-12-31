@@ -25,6 +25,23 @@ const setup = {
   // past the tour that greets a first visit
   langViz: {act: (page) => page.click('#tourSkip')},
   bz: {warmup: 8000}, // let the broken fronts curl up into spirals
+  // a crowd gathering around the ninja, who throws stars in all directions until the page closes
+  'penguin-popper': {
+    warmup: 6000,
+    act: async (page) => {
+      await page.keyboard.press('Enter');
+      const fight = async () => {
+        for (let i = 0; ; i++) {
+          const x = WIDTH / 2 + 160 * Math.cos(i * 2.1);
+          const y = HEIGHT / 2 + 160 * Math.sin(i * 2.1);
+          if (i % 12 === 11) await page.keyboard.press('Space');
+          await page.mouse.click(x, y);
+          await page.waitForTimeout(260);
+        }
+      };
+      fight().catch(() => {});
+    },
+  },
   // a maze's horns growing, without the hint, the card and the settings
   reactionDiffusion: {
     warmup: 4000,
