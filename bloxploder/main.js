@@ -22,7 +22,6 @@ for (
     S = H / s,
     R = M.random,
     F = M.floor,
-    cl = [],
     go,
     num,
     b,
@@ -30,8 +29,6 @@ for (
     h,
     z,
     p,
-    name,
-    user,
     ne,
     n,
     l,
@@ -54,7 +51,7 @@ for (
   for (y = 0, A[x] = []; y < s; y++)
     A[x][y] = {x, xx: s, y, yy: s, c: F(R() * co.length)};
 T.font = "bold 32px 'Gill Sans'";
-var draw = function() {
+var draw = function () {
   for (
     go = false, dr = true, T.clearRect((x = num = 0), 0, H, H), fr++;
     x < s;
@@ -82,7 +79,7 @@ var draw = function() {
       (h.x += h.xs) - z + 2,
       (h.y += h.ys += 0.5) - z + 2,
       z * 2,
-      z * 2
+      z * 2,
     );
     T.fillStyle = co[h.c];
     T.fillRect(h.x - z, h.y - z, z * 2, z * 2);
@@ -104,18 +101,16 @@ var draw = function() {
   if (!num) dn = F((new Date() - st) / 1000);
   if (go) setTimeout(draw, 20);
   else if (((dr = false), num == 0)) {
-    if ((name = prompt('Enter your name:', user)))
-      $.post(' #hs', {n: name, s: cl.join(';')}, function() {
-        location.reload();
-      });
+    alert(`Cleared in ${dn} seconds with ${score} points!`);
+    location.reload();
   }
 };
 
-C.onclick = function(e) {
+C.onclick = function (e) {
   if (!st) st = new Date();
   b = A[F((e.pageX / H) * s)][F((e.pageY / H) * s)];
   if (b.c != -1) {
-    (ne = function(b, a) {
+    ((ne = function (b, a) {
       a.push(b);
       var x = b.x,
         y = b.y;
@@ -129,16 +124,15 @@ C.onclick = function(e) {
         ne(A[x][y + 1], a);
     })(b, (n = [])),
       (l = n.length),
-      (points = l == 1 ? -25 : l == 2 ? -10 : 5 * M.round((l * l) / 5));
-    cl.push(F(new Date() / 1000) + ',' + l + ',' + b.c);
+      (points = l == 1 ? -25 : l == 2 ? -10 : 5 * M.round((l * l) / 5)));
     $('#score').html((score += points) + ' Points');
     pts.push({t: points, x: n[0].x, y: n[0].y});
-    n.sort(function(m, n) {
+    n.sort(function (m, n) {
       return n.y - m.y;
     });
     for (i = l; i--; ) {
       for (j = 20, f = n[i]; --j; )
-        (a = R() * M.PI * 2),
+        ((a = R() * M.PI * 2),
           (d = 3 + 2 * R()),
           sh.push({
             x: f.x * S,
@@ -146,8 +140,8 @@ C.onclick = function(e) {
             c: f.c,
             xs: d * M.cos(a),
             ys: d * M.sin(a) - 6,
-            l: H / 4 / s
-          });
+            l: H / 4 / s,
+          }));
       f.c = -1;
       while (f.y > 0 && A[f.x][f.y - 1].c != -1) swap(f, A[f.x][f.y - 1]);
     }
@@ -155,7 +149,7 @@ C.onclick = function(e) {
   }
 };
 
-onkeydown = function(e) {
+onkeydown = function (e) {
   e = e.keyCode;
   if (e == 37 || e == 39) rotate(e == 39);
 };
@@ -164,17 +158,18 @@ function rotate(r) {
   if (an) return;
   for (dir = r ? 1 : -1, an += dir ^ 1 ? 90 : -90, brr = [], x = 0; x < s; x++)
     for (y = 0, brr[x] = []; y < s; y++)
-      (it = brr[x][y] = dir > 0 ? A[y][s - x - 1] : A[s - y - 1][x]),
+      ((it = brr[x][y] = dir > 0 ? A[y][s - x - 1] : A[s - y - 1][x]),
         (it.x = it.xx = x),
-        (it.y = it.yy = y);
+        (it.y = it.yy = y));
   for (x = 0, A = brr; x < s; x++)
     for (y = 0; y < s; y++)
       if (((f = A[x][y]), f.c == -1))
         while (f.y > 0 && A[f.x][f.y - 1].c != -1) swap(f, A[f.x][f.y - 1]);
   if (!dr) draw();
   rt();
-  cl.push(r ? 'r' : 'l');
 }
+window.rotate = rotate; // for the links in index.html
+
 function rt() {
   if (an) {
     ss = 'rotate(' + (an = M.abs(an) < 1 / 10 ? 0 : an * 0.85) + 'deg)';
@@ -183,14 +178,14 @@ function rt() {
   }
 }
 function swap(a, b) {
-  (A[(t = a.x)][(u = a.y)] = b),
+  ((A[(t = a.x)][(u = a.y)] = b),
     (A[(a.x = b.x)][(a.y = b.y)] = a),
     (b.x = t),
-    (b.y = u);
+    (b.y = u));
 }
-setInterval(function() {
+setInterval(function () {
   if (st && !dn) {
-    (time = (new Date() - st) / 1000), (secs = F(time) % 60);
+    ((time = (new Date() - st) / 1000), (secs = F(time) % 60));
     $('#time').html(F(time / 60) + ':' + (secs < 10 ? '0' + secs : secs));
     if (time) $('#ppm').html(F((score / time) * 100) / 100 + ' p/s');
   }
