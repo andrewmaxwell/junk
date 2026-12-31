@@ -65,11 +65,13 @@ const setup = {
       fight().catch(() => {}); // the page closed
     },
   },
-  // a maze's horns growing, without the hint, the card and the settings
+  // a coral's lobes growing, without the hint, the card and the settings
   reactionDiffusion: {
-    warmup: 4000,
+    warmup: 10000,
     act: async (page) => {
-      await page.goto(page.url() + '?clip#maze&seed=3', {waitUntil: 'load'});
+      await page.goto(page.url() + '?clip#coral&seed=11&palette=Lagoon', {
+        waitUntil: 'load',
+      });
       await page.addStyleTag({
         content:
           '#hint, #card, .lil-gui.lil-root {visibility: hidden !important}',

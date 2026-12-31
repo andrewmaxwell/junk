@@ -1,4 +1,4 @@
-// Makes bodies.webp, the card's map in the 3D view: one small body for each spot in BODY_MAP.
+// Makes bodies.webp, the card's map: one small body for each spot in MAP.
 // Run it with `node reactionDiffusion/bakeBodies.js` after changing the growth rules, PLAIN_GROWTH,
 // the Reef colors or the lighting. It takes a few minutes and needs Google Chrome.
 import {chromium} from 'playwright';
@@ -30,14 +30,14 @@ await page.route('**/blank', (route) =>
 );
 await page.goto(`${url}/blank`);
 const picture = await page.evaluate(async () => {
-  const [{createBody}, {BODY_MAP}, {palettes}] = await Promise.all(
+  const [{createBody}, {MAP}, {palettes}] = await Promise.all(
     ['body', 'chemistry', 'presets'].map((name) => import(`/${name}.js`)),
   );
-  const [across, down, tile, n] = [12, 9, 96, 128];
+  const [across, down, tile, n] = [12, 9, 96, 160];
   const canvas = document.getElementById('c');
   canvas.width = canvas.height = tile * 2;
   const body = await createBody(canvas, {size: n, onLost: console.error});
-  const palette = palettes.Reef.body.map((hex) =>
+  const palette = palettes.Reef.map((hex) =>
     [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255),
   );
   const make = (w, h) =>
@@ -70,7 +70,7 @@ const picture = await page.evaluate(async () => {
       zoom,
     };
   };
-  const {fMin, fMax, kMin, kMax} = BODY_MAP;
+  const {fMin, fMax, kMin, kMax} = MAP;
   for (let j = 0; j < down; j++)
     for (let i = 0; i < across; i++) {
       const chemistry = {
@@ -81,13 +81,15 @@ const picture = await page.evaluate(async () => {
       };
       body.restart(3 + i * 31 + j);
       for (let k = 0; k < 75; k++) {
-        body.frame({batches: 8, chemistry, view: view(), palette});
+        body.frame({steps: 64, chemistry, view: view(), palette});
         if (k % 6 === 0) await settle();
       }
       await settle();
-      body.frame({batches: 0, chemistry, view: view(), palette});
-      await settle();
-      body.frame({batches: 0, chemistry, view: view(), palette});
+      // several frames, since the picture sharpens over time
+      for (let k = 0; k < 16; k++) {
+        body.frame({steps: 0, chemistry, view: view(), palette});
+        if (k % 4 === 0) await settle();
+      }
       s.clearRect(0, 0, tile, tile);
       s.drawImage(canvas, 0, 0, tile, tile);
       // Dim the ones without a pattern: all B or none.
