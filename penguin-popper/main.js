@@ -17,6 +17,7 @@ import {
   drawTitle,
   formatTime,
 } from './screens.js';
+import {goFullScreen} from './fullScreen.js';
 import {getBoards, getPersonalBest, startTiming} from './scores.js';
 import {share} from './share.js';
 import {Sounds} from './sounds.js';
@@ -46,7 +47,12 @@ const goTo = (next) => () => {
   screen = next;
 };
 
+// Phones only allow some things once the finger lifts.
+const onRelease = (action) =>
+  addEventListener('pointerup', action, {once: true});
+
 const start = () => {
+  onRelease(goFullScreen);
   game = new Game((sound) => sounds.play(sound));
   reportScore = startTiming();
   screen = 'playing';
@@ -76,17 +82,17 @@ const endGame = async () => {
   Object.assign(score, await reportScore(score.name, seconds));
 };
 
+const resume = () => {
+  onRelease(goFullScreen);
+  screen = 'playing';
+};
+
 const shareScore = () => {
   const time = formatTime(lastScore.seconds);
-  // Phones only allow this once the finger lifts.
-  addEventListener(
-    'pointerup',
-    async () => {
-      const text = `I survived ${time} in Penguin Popper! Can you last longer?`;
-      shareLabel = (await share(text)) ?? shareLabel;
-    },
-    {once: true},
-  );
+  onRelease(async () => {
+    const text = `I survived ${time} in Penguin Popper! Can you last longer?`;
+    shareLabel = (await share(text)) ?? shareLabel;
+  });
 };
 
 const rename = (newName) => {
@@ -129,7 +135,7 @@ const drawScreen = {
   paused: () =>
     drawPaused(ui, {
       soundOn: sounds.on,
-      onResume: goTo('playing'),
+      onResume: resume,
       onRestart: start,
       onSound: toggleSound,
       onQuit: goTo('title'),
@@ -217,6 +223,12 @@ addEventListener('keydown', (event) => {
   }
 });
 
+const pause = () => {
+  if (screen === 'playing') screen = 'paused';
+};
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && screen === 'playing') screen = 'paused';
+  if (document.hidden) pause();
+});
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) pause();
 });

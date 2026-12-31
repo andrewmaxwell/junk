@@ -8,7 +8,7 @@ The original was a Java applet I wrote in about a week for my senior capstone at
 - A star that hits nothing of its color brings 12 more penguins.
 - Press the space bar (or click the bomb at the bottom) to throw a bomb next. Popping ten penguins within a second with stars earns another one.
 - Escape pauses.
-- On a phone, hold it sideways. Tap to throw, and tap the bomb to throw a bomb next.
+- On a phone, the game goes full screen when it starts. Hold it sideways, tap to throw, and tap the bomb to throw a bomb next.
 
 The penguins don't chase you. You actually push them away, but new ones keep squeezing in from the edges until the crowd is packed tightly enough to trample you.
 
@@ -19,6 +19,7 @@ The penguins don't chase you. You actually push them away, but new ones keep squ
 - `screens.js` has the menus, leader boards and status bar, built from the text and buttons in `ui.js`.
 - `sounds.js` plays the original sound effects.
 - `scores.js` gets the leader boards from the server in `server/`, or from this browser when the server can't be reached.
+- `fullScreen.js` fills a phone's screen.
 - `share.js` sends your score through the phone's share menu, or copies it on a computer.
 - `main.js` ties it together: which screen is showing, the clock, the mouse and the keyboard.
 
