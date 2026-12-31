@@ -81,11 +81,8 @@ export const drawPaused = (
   }
 };
 
-// Without an id, the score never got to the server, so the rank is only among this browser's own.
-const rankLabel = ({id, rank}) => {
-  if (!rank) return 'Rank: ...';
-  return id ? `Rank: ${rank}` : `Rank here: ${rank}`;
-};
+const rankLabel = ({rank, localRank}) =>
+  localRank ? `Rank here: ${localRank}` : `Rank: ${rank ?? '...'}`;
 
 const describeBest = ({seconds, best}) => {
   if (best === undefined) return 'Now you have a time to beat!';

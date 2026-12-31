@@ -36,7 +36,8 @@ const addLocalScore = (score) => {
 export const getPersonalBest = () => getLocalScores()[0]?.seconds;
 
 // Tells the server a game is starting, so it can vouch for the time later. Returns a function that
-// reports how the game ended and gives back the score with its ranks, where 1 is the best.
+// reports how the game ended and gives back the score with its ranks, where 1 is the best. If it
+// never got to the server, it only has a localRank, among this browser's scores.
 export const startTiming = () => {
   const starting = request('/start', {}).catch(() => null);
   return async (name, seconds) => {
@@ -46,7 +47,7 @@ export const startTiming = () => {
       const {ticket} = await starting;
       return {...score, ...(await request('/finish', {ticket, name, seconds}))};
     } catch {
-      return {...score, rank: localRank};
+      return {...score, localRank};
     }
   };
 };
@@ -64,6 +65,7 @@ export const getBoards = async () => {
       {
         title: "Can't reach the server, so these are just from this browser:",
         scores: getLocalScores(),
+        rank: 'localRank',
       },
     ];
   }
